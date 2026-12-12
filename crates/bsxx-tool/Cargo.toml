@@ -1,0 +1,12 @@
+[package]
+name = "bsxx-tool"
+description = "Inspect and extract BSXX game files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bsxx-format = { path = "../bsxx-format" }
+png = "0.17"

@@ -1,0 +1,57 @@
+> [!WARNING]
+> Early work. Only the file formats are read so far; nothing runs yet.
+
+# bsxx-rs
+
+English | [简体中文](README.zh-CN.md)
+
+A reimplementation of BISHOP's BSXX engine in Rust. It reads the original game files; you need your own copy of the game. Engine behaviour is taken from the game files and, where needed, from the engine program, which the runtime itself never loads.
+
+## Status
+
+The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, string tables, instruction lengths). Per-game status is in [docs/games.md](docs/games.md).
+
+## Getting started
+
+Rust 1.85 or newer.
+
+```sh
+cargo build --release
+cargo run --release -p bsxx-tool -- check <game folder>
+```
+
+The tool's commands are in [docs/cli.md](docs/cli.md).
+
+## Docs
+
+- [Games](docs/games.md): how far each game gets.
+- [File formats](docs/formats.md): archives, images and scripts, and how sure each part is.
+- [Command line](docs/cli.md): `bsxx-tool`.
+- [Third-party references](THIRD_PARTY.md).
+
+## Layout
+
+| Crate | What it is |
+| --- | --- |
+| `bsxx-format` | File formats. No platform code. |
+| `bsxx-tool` | Command line tool to inspect a game folder. |
+
+The script VM, the runtime and the headless runner with traces come next, in their own crates.
+
+## Rules for this project
+
+- Game data never goes into the repository: no images, scripts, sound, executables or dumps. Tests use small files built in code.
+- The runtime never needs or loads the executable, and copy protection is out of scope.
+- Unknown opcodes and engine calls are reported with their arguments. They are never treated as success just to keep a script going.
+
+Before committing, run `cargo test --workspace`.
+
+## Credits
+
+The archive and image layouts follow [GARbro](https://github.com/morkt/GARbro) (MIT). See [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+The license gives no rights to the original games, their programs, pictures, sound or scripts.

@@ -1,0 +1,4 @@
+/target
+/crates/*/examples/
+*.png
+!/docs/**/*.png

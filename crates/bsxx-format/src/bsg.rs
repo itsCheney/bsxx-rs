@@ -1,0 +1,411 @@
+//! `BSS-Graphics` images and `BSS-Composition` containers.
+//!
+//! A graphics header is 0x40 bytes:
+//!
+//! | Offset | Field |
+//! | --- | --- |
+//! | 0x00 | `BSS-Graphics\0` |
+//! | 0x12 | u32 unpacked size |
+//! | 0x16 | u16 width, u16 height |
+//! | 0x20 | i16 x and y offset of the picture on its canvas |
+//! | 0x30 | u8 colour mode: 0 BGRA, 1 BGR, 2 8-bit with palette |
+//! | 0x31 | u8 compression: 0 none, 1 run-length, 2 LZ with delta |
+//! | 0x32 | u32 data offset, u32 data size, u32 palette offset (offsets from the header) |
+//!
+//! Rows are stored bottom-up. Compressed data is split by channel: each
+//! of B, G, R (and A) is packed on its own.
+//!
+//! A composition starts with `BSS-Composition\0`, a u8 frame count at 0x11,
+//! and at 0x20 the frames, each a graphics header followed by its data.
+
+use crate::bytes::{i16_at, i32_at, slice, u16_at, u32_at, u8_at};
+use crate::{Error, Result};
+
+const GRAPHICS: &[u8] = b"BSS-Graphics\0";
+const COMPOSITION: &[u8] = b"BSS-Composition\0";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorMode {
+    Bgra,
+    Bgr,
+    Indexed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    None,
+    Rle,
+    Lz,
+}
+
+/// A parsed graphics header. Offsets are from the start of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    pub width: u16,
+    pub height: u16,
+    pub offset_x: i16,
+    pub offset_y: i16,
+    pub color: ColorMode,
+    pub compression: Compression,
+    pub unpacked_size: u32,
+    pub data_offset: usize,
+    pub data_size: u32,
+    pub palette_offset: usize,
+}
+
+impl Header {
+    /// Reads the graphics header that starts at `base`.
+    pub fn parse_at(data: &[u8], base: usize) -> Result<Header> {
+        if slice(data, base, GRAPHICS.len(), "BSS-Graphics header")? != GRAPHICS {
+            return Err(Error::Signature("BSS-Graphics"));
+        }
+        let color = match u8_at(data, base + 0x30, "colour mode")? {
+            0 => ColorMode::Bgra,
+            1 => ColorMode::Bgr,
+            2 => ColorMode::Indexed,
+            v => {
+                return Err(Error::Unsupported {
+                    what: "BSS-Graphics colour mode",
+                    value: v as u32,
+                })
+            }
+        };
+        let compression = match u8_at(data, base + 0x31, "compression")? {
+            0 => Compression::None,
+            1 => Compression::Rle,
+            2 => Compression::Lz,
+            v => {
+                return Err(Error::Unsupported {
+                    what: "BSS-Graphics compression",
+                    value: v as u32,
+                })
+            }
+        };
+        Ok(Header {
+            width: u16_at(data, base + 0x16, "width")?,
+            height: u16_at(data, base + 0x18, "height")?,
+            offset_x: i16_at(data, base + 0x20, "offset")?,
+            offset_y: i16_at(data, base + 0x22, "offset")?,
+            color,
+            compression,
+            unpacked_size: u32_at(data, base + 0x12, "unpacked size")?,
+            data_offset: base + u32_at(data, base + 0x32, "data offset")? as usize,
+            data_size: u32_at(data, base + 0x36, "data size")?,
+            palette_offset: base + u32_at(data, base + 0x3A, "palette offset")? as usize,
+        })
+    }
+}
+
+/// A decoded picture: RGBA, rows top-down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub rgba: Vec<u8>,
+}
+
+/// Whether `data` is a graphics file or a composition.
+pub fn is_bsg(data: &[u8]) -> bool {
+    data.starts_with(GRAPHICS) || data.starts_with(COMPOSITION)
+}
+
+/// Decodes a graphics file, or the first frame of a composition.
+pub fn decode(data: &[u8]) -> Result<Image> {
+    let base = if data.starts_with(COMPOSITION) {
+        0x20
+    } else {
+        0
+    };
+    decode_at(data, base)
+}
+
+/// Offsets of the frames of a composition (each a graphics header), or
+/// `[0]` for a plain graphics file.
+pub fn frames(data: &[u8]) -> Result<Vec<usize>> {
+    if !data.starts_with(COMPOSITION) {
+        Header::parse_at(data, 0)?;
+        return Ok(vec![0]);
+    }
+    let count = u8_at(data, 0x11, "frame count")?;
+    let mut offsets = Vec::with_capacity(count as usize);
+    let mut at = 0x20usize;
+    for _ in 0..count {
+        let h = Header::parse_at(data, at)?;
+        offsets.push(at);
+        at += 0x40 + h.data_size as usize;
+    }
+    Ok(offsets)
+}
+
+/// Decodes the graphics header at `base` and its pixels.
+pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
+    let h = Header::parse_at(data, base)?;
+    let (w, ht) = (h.width as usize, h.height as usize);
+    let pixel = if h.color == ColorMode::Indexed { 1 } else { 4 };
+    let len = (h.unpacked_size as usize).max(w * ht * pixel);
+    let mut buf = vec![0u8; len];
+    let mut src = Reader {
+        data: slice(
+            data,
+            h.data_offset,
+            h.data_size as usize,
+            "BSS-Graphics data",
+        )?,
+        pos: 0,
+    };
+    match h.compression {
+        Compression::None => {
+            if h.color == ColorMode::Bgr {
+                for (px, rgb) in buf.chunks_exact_mut(4).zip(src.data.chunks_exact(3)) {
+                    px[..3].copy_from_slice(rgb);
+                }
+            } else {
+                let n = src.data.len().min(buf.len());
+                buf[..n].copy_from_slice(&src.data[..n]);
+            }
+        }
+        Compression::Rle | Compression::Lz => {
+            let channels = match h.color {
+                ColorMode::Bgra => 4,
+                ColorMode::Bgr => 3,
+                ColorMode::Indexed => 1,
+            };
+            for ch in 0..channels {
+                if h.compression == Compression::Rle {
+                    unpack_rle(&mut src, &mut buf, ch, pixel)?;
+                } else {
+                    unpack_lz(&mut src, &mut buf, ch, pixel)?;
+                }
+            }
+        }
+    }
+    let palette = if h.color == ColorMode::Indexed {
+        Some(slice(data, h.palette_offset, 0x400, "palette")?)
+    } else {
+        None
+    };
+    let mut rgba = vec![0u8; w * ht * 4];
+    for y in 0..ht {
+        let src_row = (ht - 1 - y) * w * pixel;
+        for x in 0..w {
+            let out = &mut rgba[(y * w + x) * 4..][..4];
+            match (h.color, palette) {
+                (ColorMode::Indexed, Some(pal)) => {
+                    let c = &pal[buf[src_row + x] as usize * 4..][..4];
+                    out.copy_from_slice(&[c[2], c[1], c[0], 255]);
+                }
+                _ => {
+                    let p = &buf[src_row + x * 4..][..4];
+                    let a = if h.color == ColorMode::Bgr { 255 } else { p[3] };
+                    out.copy_from_slice(&[p[2], p[1], p[0], a]);
+                }
+            }
+        }
+    }
+    Ok(Image {
+        width: w as u32,
+        height: ht as u32,
+        offset_x: h.offset_x as i32,
+        offset_y: h.offset_y as i32,
+        rgba,
+    })
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl Reader<'_> {
+    fn byte(&mut self) -> Result<u8> {
+        let b = u8_at(self.data, self.pos, "compressed data")?;
+        self.pos += 1;
+        Ok(b)
+    }
+    fn i32(&mut self) -> Result<i32> {
+        let v = i32_at(self.data, self.pos, "compressed data")?;
+        self.pos += 4;
+        Ok(v)
+    }
+}
+
+fn put(buf: &mut [u8], dst: usize, b: u8) -> Result<()> {
+    *buf.get_mut(dst).ok_or_else(|| {
+        Error::Invalid(format!(
+            "compressed data writes past the picture at {dst:#x}"
+        ))
+    })? = b;
+    Ok(())
+}
+
+/// One channel of run-length data: an i32 byte count, then runs. A signed
+/// count byte `n >= 0` copies `n + 1` bytes; `n < 0` repeats the next byte
+/// `1 - n` times.
+fn unpack_rle(src: &mut Reader, buf: &mut [u8], mut dst: usize, step: usize) -> Result<()> {
+    let mut remaining = src.i32()?;
+    while remaining > 0 {
+        let n = src.byte()? as i8 as i32;
+        remaining -= 1;
+        if n >= 0 {
+            for _ in 0..=n {
+                put(buf, dst, src.byte()?)?;
+                remaining -= 1;
+                dst += step;
+            }
+        } else {
+            let b = src.byte()?;
+            remaining -= 1;
+            for _ in 0..1 - n {
+                put(buf, dst, b)?;
+                dst += step;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One channel of LZ data: a control byte, an i32 size counting these five
+/// bytes, then literals and back references (`control, distance, count`;
+/// `control, control` is a literal control byte). Distances above the
+/// control byte are one less. Each byte is then a delta from the previous
+/// pixel's.
+fn unpack_lz(src: &mut Reader, buf: &mut [u8], plane: usize, step: usize) -> Result<()> {
+    let mut dst = plane;
+    let control = src.byte()?;
+    let mut remaining = src.i32()? - 5;
+    while remaining > 0 {
+        let c = src.byte()?;
+        remaining -= 1;
+        if c == control {
+            let mut dist = src.byte()? as usize;
+            remaining -= 1;
+            if dist != control as usize {
+                let count = src.byte()?;
+                remaining -= 1;
+                if dist > control as usize {
+                    dist -= 1;
+                }
+                let back = dist * step;
+                for _ in 0..count {
+                    let from = dst.checked_sub(back).ok_or_else(|| {
+                        Error::Invalid("LZ reference before the start of the picture".into())
+                    })?;
+                    let b = *buf
+                        .get(from)
+                        .ok_or_else(|| Error::Invalid("LZ reference past the picture".into()))?;
+                    put(buf, dst, b)?;
+                    dst += step;
+                }
+                continue;
+            }
+        }
+        put(buf, dst, c)?;
+        dst += step;
+    }
+    let mut i = plane + step;
+    while i < buf.len() {
+        buf[i] = buf[i].wrapping_add(buf[i - step]);
+        i += step;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(w: u16, h: u16, color: u8, comp: u8, unpacked: u32, data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0u8; 0x40];
+        out[..GRAPHICS.len()].copy_from_slice(GRAPHICS);
+        out[0x12..0x16].copy_from_slice(&unpacked.to_le_bytes());
+        out[0x16..0x18].copy_from_slice(&w.to_le_bytes());
+        out[0x18..0x1A].copy_from_slice(&h.to_le_bytes());
+        out[0x20..0x22].copy_from_slice(&(-3i16).to_le_bytes());
+        out[0x22..0x24].copy_from_slice(&7i16.to_le_bytes());
+        out[0x30] = color;
+        out[0x31] = comp;
+        out[0x32..0x36].copy_from_slice(&0x40u32.to_le_bytes());
+        out[0x36..0x3A].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    #[test]
+    fn raw_bgra_bottom_up() {
+        // 1x2: bottom row stored first.
+        let data = header(1, 2, 0, 0, 8, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let img = decode(&data).unwrap();
+        assert_eq!((img.offset_x, img.offset_y), (-3, 7));
+        assert_eq!(img.rgba, [7, 6, 5, 8, 3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn raw_bgr() {
+        let data = header(2, 1, 1, 0, 8, &[1, 2, 3, 4, 5, 6]);
+        assert_eq!(decode(&data).unwrap().rgba, [3, 2, 1, 255, 6, 5, 4, 255]);
+    }
+
+    #[test]
+    fn rle_planes() {
+        // 3x1 BGR; each plane: count, then runs.
+        let mut d = Vec::new();
+        // B: repeat 10 three times (n = -2).
+        d.extend_from_slice(&2i32.to_le_bytes());
+        d.extend_from_slice(&[0xFE, 10]);
+        // G: literal 1, 2, 3 (n = 2).
+        d.extend_from_slice(&4i32.to_le_bytes());
+        d.extend_from_slice(&[2, 1, 2, 3]);
+        // R: literal 9 then repeat 8 twice.
+        d.extend_from_slice(&4i32.to_le_bytes());
+        d.extend_from_slice(&[0, 9, 0xFF, 8]);
+        let data = header(3, 1, 1, 1, 12, &d);
+        assert_eq!(
+            decode(&data).unwrap().rgba,
+            [9, 1, 10, 255, 8, 2, 10, 255, 8, 3, 10, 255]
+        );
+    }
+
+    #[test]
+    fn lz_indexed_with_delta() {
+        // 4x1 indexed. Control 0xF0. Literal 1, then a back reference of
+        // distance 1, count 3: raw bytes 1,1,1,1, deltas give 1,2,3,4.
+        let mut d = vec![0xF0];
+        d.extend_from_slice(&9i32.to_le_bytes());
+        d.extend_from_slice(&[1, 0xF0, 1, 3]);
+        let mut data = header(4, 1, 2, 2, 4, &d);
+        let pal_at = data.len() as u32;
+        data[0x3A..0x3E].copy_from_slice(&pal_at.to_le_bytes());
+        for i in 0..256u32 {
+            data.extend_from_slice(&[i as u8, 0, 0, 0]);
+        }
+        let img = decode(&data).unwrap();
+        let blues: Vec<u8> = img.rgba.chunks(4).map(|p| p[2]).collect();
+        assert_eq!(blues, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn composition_frames() {
+        let f1 = header(1, 1, 0, 0, 4, &[1, 2, 3, 4]);
+        let f2 = header(1, 1, 0, 0, 4, &[5, 6, 7, 8]);
+        let mut data = vec![0u8; 0x20];
+        data[..COMPOSITION.len()].copy_from_slice(COMPOSITION);
+        data[0x11] = 2;
+        data.extend_from_slice(&f1);
+        data.extend_from_slice(&f2);
+        let fr = frames(&data).unwrap();
+        assert_eq!(fr, [0x20, 0x20 + 0x44]);
+        assert_eq!(decode_at(&data, fr[1]).unwrap().rgba, [7, 6, 5, 8]);
+        assert_eq!(decode(&data).unwrap().rgba, [3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn bad_lz_reference() {
+        let mut d = vec![0xF0];
+        d.extend_from_slice(&8i32.to_le_bytes());
+        d.extend_from_slice(&[0xF0, 5, 1]);
+        let data = header(1, 1, 0, 2, 4, &d);
+        assert!(decode(&data).is_err());
+    }
+}
