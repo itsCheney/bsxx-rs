@@ -10,8 +10,9 @@ What `bsxx-format` reads. "How sure" says where each part comes from:
 
 | Part | How sure |
 | --- | --- |
-| Header, versions 1 to 3, folder tree with `>` and `<` entries | Public |
-| Shift-JIS names | Public |
+| Header, version 3, folder tree with `>` and `<` entries | Game (館) |
+| Versions 1 and 2 | Public |
+| Shift-JIS names | Public (館 uses ASCII names only) |
 
 The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at 0xA, u32 index offset at 0xC. Version 1 entries are 0x28 bytes (0x20-byte name, u32 offset, u32 size). Versions 2 and 3 use 12-byte entries (u32 name offset into the name block after the index, u32 offset, u32 size). A name starting with `>` opens a folder; `<` closes it. What version 3 changes over version 2 is not known yet.
 
@@ -19,9 +20,10 @@ The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at
 
 | Part | How sure |
 | --- | --- |
-| Header fields, colour modes 0 to 2, compressions 0 to 2 | Public |
+| Header fields; BGRA with run-length or LZ, BGR and 8-bit with run-length | Game (館) |
+| Uncompressed pictures, BGR or 8-bit with LZ | Public |
 | Palette as 256 BGRA entries, drawn opaque | Public |
-| Composition frame list | Public |
+| Composition frame list | Game (館, one or two frames) |
 | Composition header fields 0x12 to 0x1F | Not known |
 
 Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed pictures pack each channel on its own: run-length (signed count bytes), or LZ with a control byte followed by a delta pass. The x and y offsets place the picture on its canvas.
@@ -30,13 +32,30 @@ Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed 
 
 | Part | How sure |
 | --- | --- |
-| Signature `BSXScript 3.0` to `3.3` | Public |
-| Code offset and size, seven header tables, names in table 5 and messages in table 6 | Public (3.0) |
-| Instruction lengths | Public (3.0) |
-| Tables 0 to 4, header fields 0x10 to 0x28 and 0x34 | Not known |
+| Signature `BSXScript 3.0` to `3.3` | Public; 館 is 3.2 |
+| Code offset and size, the seven header tables and what they hold | Game (3.2) |
+| Label table and the 0x38 marks that place each label | Game (3.2) |
+| Instruction lengths | Game (3.2): the whole script walks with no gap |
+| Header fields 0x10 to 0x18, 0x28 and 0x34; second field of a label | Not known |
 | Operand meanings | Not known |
-| Changes in 3.1 to 3.3 | Not known |
+| Other script versions | Public (3.0) or not known |
 
-Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. Table 0 has 8-byte entries, which may be labels. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
+The script is one file, `bsxx.dat`, next to the archives. Each header table is (list offset, list size, block offset, block size):
 
-Opcodes so far, from public notes: 0x00 to 0x0B control flow (jumps, conditional jumps, call, return, label jumps), 0x0C to 0x19 and 0x3A to 0x3C binary operators, 0x12 move, 0x1A negate, 0x3D not, 0x1D message. The rest need the engine.
+| Table | Holds |
+| --- | --- |
+| 0 | Labels: 8-byte entries, code offset and a field not known yet |
+| 1 | String constants: file names, call text |
+| 2 | Names of `@` variables |
+| 3 | Names of `#` variables |
+| 4 | Empty in 館 |
+| 5 | Character names |
+| 6 | Messages |
+
+The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
+
+Opcodes so far, from public notes: 0x00 to 0x0B control flow (jumps, conditional jumps, call, return, label jumps), 0x0C to 0x19 and 0x3A to 0x3C binary operators, 0x12 move, 0x1A negate, 0x3D not, 0x1D message. From 館: 0x38 marks a label. The rest need the engine.
+
+## Other files
+
+Seen in 館's archives, not read yet: Ogg Vorbis sound, `.link` text files naming another picture (`bu01f0001a`), `_layout` and `.db` files in a brace-delimited text format, and `bsxx.cfg` next to the script.

@@ -5,14 +5,24 @@
 //!
 //! | Offset | Field |
 //! | --- | --- |
+//! | 0x1C | u32 count of `@` variables, `#` variables, table 4 entries |
 //! | 0x2C | code offset, u32 code size |
-//! | 0x38 + 0x10 * n | table `n` (0 to 6): u32 list offset, u32 list size in bytes, u32 block offset, u32 (not known) |
+//! | 0x38 + 0x10 * n | table `n` (0 to 6): u32 list offset, u32 list size in bytes, u32 block offset, u32 block size in bytes |
 //!
-//! Table 0 has 8-byte entries; the others are lists of u32 offsets, in
-//! UTF-16 units, into their block of zero-terminated UTF-16LE strings.
-//! Table 5 holds character names and table 6 messages. What tables 0 to 4
-//! hold, and the fields at 0x10 to 0x28 and 0x34, still have to be read
-//! from the engine.
+//! | Table | Holds |
+//! | --- | --- |
+//! | 0 | labels: 8-byte entries, u32 code offset and a u32 not known yet |
+//! | 1 | string constants (file names, call text) |
+//! | 2 | names of `@` variables |
+//! | 3 | names of `#` variables |
+//! | 4 | empty in the scripts seen so far |
+//! | 5 | character names |
+//! | 6 | messages |
+//!
+//! Tables 1 to 6 are lists of u32 offsets, in UTF-16 units, into their
+//! block of zero-terminated UTF-16LE strings. Opcode 0x38 marks where label
+//! `n` sits in the code. The fields at 0x10 to 0x18, 0x28 and 0x34 still
+//! have to be read from the engine.
 //!
 //! The code is byte code: one opcode byte, then operands whose length
 //! depends on the opcode (see [`instruction_len`]).
@@ -22,6 +32,14 @@ use crate::{Error, Result};
 
 /// Number of string or label tables in the header.
 pub const TABLES: usize = 7;
+/// Table of labels.
+pub const LABEL_TABLE: usize = 0;
+/// Table of string constants.
+pub const CONSTANT_TABLE: usize = 1;
+/// Table of `@` variable names.
+pub const GLOBAL_TABLE: usize = 2;
+/// Table of `#` variable names.
+pub const VARIABLE_TABLE: usize = 3;
 /// Table of character names.
 pub const NAME_TABLE: usize = 5;
 /// Table of message text.
@@ -35,8 +53,7 @@ pub struct Table {
     pub list_offset: usize,
     pub list_size: usize,
     pub block_offset: usize,
-    /// Fourth field of the header group, not known yet.
-    pub extra: u32,
+    pub block_size: usize,
 }
 
 /// A script file, kept whole; tables are read on demand.
@@ -67,7 +84,7 @@ impl Script {
             list_offset: 0,
             list_size: 0,
             block_offset: 0,
-            extra: 0,
+            block_size: 0,
         }; TABLES];
         for (n, t) in tables.iter_mut().enumerate() {
             let at = 0x38 + 0x10 * n;
@@ -75,9 +92,10 @@ impl Script {
                 list_offset: word(at)?,
                 list_size: word(at + 4)?,
                 block_offset: word(at + 8)?,
-                extra: word(at + 12)? as u32,
+                block_size: word(at + 12)?,
             };
             slice(&data, t.list_offset, t.list_size, "BSXScript table")?;
+            slice(&data, t.block_offset, t.block_size, "BSXScript table")?;
         }
         Ok(Script {
             data,
@@ -116,7 +134,8 @@ impl Script {
             )));
         }
         let units = u32_at(&self.data, t.list_offset + index * 4, "string offset")? as usize;
-        cstr_utf16(&self.data, t.block_offset + units * 2, "string")
+        let block = &self.data[t.block_offset..t.block_offset + t.block_size];
+        cstr_utf16(block, units * 2, "string")
     }
 
     pub fn message(&self, index: usize) -> Result<String> {
@@ -127,15 +146,15 @@ impl Script {
         self.string(NAME_TABLE, index)
     }
 
-    /// Entries of table 0 as raw (u32, u32) pairs.
-    pub fn table0(&self) -> Result<Vec<(u32, u32)>> {
-        let t = &self.tables[0];
+    /// The labels: (code offset, second field) for each.
+    pub fn labels(&self) -> Result<Vec<(u32, u32)>> {
+        let t = &self.tables[LABEL_TABLE];
         (0..t.list_size / 8)
             .map(|i| {
                 let at = t.list_offset + i * 8;
                 Ok((
-                    u32_at(&self.data, at, "table 0")?,
-                    u32_at(&self.data, at + 4, "table 0")?,
+                    u32_at(&self.data, at, "label table")?,
+                    u32_at(&self.data, at + 4, "label table")?,
                 ))
             })
             .collect()
@@ -190,8 +209,8 @@ impl Instruction<'_> {
 /// Total length of the instruction at the start of `code`, opcode
 /// included. `None` for an opcode not known yet.
 ///
-/// Lengths as known for `BSXScript 3.0`; later versions still have to be
-/// checked against their engines.
+/// The lengths hold for every instruction of a `BSXScript 3.2` script
+/// (館); other versions still have to be checked.
 pub fn instruction_len(code: &[u8]) -> Option<usize> {
     let op = *code.first()?;
     let u32_op = |at: usize| u32_at(code, at, "operand").ok().map(|v| v as usize);
@@ -281,6 +300,7 @@ mod tests {
             out.extend_from_slice(&list);
             let block_at = out.len();
             set(&mut out, hdr + 8, block_at);
+            set(&mut out, hdr + 12, block.len());
             out.extend_from_slice(&block);
         }
         out

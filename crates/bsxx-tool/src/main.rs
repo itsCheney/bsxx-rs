@@ -6,6 +6,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// `println!` that hands a closed pipe back as an error instead of
+/// panicking.
+macro_rules! out {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        writeln!(std::io::stdout().lock(), $($t)*)?
+    }};
+}
+
+macro_rules! outp {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        write!(std::io::stdout().lock(), $($t)*)?
+    }};
+}
+
 const USAGE: &str = "\
 usage: bsxx-tool <command> ...
   ls <archive>                       list the files in a BSAr archive
@@ -36,6 +52,13 @@ fn main() -> ExitCode {
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
+        // Output piped into `head` and the like.
+        Err(e)
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) =>
+        {
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::FAILURE
@@ -47,9 +70,9 @@ type Res = Result<(), Box<dyn std::error::Error>>;
 
 fn ls(arc: &Path) -> Res {
     let a = bsa::Archive::open(arc)?;
-    println!("version {}, {} files", a.index.version, a.entries().len());
+    out!("version {}, {} files", a.index.version, a.entries().len());
     for e in a.entries() {
-        println!("{:>10x} {:>10} {}", e.offset, e.size, e.path);
+        out!("{:>10x} {:>10} {}", e.offset, e.size, e.path);
     }
     Ok(())
 }
@@ -69,7 +92,7 @@ fn extract(arc: &Path, dir: &Path, filter: &str) -> Res {
         }
         fs::write(&out, a.read(e)?)?;
     }
-    println!("extracted {} files", entries.len());
+    out!("extracted {} files", entries.len());
     Ok(())
 }
 
@@ -90,7 +113,7 @@ fn png(file: &Path, dir: &Path) -> Res {
         let img = bsg::decode_at(&data, at)?;
         let out = dir.join(format!("{stem}#{i:03}.png"));
         write_png(&out, &img)?;
-        println!(
+        out!(
             "{} {}x{} at ({}, {})",
             out.display(),
             img.width,
@@ -108,21 +131,24 @@ fn load_script(file: &Path) -> Result<script::Script, Box<dyn std::error::Error>
 
 fn script_info(file: &Path) -> Res {
     let s = load_script(file)?;
-    println!("BSXScript 3.{}", s.minor);
-    print!("header 0x10..0x38:");
+    out!("BSXScript 3.{}", s.minor);
+    outp!("header 0x10..0x38:");
     for at in (0x10..0x38).step_by(4) {
-        print!(" {:x}", s.header_field(at).unwrap_or(0));
+        outp!(" {:x}", s.header_field(at).unwrap_or(0));
     }
-    println!();
-    println!("code at {:#x}, {} bytes", s.code_offset, s.code_size);
+    out!();
+    out!("code at {:#x}, {} bytes", s.code_offset, s.code_size);
     for (n, t) in s.tables.iter().enumerate() {
-        println!(
-            "table {n}: list {:#x} ({} bytes), block {:#x}, extra {:#x}",
-            t.list_offset, t.list_size, t.block_offset, t.extra
+        out!(
+            "table {n}: list {:#x} ({} bytes), block {:#x} ({} bytes)",
+            t.list_offset,
+            t.list_size,
+            t.block_offset,
+            t.block_size
         );
         if n > 0 {
             for i in 0..s.string_count(n).min(3) {
-                println!(
+                out!(
                     "  {i}: {}",
                     s.string(n, i).unwrap_or_else(|e| e.to_string())
                 );
@@ -137,13 +163,13 @@ fn script_info(file: &Path) -> Res {
             Err(e) => bad = Some(e),
         }
     }
-    print!("opcodes:");
+    outp!("opcodes:");
     for (op, n) in &counts {
-        print!(" {op:02x}x{n}");
+        outp!(" {op:02x}x{n}");
     }
-    println!();
+    out!();
     if let Some(e) = bad {
-        println!("stopped: {e}");
+        out!("stopped: {e}");
     }
     Ok(())
 }
@@ -157,7 +183,7 @@ fn text(file: &Path) -> Res {
                 Some(n) => format!("【{}】", s.name(n as usize)?),
                 None => String::new(),
             };
-            println!("{}{}", name, s.message(msg as usize)?);
+            out!("{}{}", name, s.message(msg as usize)?);
         }
     }
     Ok(())
@@ -167,11 +193,11 @@ fn dis(file: &Path) -> Res {
     let s = load_script(file)?;
     for ins in s.instructions() {
         let ins = ins?;
-        print!("{:08x}  {:02x}", ins.offset, ins.opcode);
+        outp!("{:08x}  {:02x}", ins.offset, ins.opcode);
         for b in ins.operands {
-            print!(" {b:02x}");
+            outp!(" {b:02x}");
         }
-        println!();
+        out!();
     }
     Ok(())
 }
@@ -184,6 +210,8 @@ struct Tally {
     scripts: usize,
     script_versions: BTreeMap<u8, usize>,
     archive_versions: BTreeMap<u16, usize>,
+    image_kinds: BTreeMap<String, usize>,
+    labels: usize,
     other: BTreeMap<String, usize>,
     errors: Vec<String>,
 }
@@ -219,14 +247,21 @@ fn check(dir: &Path) -> Res {
             check_data(&mut t, &name, &fs::read(&path)?);
         }
     }
-    println!(
+    out!(
         "{} archives {:?}, {} files in them or loose, {} images, {} scripts {:?}",
-        t.archives, t.archive_versions, t.files, t.images, t.scripts, t.script_versions
+        t.archives,
+        t.archive_versions,
+        t.files,
+        t.images,
+        t.scripts,
+        t.script_versions
     );
-    println!("other kinds: {:?}", t.other);
-    println!("{} errors", t.errors.len());
+    out!("image frames by colour/compression: {:?}", t.image_kinds);
+    out!("{} labels, each marked in the code where listed", t.labels);
+    out!("other kinds: {:?}", t.other);
+    out!("{} errors", t.errors.len());
     for e in t.errors.iter().take(50) {
-        println!("  {e}");
+        out!("  {e}");
     }
     Ok(())
 }
@@ -236,8 +271,12 @@ fn check_data(t: &mut Tally, name: &str, data: &[u8]) {
     if bsg::is_bsg(data) {
         t.images += 1;
         let res = bsg::frames(data).and_then(|fr| {
-            fr.into_iter()
-                .try_for_each(|at| bsg::decode_at(data, at).map(|_| ()))
+            fr.into_iter().try_for_each(|at| {
+                let h = bsg::Header::parse_at(data, at)?;
+                let kind = format!("{:?}/{:?}", h.color, h.compression);
+                *t.image_kinds.entry(kind).or_default() += 1;
+                bsg::decode_at(data, at).map(|_| ())
+            })
         });
         if let Err(e) = res {
             t.errors.push(format!("{name}: {e}"));
@@ -246,8 +285,21 @@ fn check_data(t: &mut Tally, name: &str, data: &[u8]) {
         t.scripts += 1;
         *t.script_versions.entry(minor).or_default() += 1;
         let res = script::Script::parse(data.to_vec()).and_then(|s| {
+            let labels = s.labels()?;
+            t.labels += labels.len();
             for ins in s.instructions() {
-                if let Some((_, m, n)) = ins?.message() {
+                let ins = ins?;
+                if ins.opcode == 0x38 {
+                    // A label mark: its entry must point here.
+                    let n = u32::from_le_bytes(ins.operands[..4].try_into().unwrap()) as usize;
+                    if labels.get(n).map(|l| l.0 as usize) != Some(ins.offset) {
+                        return Err(bsxx_format::Error::Invalid(format!(
+                            "label {n} is marked at {:#x} but listed elsewhere",
+                            ins.offset
+                        )));
+                    }
+                }
+                if let Some((_, m, n)) = ins.message() {
                     s.message(m as usize)?;
                     if let Some(n) = n {
                         s.name(n as usize)?;

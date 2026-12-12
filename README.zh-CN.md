@@ -9,7 +9,7 @@
 
 ## 进度
 
-格式读取部分支持 `BSAr` 封包、`BSS-Graphics` 图像和 `BSS-Composition` 容器，以及 `BSXScript 3.x` 脚本的结构（文件头、字符串表、指令长度）。各游戏的进度见 [docs/games.md](docs/games.md)（英文）。
+格式读取部分支持 `BSAr` 封包、`BSS-Graphics` 图像和 `BSS-Composition` 容器，以及 `BSXScript 3.x` 脚本的结构（文件头、各表、标签、指令长度）。館 ～官能奇譚～ 的全部文件都能无误读取。各游戏的进度见 [docs/games.md](docs/games.md)（英文）。
 
 ## 开始使用
 

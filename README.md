@@ -9,7 +9,7 @@ A reimplementation of BISHOP's BSXX engine in Rust. It reads the original game f
 
 ## Status
 
-The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, string tables, instruction lengths). Per-game status is in [docs/games.md](docs/games.md).
+The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, tables, labels, instruction lengths). All of 館 ～官能奇譚～ reads without errors. Per-game status is in [docs/games.md](docs/games.md).
 
 ## Getting started
 
