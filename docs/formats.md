@@ -74,4 +74,57 @@ Package discs carry an ISO 9660 tree next to a UDF one, so the ISO 9660 tree is 
 
 ## Other files
 
-Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads the bytes straight from the file at the entry's offset) or loose in a folder, and is looked up by name before the first dot. See [sound.md](sound.md). Seen in 館's archives, not read yet: `.link` text files naming another picture (`bu01f0001a`), `_layout` and `.db` files in a brace-delimited text format, and `bsxx.cfg` next to the script.
+Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads the bytes straight from the file at the entry's offset) or loose in a folder, and is looked up by name before the first dot. See [sound.md](sound.md). The text files below are not read yet; this is what all eleven games in [games.md](games.md) hold. The per-user `bsxx.ini` the engine writes is a binary settings file, covered with the saves.
+
+## Text files (not read yet)
+
+| Part | How sure |
+| --- | --- |
+| `bsxx.cfg` layout, sections, value forms | Game (all eleven) |
+| Layout files, lists, `.db` | Game (all eleven) |
+| Animation files | Game (all eleven) |
+| `.link` files | Game (all eleven) |
+| Duplicate keys, case of names, escapes, how keyframes are tweened | Not known (exe not read yet) |
+
+### `bsxx.cfg`
+
+Loose next to `bsxx.dat`. Shift-JIS, CRLF, INI style: `[section]` lines, then `key = value`. Keys hold spaces (`line length`, `quick save`); keys and values are padded with tabs. `;` starts a comment, also after a value. Every game has the same 30 sections (`[main window]`, `[default font]`, `[message window]`, `[select window]`, `[system button]`, `[title phase]`, `[config screen]`, `[museum phase - cg]` and so on); some add `[map phase]`, `[extra window]`, `[pcall parameter]`, `[detailed sound setting]`, `[detailed effect setting]`. No section repeats. A key repeats only in `[bu color adjustment]` (five games, one or two keys each), sometimes with a different value.
+
+Value forms seen:
+
+- Integers, also as small sums: `182+68*9`, `25*3`, `116+28*0`.
+- Floats with no leading zero: `.125`.
+- Comma lists, items may be sums: `btn_voice, 4, 88, 122, game`; `196, 38, 632, 25*3`.
+- Picture and db names; `printf` patterns (`cg_thumb%d_%d`).
+- Regular expressions, and a pattern with its replacement after a comma: `(bg[0-9]{5})a([a-z]),$1b$2`.
+- Script variable names: `#loveero_meter.delta`, comma lists of them.
+- Colour values marked `*0x` or `&0x` (`[bu color adjustment]`).
+- Text with `$0` and `\n` kept literally in the file (`prohibited` of `[default font]`).
+
+### Layouts, lists and `.db` files
+
+In `define.bsa`: `museum_buex_layout`, `bgv_layout` (all games), `system_config_ex.layout` (2020 on), `status_layout`, `bgm_select`, `scene_name.db`, `chart.db`. UTF-8 without BOM, CRLF. A small brace format:
+
+- A file is one value, normally an object `{ ... }`.
+- Object members are `key: value`; keys are bare names or quoted strings (`"L00_001_01": "..."` in `scene_name.db`).
+- Arrays `[ ... ]`. Commas are optional between members and items: array rows on their own lines have none, `pos:[424, 5]` has one.
+- Values: quoted strings, integers, floats (`.5`, `0.094`), negative numbers, and sums with `+ - * ( )` (`1024-(80+128)`). No bare words as values.
+- `;` starts a comment to the end of the line.
+
+`bgm_select` is `{ set: [ ["bgm07", "bgm13"] ... ] }`: one row per music room entry, one name per mode.
+
+### Animation files
+
+`eyecatch*.txt` and a few others (`A-H-E.txt`, `deal.txt`, `turn.txt`) in `define.bsa`. UTF-8, XML-like, one `<layer>` per file holding `<frame/>` keyframes:
+
+| Element | Attributes seen |
+| --- | --- |
+| `layer` | `fps` (`29.97`, `60`), `begin`, `end`, `continue="true"`, `anchor="x y"`, `surface="a b"` |
+| `frame` | `no` (may be fractional, `4.5`), `pos="x y"` (may be fractional), `delta_pos="x y"`, `opacity` (0 to 100), `scale`, `x_angle` |
+
+A frame sets only the attributes it names.
+
+### `.link` files
+
+In the picture archives, next to the pictures (`b/f/link/bu05f0061b.link`). The whole file is one picture name and CRLF: the picture to use in place of this one.
+
