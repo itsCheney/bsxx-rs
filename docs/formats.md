@@ -22,10 +22,12 @@ The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at
 | --- | --- |
 | Header fields; BGRA with run-length or LZ, BGR and 8-bit with run-length | Game (館) |
 | 8-bit with LZ or uncompressed | Game (牝教師4, 黒の教室) |
+| BGR with LZ, uncompressed BGRA | Game (放課後3, 淫獄の放課後) |
 | Uncompressed BGR | Public |
 | Palette as 256 BGRA entries, drawn opaque | Public |
 | 8-bit with palette offset 0: no palette, drawn as grey | Game (支配の教壇, `_hit` button masks) |
 | Composition frame list | Game (館, one or two frames) |
+| Composition with only its header: no frames | Game (淫獄の放課後2) |
 | Composition header fields 0x12 to 0x1F | Not known |
 
 Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed pictures pack each channel on its own: run-length (signed count bytes), or LZ with a control byte followed by a delta pass. The x and y offsets place the picture on its canvas.
@@ -38,7 +40,7 @@ Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed 
 | Code offset and size, the seven header tables and what they hold | Game (3.1 to 3.3, same layout) |
 | Label table and the 0x38 marks that place each label | Game (3.1 to 3.3) |
 | Instruction lengths | Game (3.1 to 3.3): every script walks with no gap, same lengths in all three |
-| Header fields 0x10 to 0x18, 0x28 and 0x34; second field of a label | Not known |
+| Header fields 0x10 to 0x18, 0x28 and 0x34; second field of a label | Not known (field 0x18 is 0 in 放課後3's 3.1 and 0x8A in 3.2 and 3.3) |
 | Operand meanings | Not known |
 | Version 3.0 | Public |
 
@@ -50,7 +52,7 @@ The script is one file, `bsxx.dat`, next to the archives. Each header table is (
 | 1 | String constants: file names, call text |
 | 2 | Names of `@` variables |
 | 3 | Names of `#` variables |
-| 4 | Empty in 館 |
+| 4 | Empty in every game checked |
 | 5 | Character names |
 | 6 | Messages |
 

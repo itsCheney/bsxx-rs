@@ -20,6 +20,8 @@
 //!
 //! A composition starts with `BSS-Composition\0`, a u8 frame count at 0x11,
 //! and at 0x20 the frames, each a graphics header followed by its data.
+//! Some games ship a composition that is only the 0x20-byte header (with
+//! a frame count of 1); it is read as having no frames.
 
 use crate::bytes::{i16_at, i32_at, slice, u16_at, u32_at, u8_at};
 use crate::{Error, Result};
@@ -129,13 +131,17 @@ pub fn decode(data: &[u8]) -> Result<Image> {
 }
 
 /// Offsets of the frames of a composition (each a graphics header), or
-/// `[0]` for a plain graphics file.
+/// `[0]` for a plain graphics file. A composition that ends after its
+/// header has no frames.
 pub fn frames(data: &[u8]) -> Result<Vec<usize>> {
     if !data.starts_with(COMPOSITION) {
         Header::parse_at(data, 0)?;
         return Ok(vec![0]);
     }
     let count = u8_at(data, 0x11, "frame count")?;
+    if data.len() == 0x20 {
+        return Ok(Vec::new());
+    }
     let mut offsets = Vec::with_capacity(count as usize);
     let mut at = 0x20usize;
     for _ in 0..count {
@@ -422,6 +428,16 @@ mod tests {
         assert_eq!(fr, [0x20, 0x20 + 0x44]);
         assert_eq!(decode_at(&data, fr[1]).unwrap().rgba, [7, 6, 5, 8]);
         assert_eq!(decode(&data).unwrap().rgba, [3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn header_only_composition() {
+        let mut data = vec![0u8; 0x20];
+        data[..COMPOSITION.len()].copy_from_slice(COMPOSITION);
+        data[0x11] = 1;
+        assert!(frames(&data).unwrap().is_empty());
+        data.extend_from_slice(&[0; 4]);
+        assert!(frames(&data).is_err());
     }
 
     #[test]

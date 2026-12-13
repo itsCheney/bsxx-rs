@@ -211,6 +211,7 @@ struct Tally {
     script_versions: BTreeMap<u8, usize>,
     archive_versions: BTreeMap<u16, usize>,
     image_kinds: BTreeMap<String, usize>,
+    empty_compositions: usize,
     labels: usize,
     other: BTreeMap<String, usize>,
     errors: Vec<String>,
@@ -257,6 +258,9 @@ fn check(dir: &Path) -> Res {
         t.script_versions
     );
     out!("image frames by colour/compression: {:?}", t.image_kinds);
+    if t.empty_compositions > 0 {
+        out!("{} compositions with no frames", t.empty_compositions);
+    }
     out!("{} labels, each marked in the code where listed", t.labels);
     out!("other kinds: {:?}", t.other);
     out!("{} errors", t.errors.len());
@@ -271,9 +275,16 @@ fn check_data(t: &mut Tally, name: &str, data: &[u8]) {
     if bsg::is_bsg(data) {
         t.images += 1;
         let res = bsg::frames(data).and_then(|fr| {
+            if fr.is_empty() {
+                t.empty_compositions += 1;
+            }
             fr.into_iter().try_for_each(|at| {
                 let h = bsg::Header::parse_at(data, at)?;
-                let kind = format!("{:?}/{:?}", h.color, h.compression);
+                let palette = match (h.color, h.palette_offset) {
+                    (bsg::ColorMode::Indexed, None) => " without palette",
+                    _ => "",
+                };
+                let kind = format!("{:?}{palette}/{:?}", h.color, h.compression);
                 *t.image_kinds.entry(kind).or_default() += 1;
                 bsg::decode_at(data, at).map(|_| ())
             })

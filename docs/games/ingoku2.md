@@ -1,0 +1,24 @@
+# 淫獄の放課後2
+
+DL version, 2025 (archive dated 2025-01-31). The download holds an installer folder. The game files are in `Files/`.
+
+| File | SHA-256 | Notes |
+| --- | --- | --- |
+| `Files/ingk2dl.exe` | `3c2b90dc7d9f1933ff357130858870dbaa5b8bd77c4b141e3c5d8fa99505803e` | The engine. PE time stamp 2024-12-10 01:27:36 UTC, 32-bit, not packed. |
+| `Files/startup.exe` | `6c8fbda66551e6d1f9ae5f364747be730c02336df6e2a1704449177378eea988` | Launcher, time stamp 2024-05-01. |
+| `Files/boot.exe` | `6a5d66bd495c3bba4bbee6c601c07678550e5c3817460c9c1d701a891e5e6f23` | Time stamp 2024-12-10. |
+| `Files/bsxx.dat` | `f2dfc8b15523bd06219c464038eff50e258d195ba83b9b27f299dbaa1bb0be30` | Script, `BSXScript 3.3`. |
+
+## What reads
+
+- 21 archives, 22,508 files.
+- 6,989 pictures. Frames: BGRA with LZ 3,420, BGRA with run-length 2,657, 8-bit with run-length 1,096, BGR with run-length 126, BGR with LZ 3. All decode.
+- Three compositions in `GraphicsBU04.bsa` are only the 0x20-byte header with a frame count of 1: `a/f/body/bu04f0081a_hair.bsg`, `bu04f6001a_hair.bsg` and `bu04f6081a_hair.bsg`. The reader treats these as having no frames. What the engine does with them is not known.
+- The script: 1.87 MB of code, 2,923 labels, 34,451 messages, 24 character names, 59 `#` and 1 `@` variables.
+- `bsxx-tool check` reports 0 errors.
+
+The engine is not packed, so it can be read for the VM work.
+
+## Not yet
+
+Everything that runs: the VM, engine calls, screens. The `.link`, `_layout` and `.db` files and `bsxx.cfg`.
