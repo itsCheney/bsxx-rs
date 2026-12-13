@@ -75,7 +75,6 @@ impl Picture {
     /// (Read). The data checked has mode 2 in every picture with an alpha
     /// plane and mode 0 in the others.
     pub fn from_frames(f: bsg::Frames) -> Picture {
-        let single = f.images.len() == 1;
         let parts = f
             .images
             .into_iter()
@@ -90,9 +89,11 @@ impl Picture {
             })
             .collect::<Vec<_>>();
         // A plain file is its own canvas; a composition has the size of its
-        // header.
+        // header, also when it holds one frame only (a character picture is
+        // such a file: its parts sit inside a larger canvas). A canvas of
+        // size 0 falls back to the first part.
         let (width, height) = match parts.first() {
-            Some(p) if single => (p.width, p.height),
+            Some(p) if f.width == 0 || f.height == 0 => (p.width, p.height),
             _ => (f.width, f.height),
         };
         Picture {

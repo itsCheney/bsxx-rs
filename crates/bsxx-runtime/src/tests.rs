@@ -2150,6 +2150,48 @@ fn message_wait_starts_after_the_text_is_shown() {
     assert_eq!(s.wait, Wait::None);
 }
 
+/// A session as a load leaves it: the VM stands behind the first message.
+fn loaded_behind_message() -> Session {
+    let mut s = window_session("abcd");
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    let mut t = window_session("abcd");
+    t.vm.pc = s.vm.pc;
+    t.vm.message_ring = s.vm.message_ring.clone();
+    t
+}
+
+#[test]
+fn after_load_shows_windows_and_redraws_the_last_message() {
+    let mut t = loaded_behind_message();
+    t.after_load(&[0, 0, 5]);
+    assert_eq!(t.windows, [true, true, false, false]);
+    assert_eq!(t.message, Some((None, "abcd".to_string())));
+    // All of the text is there at once, and a click is awaited.
+    assert!(!t.ui_revealing());
+    assert_eq!(t.wait, Wait::Message);
+    assert!(t.click());
+    assert_eq!(t.run_until_blocked(10_000).unwrap(), Stop::Message);
+    assert_eq!(t.message.as_ref().map(|m| m.1.as_str()), Some("after"));
+}
+
+#[test]
+fn after_load_with_the_message_window_off_draws_no_message() {
+    let mut t = loaded_behind_message();
+    t.after_load(&[1, 0, 0]);
+    assert_eq!(t.windows, [false, true, true, false]);
+    assert_eq!(t.message, None);
+    assert_eq!(t.wait, Wait::None);
+}
+
+#[test]
+fn after_load_without_window_states_keeps_the_windows() {
+    let mut t = loaded_behind_message();
+    t.windows = [true, false, true, true];
+    t.after_load(&[]);
+    assert_eq!(t.windows, [true, false, true, true]);
+    assert!(t.message.is_some());
+}
+
 #[test]
 fn click_during_the_reveal_shows_the_rest_and_keeps_waiting() {
     let mut s = window_session("abcd");
@@ -3098,5 +3140,47 @@ radio button = lamp\nauto only = auto\n";
         s.input(Input::Key(KeyCode::Enter));
         assert!(s.has_quit());
         let _ = SaveLoadKind::Save;
+    }
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use crate::picture::Picture;
+    use bsxx_format::bsg::{Frames, Image};
+
+    fn image(w: u32, h: u32, ox: i32, oy: i32) -> Image {
+        Image {
+            width: w,
+            height: h,
+            offset_x: ox,
+            offset_y: oy,
+            rgba: vec![255; (w * h * 4) as usize],
+            blend_mode: 2,
+            opacity: 255,
+        }
+    }
+
+    #[test]
+    fn one_frame_composition_keeps_its_canvas() {
+        // A character body: one part inside a larger canvas.
+        let f = Frames {
+            width: 20,
+            height: 30,
+            images: vec![image(5, 6, 3, 4)],
+        };
+        let p = Picture::from_frames(f);
+        assert_eq!((p.width, p.height), (20, 30));
+        assert_eq!((p.parts[0].x, p.parts[0].y), (3, 4));
+    }
+
+    #[test]
+    fn empty_canvas_falls_back_to_the_part() {
+        let f = Frames {
+            width: 0,
+            height: 0,
+            images: vec![image(5, 6, 0, 0)],
+        };
+        let p = Picture::from_frames(f);
+        assert_eq!((p.width, p.height), (5, 6));
     }
 }

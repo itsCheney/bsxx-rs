@@ -70,6 +70,8 @@ Save files, see [../saves.md](../saves.md):
 | Lua store and restore helper, `OutputData`, `InputData` | 0x43EFC0, 0x43E2A0, 0x43E410 |
 | Volumes: bgm, se, voice write; voice read | 0x463EF0, 0x4649F0, 0x4689D0; 0x468B10 |
 | Window manager: common write, slot write | 0x508630, 0x508750 |
+| Window manager: slot read; message window slot read, shown test | 0x5087E0, 0x505F00, 0x41AB90 |
+| Load slot: redraw of the last message after the windows are read | 0x415230 |
 | Museum list: write, read | 0x4C8780, 0x4C3BB0 |
 | Flag table: common write, read; slot write, read | 0x480CC0, 0x481000; 0x481370, 0x4816D0 |
 | Slot system state: write, read | 0x450650, 0x450730 |

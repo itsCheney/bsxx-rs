@@ -874,6 +874,68 @@ impl Session {
         self.end_wait();
     }
 
+    /// What the engine does once a slot is loaded: the windows take the
+    /// states the file saved (state 0 is shown; the file has one per
+    /// registered window, in the order message, game menu, information; an
+    /// empty list leaves the windows as they are), and when the message
+    /// window is shown the last message of the ring is drawn again at once.
+    /// Guess: the extra window (the fourth) is closed after a load.
+    ///
+    /// Guess: a save is made while the engine waits for a click on the last
+    /// message, so when the VM stands right behind that message the session
+    /// waits for a click again instead of running on into the next one.
+    pub fn after_load(&mut self, window_states: &[u32]) {
+        if !window_states.is_empty() {
+            for i in 0..3 {
+                self.windows[i] = window_states.get(i).is_none_or(|&st| st == 0);
+            }
+            self.windows[3] = false;
+        }
+        if let Some(ui) = &mut self.ui {
+            ui.clear_message();
+        }
+        self.message = None;
+        if !self.windows[0] {
+            return;
+        }
+        let Some(&at) = self.vm.message_ring.back() else {
+            return;
+        };
+        let sc = self.vm.script();
+        let Some(ins) = sc
+            .instructions()
+            .map_while(|i| i.ok())
+            .find(|i| i.offset == at)
+        else {
+            return;
+        };
+        let Some((kind, msg, name)) = ins.message() else {
+            return;
+        };
+        let len = 1 + ins.operands.len();
+        let (Ok(text), name) = (
+            sc.message(msg as usize),
+            name.filter(|_| kind >= 1)
+                .and_then(|n| sc.name(n as usize).ok()),
+        ) else {
+            return;
+        };
+        let right_after = self.vm.pc == at + len;
+        self.auto_wait = self.auto_wait_ms(&text, 0);
+        self.message = Some((name.clone(), text.clone()));
+        if let Some(ui) = &mut self.ui {
+            // Speed factor 0 shows all of the text at once.
+            let notes = ui.set_message(name.as_deref(), &text, self.now_ms, 0.0, true);
+            for n in notes {
+                self.report(n);
+            }
+        }
+        if right_after && !self.skip {
+            self.wait = Wait::Message;
+            self.set_auto_deadline();
+        }
+    }
+
     /// What opcode 0x00 does on the engine side, after the VM is reset.
     fn reset_engine(&mut self) {
         // Guess: a reset clears the layers, tasks and windows.

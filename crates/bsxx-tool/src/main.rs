@@ -995,6 +995,14 @@ fn diff_run(a: &[&str]) -> std::result::Result<bool, Box<dyn std::error::Error>>
 /// Longest stretch of virtual time `snap` lets a script run before it gives
 /// up on it reaching a click or a choice.
 const SNAP_PHASE_MS: u64 = 600_000;
+/// Most phases `--title` runs while it waits for the title to open.
+const TITLE_ROUNDS: u32 = 50;
+
+/// Whether `snap` runs another phase: `--clicks` of them, and while a
+/// `--title` press is still waiting, up to `TITLE_ROUNDS`.
+fn snap_wants_round(round: u32, clicks: u32, title_pending: bool) -> bool {
+    round < clicks || (title_pending && round < TITLE_ROUNDS)
+}
 
 fn event_line(e: &bsxx_runtime::session::Event) -> String {
     use bsxx_runtime::session::Event;
@@ -1121,6 +1129,13 @@ fn snap(a: &[&str]) -> Res {
         let data = fs::read(file)?;
         let slot = save::SlotSave::read(&data, &save::SlotLayout::guess(&data)?)?;
         s.load_slot(&slot)?;
+        // Until load_slot calls it itself: windows and the last message.
+        let states: Vec<u32> = slot
+            .layers
+            .as_ref()
+            .map(|l| l.windows.iter().map(|w| w.state).collect())
+            .unwrap_or_default();
+        s.after_load(&states);
         out!("loaded {f}: {} layers", s.visible_layers());
     }
     if let Some(d) = saves {
@@ -1160,7 +1175,11 @@ fn snap(a: &[&str]) -> Res {
         }
         Ok(())
     };
-    for _ in 0..clicks {
+    // With --title the loop goes on past --clicks until the button is pressed
+    // (the title only opens after the first phase runs).
+    let mut round = 0u32;
+    while snap_wants_round(round, clicks, title_button.is_some()) {
+        round += 1;
         let stop = s.run_until_blocked(SNAP_PHASE_MS)?;
         shown(&mut s)?;
         match stop {
@@ -1220,4 +1239,18 @@ fn snap(a: &[&str]) -> Res {
     }
     out!("wrote {out} at {} ms", s.now_ms);
     Ok(())
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+
+    #[test]
+    fn title_press_runs_without_clicks() {
+        assert!(!snap_wants_round(0, 0, false));
+        assert!(snap_wants_round(0, 0, true));
+        assert!(!snap_wants_round(TITLE_ROUNDS, 0, true));
+        assert!(snap_wants_round(3, 5, false));
+        assert!(!snap_wants_round(5, 5, false));
+    }
 }
