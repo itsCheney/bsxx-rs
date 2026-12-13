@@ -8,6 +8,11 @@
 | [キョウセイ支配](games/kyouseishihai.md) | 2024 | 3.3 | All archives, pictures and the script read |
 | 淫獄の放課後2 | 2025 | | Not checked yet |
 | 放課後3 ～狙われた純潔～ | 2016 | | Not checked yet |
+| [黒の教室](games/kuro-no-kyoushitsu.md) | 2014 | 3.1 | All archives, pictures and the script read |
+| [牝教師4 ～穢された教壇～](games/mekyoushi4.md) | 2014 | 3.1 | All archives, pictures and the script read |
+| [支配の教壇](games/shihai-no-kyoudan.md) | 2018 | 3.2 | All archives, pictures and the script read |
+| [支配の教壇II](games/shihai-no-kyoudan-2.md) | 2020 | 3.3 | All archives, pictures and the script read |
+| [隷従の制服](games/reijuu-no-seifuku.md) | 2025 | 3.3 | All archives, pictures and the script read |
 
 "Read" means `bsxx-tool check` opens every archive and decodes every picture and script without errors. Nothing runs yet.
 

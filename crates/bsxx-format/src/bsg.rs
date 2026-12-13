@@ -12,6 +12,9 @@
 //! | 0x31 | u8 compression: 0 none, 1 run-length, 2 LZ with delta |
 //! | 0x32 | u32 data offset, u32 data size, u32 palette offset (offsets from the header) |
 //!
+//! An 8-bit picture with palette offset 0 has no palette. These are the
+//! `_hit` masks of buttons; they decode as grey.
+//!
 //! Rows are stored bottom-up. Compressed data is split by channel: each
 //! of B, G, R (and A) is packed on its own.
 //!
@@ -50,7 +53,8 @@ pub struct Header {
     pub unpacked_size: u32,
     pub data_offset: usize,
     pub data_size: u32,
-    pub palette_offset: usize,
+    /// `None` for an 8-bit picture without a palette.
+    pub palette_offset: Option<usize>,
 }
 
 impl Header {
@@ -91,7 +95,10 @@ impl Header {
             unpacked_size: u32_at(data, base + 0x12, "unpacked size")?,
             data_offset: base + u32_at(data, base + 0x32, "data offset")? as usize,
             data_size: u32_at(data, base + 0x36, "data size")?,
-            palette_offset: base + u32_at(data, base + 0x3A, "palette offset")? as usize,
+            palette_offset: match u32_at(data, base + 0x3A, "palette offset")? {
+                0 => None,
+                v => Some(base + v as usize),
+            },
         })
     }
 }
@@ -181,10 +188,9 @@ pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
             }
         }
     }
-    let palette = if h.color == ColorMode::Indexed {
-        Some(slice(data, h.palette_offset, 0x400, "palette")?)
-    } else {
-        None
+    let palette = match (h.color, h.palette_offset) {
+        (ColorMode::Indexed, Some(at)) => Some(slice(data, at, 0x400, "palette")?),
+        _ => None,
     };
     let mut rgba = vec![0u8; w * ht * 4];
     for y in 0..ht {
@@ -195,6 +201,10 @@ pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
                 (ColorMode::Indexed, Some(pal)) => {
                     let c = &pal[buf[src_row + x] as usize * 4..][..4];
                     out.copy_from_slice(&[c[2], c[1], c[0], 255]);
+                }
+                (ColorMode::Indexed, None) => {
+                    let v = buf[src_row + x];
+                    out.copy_from_slice(&[v, v, v, 255]);
                 }
                 _ => {
                     let p = &buf[src_row + x * 4..][..4];
@@ -383,6 +393,20 @@ mod tests {
         let img = decode(&data).unwrap();
         let blues: Vec<u8> = img.rgba.chunks(4).map(|p| p[2]).collect();
         assert_eq!(blues, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn indexed_without_palette_is_grey() {
+        // 2x1 run-length mask: repeat 0xFF once, literal 0.
+        let mut d = Vec::new();
+        d.extend_from_slice(&4i32.to_le_bytes());
+        d.extend_from_slice(&[0xFF, 0xFF, 0, 0]);
+        let data = header(3, 1, 2, 1, 3, &d);
+        assert_eq!(Header::parse_at(&data, 0).unwrap().palette_offset, None);
+        assert_eq!(
+            decode(&data).unwrap().rgba,
+            [255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255]
+        );
     }
 
     #[test]

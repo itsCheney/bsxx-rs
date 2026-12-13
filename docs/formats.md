@@ -21,8 +21,10 @@ The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at
 | Part | How sure |
 | --- | --- |
 | Header fields; BGRA with run-length or LZ, BGR and 8-bit with run-length | Game (館) |
-| Uncompressed pictures, BGR or 8-bit with LZ | Public |
+| 8-bit with LZ or uncompressed | Game (牝教師4, 黒の教室) |
+| Uncompressed BGR | Public |
 | Palette as 256 BGRA entries, drawn opaque | Public |
+| 8-bit with palette offset 0: no palette, drawn as grey | Game (支配の教壇, `_hit` button masks) |
 | Composition frame list | Game (館, one or two frames) |
 | Composition header fields 0x12 to 0x1F | Not known |
 
@@ -32,13 +34,13 @@ Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed 
 
 | Part | How sure |
 | --- | --- |
-| Signature `BSXScript 3.0` to `3.3` | Public; 館 is 3.2 |
-| Code offset and size, the seven header tables and what they hold | Game (3.2) |
-| Label table and the 0x38 marks that place each label | Game (3.2) |
-| Instruction lengths | Game (3.2): the whole script walks with no gap |
+| Signature `BSXScript 3.0` to `3.3` | Game for 3.1 to 3.3 (see [games.md](games.md)); 3.0 public |
+| Code offset and size, the seven header tables and what they hold | Game (3.1 to 3.3, same layout) |
+| Label table and the 0x38 marks that place each label | Game (3.1 to 3.3) |
+| Instruction lengths | Game (3.1 to 3.3): every script walks with no gap, same lengths in all three |
 | Header fields 0x10 to 0x18, 0x28 and 0x34; second field of a label | Not known |
 | Operand meanings | Not known |
-| Other script versions | Public (3.0) or not known |
+| Version 3.0 | Public |
 
 The script is one file, `bsxx.dat`, next to the archives. Each header table is (list offset, list size, block offset, block size):
 

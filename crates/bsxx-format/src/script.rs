@@ -209,8 +209,8 @@ impl Instruction<'_> {
 /// Total length of the instruction at the start of `code`, opcode
 /// included. `None` for an opcode not known yet.
 ///
-/// The lengths hold for every instruction of a `BSXScript 3.2` script
-/// (館); other versions still have to be checked.
+/// The same lengths walk every script of versions 3.1, 3.2 and 3.3 seen
+/// so far; 3.0 is not checked.
 pub fn instruction_len(code: &[u8]) -> Option<usize> {
     let op = *code.first()?;
     let u32_op = |at: usize| u32_at(code, at, "operand").ok().map(|v| v as usize);
