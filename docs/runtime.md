@@ -129,9 +129,21 @@ Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`;
 
 Engine screens (title, config, save and load, ...) are `screens::Screen` objects on a stack in the session. While the stack is not empty, `frame` only steps the top screen (the clock and the sound go on, the script is not fetched from), `snapshot` draws the scene and then the top screen, and `Session::input(Input)` goes to the top screen. `Session::click` sends Down and Up in the middle of the screen when a screen is open, and `run_until_blocked` returns `Stop::Screen`; `bsxx-tool snap --clicks` uses this for one click per count.
 
-A screen gets a `ScreenCtx` for `frame` and `input`: the clock, the assets, the game's `bsxx.cfg`, the windows (settings and fonts), the optional sound side, the player's `Options`, the rng and the VM (variables and flags). `draw` gets a read-only `DrawCtx`, so pictures a screen needs are loaded in `frame` or `input`. In `input` a screen asks for things with `ctx.close(result)` or `ctx.push(screen)`; `frame` returns a `ScreenStep` (`Continue`, `Push`, `Close`). A close result is `Resume`, `JumpLabel`/`JumpIndex` (close all screens and continue at the label; the label mark is then fetched as usual), `Reset` (as opcode 0x00), `Quit`, or `Open` (replace this screen).
+A screen gets a `ScreenCtx` for `frame` and `input`: the clock, the assets, the game's `bsxx.cfg`, the windows (settings and fonts), the optional sound side, the player's `Options`, the rng and the VM (variables and flags). `draw` gets a read-only `DrawCtx`, so pictures a screen needs are loaded in `frame` or `input`. In `input` a screen asks for things with `ctx.close(result)` or `ctx.push(screen)`; `frame` returns a `ScreenStep` (`Continue`, `Push`, `Close`). A close result is `Resume`, `JumpLabel`/`JumpIndex` (close all screens and continue at the label; the label mark is then fetched as usual), `Reset` (as opcode 0x00), `ResetJump` (reset, then go on at a label), `Quit`, or `Open` (replace this screen).
 
-`Options` holds the text speed, the auto factor, the volumes and named flags. It starts from `Config`, and the message reveal and the auto wait read it. Named commands (0x37) ask `screens::open_for` first, then the host; today it opens nothing.
+`Options` holds the text speed, the auto factor, the volumes and named flags. It starts from `Config`, and the message reveal and the auto wait read it. Named commands (0x37) ask `screens::open_for` first, then the host. It opens `title` and `config`. Options also hold the effect switch bits, the layer action bits, wipe, window mode, skip settings, BGM set, voice mode, window colour, the extra volumes (bgs, bgv, attenuated BGM) and six per-actor voice settings; the volumes are given to the sound side when it is attached and whenever the config screen changes one.
+
+### Buttons
+
+`screens/button.rs` holds what the screens share. A strip picture is cut into equal frames from the top: two for the title buttons (normal, hover), four for `[button object]` and system buttons (normal, hover, fired, disabled). A `_hit` picture is the mask: for the title it is one full-screen 8-bit picture whose value is the button index (255 none); for other buttons any non-zero pixel is a hit, and without a mask the whole rectangle is. Moving onto a button plays the system sound `check` once; a click plays `done`, or `cancel` when the button cannot be used now. Guess: a click counts on release over the button the press began on.
+
+### Title
+
+`system "title"` opens the title screen: the base picture, the hit table, the buttons and the BGM name come from `[title phase]` of `bsxx.cfg`, the picture cross-fades in over 500 ms and the BGM loops. Start and op play `done`, fade the BGM out, reset the VM (the `#` variables and the stack go, the `@` variables stay) and go to the label `prologue` or `opening`. Load opens the save and load screen when the engine has one, else it is reported. Museum is reported and the title stays. Config pushes the config screen over the title picture. Quit asks a yes/no box (drawn by the runtime) and then quits. `bsxx-tool snap --title N` presses button N.
+
+### Config
+
+The config screen reads `system_config_ex.layout` from `define.bsa` (through `bsxx_format::layout`) and builds the three category pages with their controls, the descriptions shown on hover, and the four common buttons: 124 resets the options, 125 goes back, 126 returns to the title (yes/no box, then reset and label `title`), 127 quits (yes/no box). A slider value is `(x - region x) / (width - 1)`; the text speed and the auto speed keep `1 - value`. The values are written to `Options` at once. Not drawn: the message window preview and the actor voice play buttons. Guess: the first category is shown on open; the default of the effect switches is all on.
 
 ## Not done
 
@@ -142,5 +154,5 @@ A screen gets a `ScreenCtx` for `frame` and `input`: the clock, the assets, the 
 - Composite picture names starting with `|`; frame numbers of a picture; blend modes above 11 (a mask blit). The `is animeted` system command is not answered, so scripts that wait on it with a host-less runner take their no-animation branch.
 - Character pictures: the engine's own outfit stage, the position database offsets, tall pictures' view shift, and the extra face variants.
 - Loose picture folders and archives other than the graphics archives are not searched.
-- Named `system` commands (a caller can supply a host; `screens::open_for` has no screen yet); picking the voice of a message by itself.
+- Named `system` commands other than `title` and `config` (a caller can supply a host); the museum, the save and load screen from the title; picking the voice of a message by itself.
 - Saves: the thumbnail and the info record of a new slot, the read flags, CG and scene flags, volumes and most other `common.dat` fields (kept as loaded, not used); object fields other than the name and a character picture's position; free slots of the layer list. Lua. Sound: the BGM selector, the 0x3E preload, voice-end handling on a click.

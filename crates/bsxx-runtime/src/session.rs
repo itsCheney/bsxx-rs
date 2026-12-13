@@ -96,6 +96,30 @@ pub struct Options {
     pub bgm_volume: f32,
     pub se_volume: f32,
     pub voice_volume: f32,
+    /// Volume of the background sounds and of the background voices.
+    pub bgs_volume: f32,
+    pub bgv_volume: f32,
+    /// What the BGM is multiplied by while a voice plays.
+    pub attenuated_bgm: f32,
+    /// The effect switches, bits of `screens::config::FX_*`.
+    pub effects: u32,
+    /// One bit per layer action kind; set means on.
+    pub layer_actions: u32,
+    /// Screen change effects (only in effect while `FX_ALL` is set).
+    pub wipe: bool,
+    pub full_screen: bool,
+    /// Stop skipping at choices and unread text.
+    pub cease_skip: bool,
+    pub skip_unread: bool,
+    /// The BGM set (0 normal, 1 alternative) and the voice mode (0 to 3).
+    pub bgm_selector: u8,
+    pub voice_mode: u8,
+    /// Message window background: red, green, blue, alpha.
+    pub window_color: [u8; 4],
+    /// Per-actor voice switch and volumes (six slots).
+    pub actor_voice_on: [bool; 6],
+    pub actor_voice: [f32; 6],
+    pub actor_bgv: [f32; 6],
     /// Named on/off options (a screen picks its own names).
     pub flags: BTreeMap<String, bool>,
 }
@@ -109,6 +133,21 @@ impl Options {
             bgm_volume: 1.0,
             se_volume: 1.0,
             voice_volume: 1.0,
+            bgs_volume: 1.0,
+            bgv_volume: 1.0,
+            attenuated_bgm: 1.0,
+            effects: u32::MAX,
+            layer_actions: u32::MAX,
+            wipe: true,
+            full_screen: false,
+            cease_skip: false,
+            skip_unread: false,
+            bgm_selector: 0,
+            voice_mode: 0,
+            window_color: [0, 0, 0, 0x80],
+            actor_voice_on: [true; 6],
+            actor_voice: [1.0; 6],
+            actor_bgv: [1.0; 6],
             flags: BTreeMap::new(),
         }
     }
@@ -373,6 +412,10 @@ impl Session {
             saves: Default::default(),
             config,
         };
+        if let Some(c) = &s.game_cfg {
+            crate::screens::config::default_volumes(&mut s.options, c);
+            crate::screens::config::default_window_color(&mut s.options, c);
+        }
         for n in notes {
             s.report(n);
         }
@@ -410,6 +453,7 @@ impl Session {
         };
         // The clock of the sound side starts at the session's own.
         self.sound_catch_up(&mut side);
+        crate::screens::config::push_volumes(&self.options, &mut side.sound);
         self.sound = Some(side);
     }
 
@@ -614,7 +658,7 @@ impl Session {
             };
             ui.draw(&mut c, &st);
         }
-        if let Some(top) = self.screens.last() {
+        if let Some((top, below)) = self.screens.split_last() {
             let ctx = DrawCtx {
                 now_ms: self.now_ms,
                 size: (self.config.width, self.config.height),
@@ -623,6 +667,9 @@ impl Session {
                 options: &self.options,
                 vm: &self.vm,
             };
+            for b in below {
+                b.draw_below(&ctx, &mut c);
+            }
             top.draw(&ctx, &mut c);
         }
         c
@@ -637,6 +684,12 @@ impl Session {
 
     pub fn screen_open(&self) -> bool {
         !self.screens.is_empty()
+    }
+
+    /// Centres of the clickable buttons of the top screen, in the screen's
+    /// own order (for tools that press one).
+    pub fn screen_buttons(&self) -> Vec<(i32, i32)> {
+        self.screens.last().map(|s| s.buttons()).unwrap_or_default()
     }
 
     /// Names of the open screens, bottom first.
@@ -674,6 +727,7 @@ impl Session {
             &mut self.vm,
         );
         let step = f(top.as_mut(), &mut ctx);
+        let notes = ctx.take_notes();
         // A request made through the context (from `input`) is taken by `f`;
         // one left over from `frame` counts too.
         let step = match (step, ctx.take_request()) {
@@ -681,6 +735,9 @@ impl Session {
             (s, _) => s,
         };
         self.screens.push(top);
+        for n in notes {
+            self.report(n);
+        }
         Some(step)
     }
 
@@ -708,6 +765,17 @@ impl Session {
                             self.report(format!("screen jump: {e}"));
                         } else {
                             self.after_jump();
+                        }
+                    }
+                    ScreenResult::ResetJump(name) => {
+                        self.screens.clear();
+                        let done = self.vm.reset().and_then(|()| self.vm.jump_to_label(&name));
+                        match done {
+                            Ok(()) => {
+                                self.reset_engine();
+                                self.after_jump();
+                            }
+                            Err(e) => self.report(format!("screen reset: {e}")),
                         }
                     }
                     ScreenResult::Reset => {
@@ -1974,8 +2042,13 @@ impl Session {
                             self.rng.as_mut(),
                             &mut self.vm,
                         );
-                        crate::screens::open_for(&cmd, &mut ctx)
+                        let r = crate::screens::open_for(&cmd, &mut ctx);
+                        (r, ctx.take_notes())
                     };
+                    let (opened, notes) = opened;
+                    for n in notes {
+                        self.report(n);
+                    }
                     if let Some(screen) = opened {
                         self.screens.push(screen);
                         return Ok(());

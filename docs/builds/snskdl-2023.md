@@ -138,3 +138,9 @@ How these fit together is in [../sound.md](../sound.md).
 | Game menu: load, draw | 0x5043C0, 0x5046D0 |
 | Information window: load, draw | 0x5049E0, 0x504B10 |
 | Extra window: load | 0x503D80 |
+| Title: begin, per-frame dispatch, phase begin, hover, draw | 0x412FF0, 0x413110, 0x407220, 0x407570, 0x4077D0 |
+| Title hit table lookup, button mask test | 0x496650, 0x4966C0 |
+| System sound by name (`check`, `done`, `cancel`) | 0x465D50 |
+| VM reset, jump to label by name, return to title | 0x44A010, 0x44B240, 0x411730 |
+| Open system screen by code, system-screen button dispatcher | 0x412640, 0x4129F0 |
+| Config: layout factory, slider value from cursor, reset to defaults | 0x4D7320, 0x4D5400, 0x44E2F0 |

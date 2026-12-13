@@ -2643,3 +2643,88 @@ mod screens_tests {
         assert_eq!(s.options.auto_factor, s.config.auto_factor);
     }
 }
+
+mod title_tests {
+    use super::*;
+    use crate::screens::Input;
+
+    fn mask() -> Picture {
+        // 8x6: the left half is button 1, the rest no button (255).
+        let mut rgba = Vec::new();
+        for _ in 0..H {
+            for x in 0..W {
+                let v = if x < 4 { 1 } else { 255 };
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        Picture {
+            width: W,
+            height: H,
+            parts: vec![crate::picture::Part {
+                x: 0,
+                y: 0,
+                width: W,
+                height: H,
+                rgba,
+                blend: BLEND_COPY,
+                opacity: 255,
+            }],
+        }
+    }
+
+    fn title_session() -> Session {
+        let mut a = Asm::new();
+        a.engine(0x37, &[S("title")]);
+        a.quit();
+        a.label("prologue");
+        a.engine(0x37, &[S("reached prologue")]);
+        a.quit();
+        let mut assets = MemAssets::new();
+        assets.add("tb", solid(W, H, [10, 20, 30, 255]));
+        assets.add("th", mask());
+        assets.add("tbs", solid(4, 4, [200, 0, 0, 255]));
+        assets.files.insert(
+            "bsxx.cfg".into(),
+            b"[title phase]\nbase = tb\nhit table = th\nstart = tbs, 2, 0, 0\n".to_vec(),
+        );
+        session(&a, assets)
+    }
+
+    #[test]
+    fn start_resets_and_jumps_to_the_prologue() {
+        let mut s = title_session();
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Screen);
+        assert_eq!(s.screen_names(), ["title"]);
+        // A press on no button does nothing.
+        s.input(Input::Down(6, 3));
+        s.input(Input::Up(6, 3));
+        assert_eq!(s.screen_names(), ["title"]);
+        // Pressing on one and releasing outside does nothing either.
+        s.input(Input::Down(1, 1));
+        s.input(Input::Up(6, 3));
+        assert_eq!(s.screen_names(), ["title"]);
+        s.input(Input::Down(1, 1));
+        s.input(Input::Up(1, 1));
+        assert!(!s.screen_open());
+        s.run_until_blocked(100).unwrap();
+        let marks: Vec<_> = s
+            .take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::System(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, ["reached prologue"]);
+    }
+
+    #[test]
+    fn buttons_report_their_centres() {
+        let mut s = title_session();
+        s.run_until_blocked(100).unwrap();
+        let b = s.screen_buttons();
+        assert_eq!(b.len(), 6);
+        assert_eq!(b[1], (2, 1));
+        assert_eq!(b[0], (-1, -1));
+    }
+}

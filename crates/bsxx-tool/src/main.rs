@@ -1030,6 +1030,7 @@ fn snap(a: &[&str]) -> Res {
     use bsxx_runtime::session::{Config, Session, Stop};
     let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
     let (mut wav, mut load) = (None, None);
+    let mut title_button = None::<usize>;
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
@@ -1042,6 +1043,7 @@ fn snap(a: &[&str]) -> Res {
             "--font" => font = Some(value()?),
             "--wav" => wav = Some(value()?),
             "--load" => load = Some(value()?),
+            "--title" => title_button = Some(value()?.parse()?),
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
@@ -1117,6 +1119,20 @@ fn snap(a: &[&str]) -> Res {
         shown(&mut s)?;
         match stop {
             // A screen gets Down and Up in the middle of the screen.
+            Stop::Screen
+                if title_button.is_some()
+                    && s.screen_names().last().is_some_and(|n| n == "title") =>
+            {
+                // Press the title button once, when the title is open.
+                let i = title_button.take().unwrap_or(0);
+                let at = s.screen_buttons().get(i).copied();
+                let Some((x, y)) = at.filter(|p| p.0 >= 0) else {
+                    return Err(format!("the title has no button {i}").into());
+                };
+                s.input(bsxx_runtime::screens::Input::Move(x, y));
+                s.input(bsxx_runtime::screens::Input::Down(x, y));
+                s.input(bsxx_runtime::screens::Input::Up(x, y));
+            }
             Stop::Message | Stop::Forever | Stop::Screen => {
                 s.click();
             }

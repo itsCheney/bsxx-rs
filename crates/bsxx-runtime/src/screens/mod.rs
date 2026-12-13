@@ -7,6 +7,11 @@
 //! other modules; this one only holds the trait, the context they get and
 //! the registry of named commands.
 
+pub mod button;
+pub mod config;
+pub mod dialog;
+pub mod title;
+
 use crate::clock::Rng;
 use crate::compose::Canvas;
 use crate::picture::Assets;
@@ -58,6 +63,10 @@ pub enum ScreenResult {
     JumpIndex(u32),
     /// Close every screen and restart the script (as opcode 0x00).
     Reset,
+    /// Close every screen, reset the VM like [`ScreenResult::Reset`] and go
+    /// on at the label of this name (the title's start button, the config
+    /// screen's way back to the title).
+    ResetJump(String),
     /// Close every screen and quit.
     Quit,
     /// Replace this screen with another one at the same place of the stack.
@@ -81,6 +90,7 @@ pub struct ScreenCtx<'a> {
     /// The script's variables and flags are in here.
     pub vm: &'a mut Vm,
     request: Option<ScreenStep>,
+    notes: Vec<String>,
 }
 
 impl<'a> ScreenCtx<'a> {
@@ -107,7 +117,18 @@ impl<'a> ScreenCtx<'a> {
             rng,
             vm,
             request: None,
+            notes: Vec::new(),
         }
+    }
+
+    /// Reports something the screen does not support; the session shows it
+    /// like any other unsupported feature.
+    pub fn report(&mut self, text: impl Into<String>) {
+        self.notes.push(text.into());
+    }
+
+    pub(crate) fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
     }
 
     /// Asks to close this screen. For `Screen::input`, which returns nothing;
@@ -149,11 +170,43 @@ pub trait Screen {
     /// Draws over the canvas, which holds the scene. A screen that covers
     /// everything may paint over the scene first.
     fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas);
+
+    /// How the screen looks while another screen is on top of it. The
+    /// default is the same as `draw`.
+    fn draw_below(&self, ctx: &DrawCtx, canvas: &mut Canvas) {
+        self.draw(ctx, canvas);
+    }
+
+    /// Centres of the clickable buttons, in the screen's own order. Only
+    /// tools use this (`bsxx-tool snap --title`).
+    fn buttons(&self) -> Vec<(i32, i32)> {
+        Vec::new()
+    }
+}
+
+/// The save and load screen, when the engine has one. Guess: the screen
+/// opens over the title the same way the config screen does.
+pub fn saveload_screen(ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
+    let _ = ctx;
+    None
 }
 
 /// The screen a named command (opcode 0x37) opens, if the engine has one.
-/// Checked before the host. No command has a screen yet.
+/// Checked before the host. `title` opens the title screen; `config` (or
+/// `open config`) the config screen. Guess: the argument of `open` is the
+/// screen's name.
 pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
-    let _ = (cmd, ctx);
-    None
+    let lower = cmd.trim().to_lowercase();
+    let mut words = lower.split_whitespace();
+    let first = words.next()?;
+    let name = if first == "open" {
+        words.next()?
+    } else {
+        first
+    };
+    match name {
+        "title" => title::TitleScreen::open(ctx).map(|t| Box::new(t) as Box<dyn Screen>),
+        "config" => config::ConfigScreen::open(ctx).map(|c| Box::new(c) as Box<dyn Screen>),
+        _ => None,
+    }
 }
