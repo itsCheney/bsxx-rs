@@ -252,6 +252,8 @@ pub struct Session {
     calls: Vec<Call>,
     quit: bool,
     sound: Option<SoundSide>,
+    /// What a loaded save held that the runtime has no state for.
+    pub(crate) saves: crate::saves::SaveRest,
 }
 
 /// The optional sound side: the sound state, and what it mixed so far.
@@ -321,12 +323,30 @@ impl Session {
             calls: Vec::new(),
             quit: false,
             sound: None,
+            saves: Default::default(),
             config,
         };
         for n in notes {
             s.report(n);
         }
         s
+    }
+
+    /// Empties the screen state for a load: layers, running actions, the
+    /// wait, the message and any transition or flash.
+    pub(crate) fn clear_scene(&mut self) {
+        self.tasks.clear();
+        self.layers.clear();
+        self.wait = Wait::None;
+        self.message = None;
+        self.transition = None;
+        self.flash = None;
+        self.auto_deadline = None;
+        self.choices.clear();
+        if let Some(ui) = &mut self.ui {
+            ui.clear_message();
+            ui.clear_select();
+        }
     }
 
     pub fn set_host(&mut self, host: Box<dyn Host>) {
@@ -501,7 +521,7 @@ impl Session {
         self.transition.is_some()
     }
 
-    fn report(&mut self, text: impl Into<String>) {
+    pub(crate) fn report(&mut self, text: impl Into<String>) {
         let text = text.into();
         let n = self.unsupported.entry(text.clone()).or_insert(0);
         *n += 1;
@@ -719,7 +739,7 @@ impl Session {
         }
     }
 
-    fn commit(&mut self, id: i32, time: i32, rule: Option<Canvas>) {
+    pub(crate) fn commit(&mut self, id: i32, time: i32, rule: Option<Canvas>) {
         let id = if self.skip { 0 } else { id };
         let dur = time as f64 * 100.0;
         let odd: Vec<u8> = self
@@ -951,7 +971,7 @@ impl Session {
     }
 
     /// 0x1E and 0x1F: put a picture on a layer by kind.
-    fn load_layer(&mut self, kind: i32, name: &str, a3: i32, a4: i32) {
+    pub(crate) fn load_layer(&mut self, kind: i32, name: &str, a3: i32, a4: i32) {
         if name.starts_with("**") {
             return;
         }

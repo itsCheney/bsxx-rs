@@ -2334,3 +2334,130 @@ mod sound_side {
         assert_eq!(s.auto_wait_ms("ab", len), text_only);
     }
 }
+
+mod saves {
+    use super::*;
+    use bsxx_audio::{Class, MemoryFiles, Sound};
+    use bsxx_format::save::{CommonLayout, SaveGeneration, SlotLayout, SlotSave};
+
+    const TONE: &[u8] = include_bytes!("../../bsxx-audio/tests/data/tone-mono.ogg");
+
+    fn sound() -> Sound {
+        let mut f = MemoryFiles::new();
+        f.insert(Class::Bgm, "bgm01", TONE);
+        Sound::new(Box::new(f), 8000)
+    }
+
+    fn script() -> Asm {
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("red"), I(1)]);
+        a.engine(0x1E, &[S("green"), I(2)]);
+        a.engine(0x2C, &[I(0), S("bgm01")]);
+        a.engine(0x27, &[I(0), I(0)]);
+        a.message("first");
+        a.quit();
+        a
+    }
+
+    fn assets() -> MemAssets {
+        let mut m = white_assets();
+        m.add("green", solid(2, 2, [0, 255, 0, 255]));
+        m
+    }
+
+    fn running(a: &Asm) -> Session {
+        let mut s = session(a, assets());
+        s.set_sound(sound());
+        assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+        s
+    }
+
+    fn names(s: &Session) -> Vec<(u32, String)> {
+        s.layers
+            .slots
+            .iter()
+            .filter(|l| !l.is_free())
+            .map(|l| (l.kind, l.name.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn slot_round_trip_through_bytes() {
+        let a = script();
+        let mut s = running(&a);
+        s.vm.variables[1] = 77;
+        s.vm.registers[2] = -5;
+        let save = s.save_slot();
+        let bytes = save.write();
+        let back = SlotSave::read(&bytes, &SlotLayout::new(SaveGeneration::G2022)).unwrap();
+        assert_eq!(back.write(), bytes);
+        assert_eq!(back.vm, save.vm);
+
+        let mut t = session(&a, assets());
+        t.set_sound(sound());
+        t.load_slot(&back).unwrap();
+        assert_eq!(t.vm.pc, s.vm.pc);
+        assert_eq!(t.vm.sp, s.vm.sp);
+        assert_eq!(t.vm.stack, s.vm.stack);
+        assert_eq!(t.vm.registers, s.vm.registers);
+        assert_eq!(t.vm.variables, s.vm.variables);
+        assert_eq!(t.vm.message_ring, s.vm.message_ring);
+        assert_eq!(t.vm.label, s.vm.label);
+        assert_eq!(t.vm.pending, s.vm.pending);
+        assert_eq!(names(&t), names(&s));
+        assert_eq!(t.sound().unwrap().bgm_name(), Some("bgm01"));
+        // Written again, the bytes are the same.
+        assert_eq!(t.save_slot().write(), bytes);
+        // The loaded scene is shown at once.
+        assert_eq!(t.snapshot_scene().rgba, s.snapshot_scene().rgba);
+    }
+
+    #[test]
+    fn other_script_is_refused() {
+        let a = script();
+        let s = running(&a);
+        let mut save = s.save_slot();
+        save.hash[0] = if save.hash[0] == b'0' { b'1' } else { b'0' };
+        let mut t = session(&a, assets());
+        let e = t.load_slot(&save).unwrap_err().to_string();
+        assert!(e.contains("another script"), "{e}");
+        assert!(t.layers.is_empty());
+        let mut c = s.save_common();
+        c.hash = save.hash;
+        assert!(t.load_common(&c).is_err());
+    }
+
+    #[test]
+    fn bgm_is_a_string_index() {
+        let a = script();
+        let s = running(&a);
+        let want = a.strings.iter().position(|x| x == "bgm01").unwrap() as i32;
+        assert_eq!(s.save_slot().bgm_index, want);
+        // Without a sound side the index is kept as loaded.
+        let mut save = s.save_slot();
+        save.bgm_index = want;
+        let mut t = session(&a, assets());
+        t.load_slot(&save).unwrap();
+        assert_eq!(t.save_slot().bgm_index, want);
+        // A sound side that is told to stop writes -1.
+        let mut u = running(&a);
+        u.sound_mut().unwrap().reset();
+        assert_eq!(u.save_slot().bgm_index, -1);
+    }
+
+    #[test]
+    fn common_round_trip() {
+        let a = script();
+        let mut s = running(&a);
+        s.vm.globals[1] = 9;
+        let c = s.save_common();
+        let bytes = c.write();
+        let back =
+            bsxx_format::save::CommonSave::read(&bytes, &CommonLayout::new(c.generation)).unwrap();
+        assert_eq!(back.write(), bytes);
+        let mut t = session(&a, assets());
+        t.load_common(&back).unwrap();
+        assert_eq!(t.vm.globals, s.vm.globals);
+        assert_eq!(t.save_common().write(), bytes);
+    }
+}

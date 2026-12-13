@@ -48,7 +48,7 @@ usage: bsxx-tool <command> ...
                                      logging engine opcodes; stops at the first
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
-  snap <dir|iso> [options] [--font file] [--wav out.wav] -o out.png
+  snap <dir|iso> [options] [--load slot-file] [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
@@ -993,7 +993,7 @@ fn snap(a: &[&str]) -> Res {
     use bsxx_runtime::picture::GameAssets;
     use bsxx_runtime::session::{Config, Session, Stop};
     let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
-    let mut wav = None;
+    let (mut wav, mut load) = (None, None);
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
@@ -1005,6 +1005,7 @@ fn snap(a: &[&str]) -> Res {
             "--trace" => trace = Some(value()?),
             "--font" => font = Some(value()?),
             "--wav" => wav = Some(value()?),
+            "--load" => load = Some(value()?),
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
@@ -1055,6 +1056,19 @@ fn snap(a: &[&str]) -> Res {
     if let Some(index) = index {
         s.set_sound(bsxx_audio::Sound::new(Box::new(index), 44100));
         s.capture_audio(true);
+    }
+    if let Some(f) = load {
+        let file = Path::new(f);
+        let common = file.with_file_name("common.dat");
+        if common.is_file() {
+            let data = fs::read(&common)?;
+            let c = save::CommonSave::read(&data, &save::CommonLayout::guess(&data)?)?;
+            s.load_common(&c)?;
+        }
+        let data = fs::read(file)?;
+        let slot = save::SlotSave::read(&data, &save::SlotLayout::guess(&data)?)?;
+        s.load_slot(&slot)?;
+        out!("loaded {f}: {} layers", s.visible_layers());
     }
     let shown = |s: &mut Session| -> Res {
         for e in s.take_events() {

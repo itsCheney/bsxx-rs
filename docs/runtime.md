@@ -121,6 +121,10 @@ The runtime does not play sounds or show text. It hands them to the caller as ev
 
 Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`; the sound opcodes 0x2C to 0x32 then also drive it (0x32 is dropped while skipping, a Guess; 0x3E is only an event), and a script reset stops the one-shot effects and message voices. Every `frame` renders the mixer up to the virtual clock, so it follows idle skips too and no wall clock is read. `capture_audio` and `take_audio` keep the mixed 16-bit stereo samples for a caller that wants a file (`bsxx-tool snap --wav`). Which voice goes with a message is not known, so the caller names it with `play_message_voice`: it plays the voice and makes the auto wait the longer of the text time and the voice length (none while skipping). The sound events are still sent with or without a sound side.
 
+## Saves
+
+`Session::load_slot` and `save_slot` map a slot file ([saves.md](saves.md)) onto the session, and `load_common` and `save_common` do the same for `common.dat`. A file made for another script (different hash) is refused with an error. The VM state (pc, sp, stack, registers, `#` variables, message ring, choices, select operand, label, pending) goes over as it is. The BGM, looping effects and looping voices are string indices of the script and become names for the sound side. Layers are rebuilt in order from each object's key and name (1 background, 2 other, 3 character picture), a character picture takes its position from the object, and the result is shown at once like a commit with id 0. The `@` variables and the choice counters come from `common.dat`. Everything else a file holds is kept in the session as loaded, so load then save gives the same bytes while the live state has not changed. Several mappings are Guesses (ring order, the choice record fields, the position fields); they are marked in `saves.rs`. `bsxx-tool snap --load FILE` runs from a slot.
+
 ## Not done
 
 - Windows: the face picture of the message window (where the face name comes from is not known), the multi-message slots, the cut-in and counter overlays, window opacity, the hover state and item frame of the select window, the date and number displays of the information window, and sliding in `show area`.
@@ -131,4 +135,4 @@ Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`;
 - Character pictures: the engine's own outfit stage, the position database offsets, tall pictures' view shift, and the extra face variants.
 - Loose picture folders and archives other than the graphics archives are not searched.
 - Named `system` commands (a caller can supply a host); picking the voice of a message by itself.
-- Saves, Lua. Sound: the BGM selector, the 0x3E preload, voice-end handling on a click.
+- Saves: the thumbnail and the info record of a new slot, the read flags, CG and scene flags, volumes and most other `common.dat` fields (kept as loaded, not used); object fields other than the name and a character picture's position; free slots of the layer list. Lua. Sound: the BGM selector, the 0x3E preload, voice-end handling on a click.

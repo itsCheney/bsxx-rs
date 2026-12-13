@@ -20,6 +20,7 @@ pub mod kernels;
 pub mod keyframes;
 pub mod layers;
 pub mod picture;
+pub mod saves;
 pub mod session;
 pub mod trace;
 pub mod transition;
