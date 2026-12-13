@@ -40,25 +40,26 @@ Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed 
 | Code offset and size, the seven header tables and what they hold | Game (3.1 to 3.3, same layout) |
 | Label table and the 0x38 marks that place each label | Game (3.1 to 3.3) |
 | Instruction lengths | Game (3.1 to 3.3): every script walks with no gap, same lengths in all three |
-| Header fields 0x10 to 0x18, 0x28 and 0x34; second field of a label | Not known (field 0x18 is 0 in 放課後3's 3.1 and 0x8A in 3.2 and 3.3) |
-| Operand meanings | Not known |
+| Header sizes (stack, registers, variables, choice and message arrays), label names, inverted files | Exe (3.3) |
+| Entries after the header (count at 0x28) | Not known |
+| Operands and opcodes | Exe, see [vm.md](vm.md) |
 | Version 3.0 | Public |
 
-The script is one file, `bsxx.dat`, next to the archives. Each header table is (list offset, list size, block offset, block size):
+The script is one file, `bsxx.dat`, next to the archives. The engine accepts only its own script version, and also a file with every byte inverted. Header fields are listed at the top of `script.rs`. Each header table is (list offset, list size, block offset, block size):
 
 | Table | Holds |
 | --- | --- |
-| 0 | Labels: 8-byte entries, code offset and a field not known yet |
+| 0 | Labels: 8-byte entries, code offset and name offset |
 | 1 | String constants: file names, call text |
 | 2 | Names of `@` variables |
 | 3 | Names of `#` variables |
-| 4 | Empty in every game checked |
+| 4 | Names of float variables (empty in every game checked) |
 | 5 | Character names |
 | 6 | Messages |
 
 The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
 
-Opcodes so far, from public notes: 0x00 to 0x0B control flow (jumps, conditional jumps, call, return, label jumps), 0x0C to 0x19 and 0x3A to 0x3C binary operators, 0x12 move, 0x1A negate, 0x3D not, 0x1D message. From 館: 0x38 marks a label. The rest need the engine.
+Opcodes are described in [vm.md](vm.md).
 
 ## Disc images (`iso.rs`)
 

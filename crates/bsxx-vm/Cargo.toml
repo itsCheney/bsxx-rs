@@ -1,0 +1,11 @@
+[package]
+name = "bsxx-vm"
+description = "The BSXScript virtual machine of BISHOP's BSXX engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bsxx-format = { path = "../bsxx-format" }

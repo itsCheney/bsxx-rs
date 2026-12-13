@@ -36,7 +36,10 @@ usage: bsxx-tool <command> ...
   check <dir|iso>                    open every archive in the game and decode
                                      every image and script in them
   files <dir|iso>                    list every file of the game with its size
-  cat <dir|iso> <file>               write one file of the game to stdout";
+  cat <dir|iso> <file>               write one file of the game to stdout
+  run <file> [max]                   run a script headless from its boot label,
+                                     logging engine opcodes; stops at the first
+                                     choice, a quit, or after max engine opcodes";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,6 +55,14 @@ fn main() -> ExitCode {
         ["check", dir] => check(Path::new(dir)),
         ["files", dir] => files(Path::new(dir)),
         ["cat", dir, file] => cat(Path::new(dir), file),
+        ["run", file] => run(Path::new(file), 100_000),
+        ["run", file, max] => match max.parse() {
+            Ok(m) => run(Path::new(file), m),
+            Err(_) => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -159,6 +170,16 @@ fn script_info(file: &Path) -> Res {
         outp!(" {:x}", s.header_field(at).unwrap_or(0));
     }
     out!();
+    out!(
+        "stack {} slots, {} registers, {} @ / {} # / {} float variables{}",
+        s.stack_size,
+        s.registers,
+        s.globals,
+        s.variables,
+        s.floats,
+        if s.inverted { ", stored inverted" } else { "" }
+    );
+    out!("entries after the header: {:x?}", s.header_entries);
     out!("code at {:#x}, {} bytes", s.code_offset, s.code_size);
     for (n, t) in s.tables.iter().enumerate() {
         out!(
@@ -168,7 +189,14 @@ fn script_info(file: &Path) -> Res {
             t.block_offset,
             t.block_size
         );
-        if n > 0 {
+        if n == 0 {
+            for i in 0..(t.list_size / 8).min(3) {
+                out!(
+                    "  {i}: {}",
+                    s.label_name(i).unwrap_or_else(|e| e.to_string())
+                );
+            }
+        } else {
             for i in 0..s.string_count(n).min(3) {
                 out!(
                     "  {i}: {}",
@@ -369,5 +397,71 @@ fn cat(dir: &Path, file: &str) -> Res {
     let mut f = game.open_file(file)?;
     let mut stdout = std::io::stdout().lock();
     std::io::copy(&mut f, &mut stdout)?;
+    Ok(())
+}
+
+/// Shows the stack arguments of an engine opcode.
+fn engine_args(vm: &bsxx_vm::Vm, args: &[bsxx_vm::opcodes::Arg]) -> String {
+    use bsxx_vm::opcodes::Arg;
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        let v = vm.arg(i + 1).unwrap_or(0);
+        out.push(match a {
+            Arg::Int => v.to_string(),
+            Arg::StrOrStop if v < 0 => v.to_string(),
+            Arg::Str | Arg::StrOrStop => match vm.string(v) {
+                Some(s) => format!("{s:?}"),
+                None => format!("<string {v}>"),
+            },
+        });
+    }
+    out.join(", ")
+}
+
+fn run(file: &Path, max: usize) -> Res {
+    use bsxx_vm::{opcodes, Fetched, Vm};
+    let s = load_script(file)?;
+    let mut vm = Vm::new(s)?;
+    let mut engine = 0;
+    while engine < max {
+        let pc = vm.pc;
+        match vm.fetch() {
+            Ok(Fetched::Label(n)) => {
+                out!("{pc:08x} label {}", vm.script().label_name(n as usize)?);
+                continue;
+            }
+            Ok(Fetched::Message(m)) => {
+                let name = if m.name >= 0 {
+                    vm.script().name(m.name as usize)?
+                } else {
+                    String::new()
+                };
+                let text = vm.script().message(m.message as usize)?;
+                let short: String = text.chars().take(12).collect();
+                out!("{pc:08x} message {} [{}] {}...", m.message, name, short);
+            }
+            Ok(Fetched::Engine { opcode: 0x34, .. }) => {
+                out!("{pc:08x} select: {:?}", vm.choices);
+                out!("stopped at the first choice");
+                return Ok(());
+            }
+            Ok(Fetched::Engine { opcode, operands }) => {
+                let (name, args) = opcodes::engine_opcode(opcode).unwrap_or(("?", &[]));
+                let mut line = format!("{pc:08x} {name}({})", engine_args(&vm, args));
+                if !operands.is_empty() {
+                    line.push_str(&format!(" {operands:02x?}"));
+                }
+                out!("{line}");
+            }
+            Ok(Fetched::Reset) => out!("{pc:08x} reset"),
+            Ok(Fetched::Quit | Fetched::Close) => {
+                out!("{pc:08x} quit");
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        }
+        engine += 1;
+    }
+    out!("stopped after {max} engine opcodes");
     Ok(())
 }

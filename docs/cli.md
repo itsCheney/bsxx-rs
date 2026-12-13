@@ -15,3 +15,4 @@ A game path may be a folder or a package disc image (`.iso`); images are read in
 | `check <dir\|iso>` | Opens every archive of the game, then decodes every image and script in them and every loose one. Prints counts and the first errors. |
 | `files <dir\|iso>` | Lists every file of the game with its size. |
 | `cat <dir\|iso> <file>` | Writes one file of the game to stdout, for example to hash it: `bsxx-tool cat kss.iso kss.exe \| sha256sum`. |
+| `run <file> [max]` | Runs a script headless from its `boot` label and logs each engine opcode with its arguments. Stops at the first choice, a quit, or after `max` engine opcodes (100,000 by default). |

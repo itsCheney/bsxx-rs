@@ -1,5 +1,5 @@
 > [!WARNING]
-> 早期阶段。目前只能读取文件格式，还不能运行游戏。
+> 早期阶段。已能读取文件格式，脚本虚拟机可无界面运行；还没有图像和声音。
 
 # bsxx-rs
 
@@ -9,7 +9,7 @@
 
 ## 进度
 
-格式读取部分支持 `BSAr` 封包、`BSS-Graphics` 图像和 `BSS-Composition` 容器，以及 `BSXScript 3.x` 脚本的结构（文件头、各表、标签、指令长度）。館 ～官能奇譚～ 的全部文件都能无误读取。各游戏的进度见 [docs/games.md](docs/games.md)（英文）。
+格式读取部分支持 `BSAr` 封包、`BSS-Graphics` 图像和 `BSS-Composition` 容器，以及 `BSXScript 3.x` 脚本的结构（文件头、各表、标签、指令长度）。脚本虚拟机可无界面运行脚本并记录引擎指令（`bsxx-tool run`）。各游戏的进度见 [docs/games.md](docs/games.md)（英文）。
 
 ## 开始使用
 
@@ -30,6 +30,8 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 
 - [Games](docs/games.md)：各游戏的进度。
 - [File formats](docs/formats.md)：封包、图像和脚本格式，以及各部分的确定程度。
+- [Script VM](docs/vm.md)：指令、引擎指令及其参数。
+- [Engine builds](docs/builds/)：已分析程序的地址表。
 - [Command line](docs/cli.md)：`bsxx-tool`。
 - [Third-party references](THIRD_PARTY.md)。
 
@@ -38,9 +40,10 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 | Crate | 内容 |
 | --- | --- |
 | `bsxx-format` | 文件格式。不含平台相关代码。 |
-| `bsxx-tool` | 查看游戏目录的命令行工具。 |
+| `bsxx-vm` | 脚本虚拟机。引擎指令交还给调用方处理。不含平台相关代码。 |
+| `bsxx-tool` | 查看游戏目录、无界面运行脚本的命令行工具。 |
 
-脚本虚拟机、运行时和带 trace 的无界面运行器之后会放在各自的 crate 里。
+运行时、trace 和桌面播放器之后会放在各自的 crate 里。
 
 ## 项目规则
 

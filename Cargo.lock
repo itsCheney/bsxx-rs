@@ -26,7 +26,15 @@ name = "bsxx-tool"
 version = "0.1.0"
 dependencies = [
  "bsxx-format",
+ "bsxx-vm",
  "png",
+]
+
+[[package]]
+name = "bsxx-vm"
+version = "0.1.0"
+dependencies = [
+ "bsxx-format",
 ]
 
 [[package]]

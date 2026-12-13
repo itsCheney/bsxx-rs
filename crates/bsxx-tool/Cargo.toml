@@ -9,4 +9,5 @@ repository.workspace = true
 
 [dependencies]
 bsxx-format = { path = "../bsxx-format" }
+bsxx-vm = { path = "../bsxx-vm" }
 png = "0.17"

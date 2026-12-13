@@ -1,5 +1,5 @@
 > [!WARNING]
-> Early work. Only the file formats are read so far; nothing runs yet.
+> Early work. The file formats are read and the script VM runs headless; there is no picture or sound yet.
 
 # bsxx-rs
 
@@ -9,7 +9,7 @@ A reimplementation of BISHOP's BSXX engine in Rust. It reads the original game f
 
 ## Status
 
-The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, tables, labels, instruction lengths). All of 館 ～官能奇譚～ reads without errors. Per-game status is in [docs/games.md](docs/games.md).
+The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, tables, labels, instruction lengths). The script VM runs scripts headless and logs the engine opcodes (`bsxx-tool run`). Per-game status is in [docs/games.md](docs/games.md).
 
 ## Getting started
 
@@ -28,6 +28,8 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 
 - [Games](docs/games.md): how far each game gets.
 - [File formats](docs/formats.md): archives, images and scripts, and how sure each part is.
+- [Script VM](docs/vm.md): opcodes, engine opcodes and their arguments.
+- [Engine builds](docs/builds/): address tables of the programs read.
 - [Command line](docs/cli.md): `bsxx-tool`.
 - [Third-party references](THIRD_PARTY.md).
 
@@ -36,9 +38,10 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 | Crate | What it is |
 | --- | --- |
 | `bsxx-format` | File formats. No platform code. |
-| `bsxx-tool` | Command line tool to inspect a game folder. |
+| `bsxx-vm` | Script VM. Engine opcodes are handed back to the caller. No platform code. |
+| `bsxx-tool` | Command line tool to inspect a game folder and run a script headless. |
 
-The script VM, the runtime and the headless runner with traces come next, in their own crates.
+The runtime, traces and the desktop player come next, in their own crates.
 
 ## Rules for this project
 
