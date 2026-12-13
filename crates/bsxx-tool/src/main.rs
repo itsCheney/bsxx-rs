@@ -1080,7 +1080,8 @@ fn snap(a: &[&str]) -> Res {
         let stop = s.run_until_blocked(SNAP_PHASE_MS)?;
         shown(&mut s)?;
         match stop {
-            Stop::Message | Stop::Forever => {
+            // A screen gets Down and Up in the middle of the screen.
+            Stop::Message | Stop::Forever | Stop::Screen => {
                 s.click();
             }
             Stop::Select => {

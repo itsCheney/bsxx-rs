@@ -125,6 +125,14 @@ Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`;
 
 `Session::load_slot` and `save_slot` map a slot file ([saves.md](saves.md)) onto the session, and `load_common` and `save_common` do the same for `common.dat`. A file made for another script (different hash) is refused with an error. The VM state (pc, sp, stack, registers, `#` variables, message ring, choices, select operand, label, pending) goes over as it is. The BGM, looping effects and looping voices are string indices of the script and become names for the sound side. Layers are rebuilt in order from each object's key and name (1 background, 2 other, 3 character picture), a character picture takes its position from the object, and the result is shown at once like a commit with id 0. The `@` variables and the choice counters come from `common.dat`. Everything else a file holds is kept in the session as loaded, so load then save gives the same bytes while the live state has not changed. Several mappings are Guesses (ring order, the choice record fields, the position fields); they are marked in `saves.rs`. `bsxx-tool snap --load FILE` runs from a slot.
 
+## Screens
+
+Engine screens (title, config, save and load, ...) are `screens::Screen` objects on a stack in the session. While the stack is not empty, `frame` only steps the top screen (the clock and the sound go on, the script is not fetched from), `snapshot` draws the scene and then the top screen, and `Session::input(Input)` goes to the top screen. `Session::click` sends Down and Up in the middle of the screen when a screen is open, and `run_until_blocked` returns `Stop::Screen`; `bsxx-tool snap --clicks` uses this for one click per count.
+
+A screen gets a `ScreenCtx` for `frame` and `input`: the clock, the assets, the game's `bsxx.cfg`, the windows (settings and fonts), the optional sound side, the player's `Options`, the rng and the VM (variables and flags). `draw` gets a read-only `DrawCtx`, so pictures a screen needs are loaded in `frame` or `input`. In `input` a screen asks for things with `ctx.close(result)` or `ctx.push(screen)`; `frame` returns a `ScreenStep` (`Continue`, `Push`, `Close`). A close result is `Resume`, `JumpLabel`/`JumpIndex` (close all screens and continue at the label; the label mark is then fetched as usual), `Reset` (as opcode 0x00), `Quit`, or `Open` (replace this screen).
+
+`Options` holds the text speed, the auto factor, the volumes and named flags. It starts from `Config`, and the message reveal and the auto wait read it. Named commands (0x37) ask `screens::open_for` first, then the host; today it opens nothing.
+
 ## Not done
 
 - Windows: the face picture of the message window (where the face name comes from is not known), the multi-message slots, the cut-in and counter overlays, window opacity, the hover state and item frame of the select window, the date and number displays of the information window, and sliding in `show area`.
@@ -134,5 +142,5 @@ Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`;
 - Composite picture names starting with `|`; frame numbers of a picture; blend modes above 11 (a mask blit). The `is animeted` system command is not answered, so scripts that wait on it with a host-less runner take their no-animation branch.
 - Character pictures: the engine's own outfit stage, the position database offsets, tall pictures' view shift, and the extra face variants.
 - Loose picture folders and archives other than the graphics archives are not searched.
-- Named `system` commands (a caller can supply a host); picking the voice of a message by itself.
+- Named `system` commands (a caller can supply a host; `screens::open_for` has no screen yet); picking the voice of a message by itself.
 - Saves: the thumbnail and the info record of a new slot, the read flags, CG and scene flags, volumes and most other `common.dat` fields (kept as loaded, not used); object fields other than the name and a character picture's position; free slots of the layer list. Lua. Sound: the BGM selector, the 0x3E preload, voice-end handling on a click.

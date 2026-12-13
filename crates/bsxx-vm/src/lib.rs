@@ -260,6 +260,12 @@ impl Vm {
         self.jump_to_label("boot")
     }
 
+    /// Goes to a label by its number in the label table.
+    pub fn jump_to_label_index(&mut self, n: u32) -> Result<()> {
+        self.pc = self.label_pc(n as i32)?;
+        Ok(())
+    }
+
     /// Goes to a label by name.
     pub fn jump_to_label(&mut self, name: &str) -> Result<()> {
         let n = self

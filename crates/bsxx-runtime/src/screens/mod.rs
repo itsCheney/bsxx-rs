@@ -1,0 +1,159 @@
+//! Plumbing for engine screens (title, config, save and load, ...).
+//!
+//! A screen is a full-screen UI the engine runs by itself, outside the
+//! script. The session keeps a stack of them. While the stack is not empty
+//! the top screen gets the frames and the input, the VM is not fetched from,
+//! and the screen is drawn over the scene. The screens themselves live in
+//! other modules; this one only holds the trait, the context they get and
+//! the registry of named commands.
+
+use crate::clock::Rng;
+use crate::compose::Canvas;
+use crate::picture::Assets;
+use crate::session::Options;
+use crate::windows::Windows;
+use bsxx_format::cfg::Config;
+use bsxx_vm::Vm;
+
+/// A key a screen may care about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCode {
+    Enter,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Space,
+    Ctrl,
+    Other(u32),
+}
+
+/// One input event. Positions are screen pixels, top-left is (0, 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Move(i32, i32),
+    Down(i32, i32),
+    Up(i32, i32),
+    Key(KeyCode),
+    Wheel(i32),
+}
+
+/// What a screen asks for after a frame.
+pub enum ScreenStep {
+    Continue,
+    /// Put another screen on top of this one; this one stays below.
+    Push(Box<dyn Screen>),
+    /// Remove this screen (popping the stack) and act on the result.
+    Close(ScreenResult),
+}
+
+/// What happens when a screen closes.
+pub enum ScreenResult {
+    /// Go on with what is below: the next screen, or the script.
+    Resume,
+    /// Close every screen and continue the script at the label of this name.
+    JumpLabel(String),
+    /// The same, by the number in the label table.
+    JumpIndex(u32),
+    /// Close every screen and restart the script (as opcode 0x00).
+    Reset,
+    /// Close every screen and quit.
+    Quit,
+    /// Replace this screen with another one at the same place of the stack.
+    Open(Box<dyn Screen>),
+}
+
+/// What a screen may use while it runs.
+pub struct ScreenCtx<'a> {
+    pub now_ms: u64,
+    /// Screen size in pixels.
+    pub size: (u32, u32),
+    pub assets: &'a mut dyn Assets,
+    /// The game's `bsxx.cfg`, when it has one.
+    pub cfg: Option<&'a Config>,
+    /// The windows (their settings and the fonts), when the game has them.
+    pub ui: Option<&'a Windows>,
+    /// The sound side, when the session has one: button effects and BGM.
+    pub sound: Option<&'a mut bsxx_audio::Sound>,
+    pub options: &'a mut Options,
+    pub rng: &'a mut dyn Rng,
+    /// The script's variables and flags are in here.
+    pub vm: &'a mut Vm,
+    request: Option<ScreenStep>,
+}
+
+impl<'a> ScreenCtx<'a> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        now_ms: u64,
+        size: (u32, u32),
+        assets: &'a mut dyn Assets,
+        cfg: Option<&'a Config>,
+        ui: Option<&'a Windows>,
+        sound: Option<&'a mut bsxx_audio::Sound>,
+        options: &'a mut Options,
+        rng: &'a mut dyn Rng,
+        vm: &'a mut Vm,
+    ) -> ScreenCtx<'a> {
+        ScreenCtx {
+            now_ms,
+            size,
+            assets,
+            cfg,
+            ui,
+            sound,
+            options,
+            rng,
+            vm,
+            request: None,
+        }
+    }
+
+    /// Asks to close this screen. For `Screen::input`, which returns nothing;
+    /// the last request of a call wins.
+    pub fn close(&mut self, result: ScreenResult) {
+        self.request = Some(ScreenStep::Close(result));
+    }
+
+    /// Asks to open a screen on top of this one.
+    pub fn push(&mut self, screen: Box<dyn Screen>) {
+        self.request = Some(ScreenStep::Push(screen));
+    }
+
+    pub(crate) fn take_request(&mut self) -> Option<ScreenStep> {
+        self.request.take()
+    }
+}
+
+/// The read-only side of the context, for drawing.
+pub struct DrawCtx<'a> {
+    pub now_ms: u64,
+    pub size: (u32, u32),
+    pub cfg: Option<&'a Config>,
+    pub ui: Option<&'a Windows>,
+    pub options: &'a Options,
+    pub vm: &'a Vm,
+}
+
+pub trait Screen {
+    fn name(&self) -> &str;
+
+    /// One frame of the clock. Returns what the screen wants next.
+    fn frame(&mut self, ctx: &mut ScreenCtx) -> ScreenStep;
+
+    /// An input event. Ask for a close or a push with `ctx.close` and
+    /// `ctx.push`.
+    fn input(&mut self, ctx: &mut ScreenCtx, ev: Input);
+
+    /// Draws over the canvas, which holds the scene. A screen that covers
+    /// everything may paint over the scene first.
+    fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas);
+}
+
+/// The screen a named command (opcode 0x37) opens, if the engine has one.
+/// Checked before the host. No command has a screen yet.
+pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
+    let _ = (cmd, ctx);
+    None
+}

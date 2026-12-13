@@ -2192,7 +2192,7 @@ fn auto_deadline_counts_from_the_end_of_the_reveal() {
     let mut s = window_session("abcd");
     s.auto = true;
     s.config.message_speed = 249;
-    s.config.auto_factor = 1.0; // 4 characters x 250 = 1000 ms
+    s.options.auto_factor = 1.0; // 4 characters x 250 = 1000 ms
     assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
     let shown = s.now_ms;
     s.advance(999).unwrap();
@@ -2459,5 +2459,187 @@ mod saves {
         t.load_common(&back).unwrap();
         assert_eq!(t.vm.globals, s.vm.globals);
         assert_eq!(t.save_common().write(), bytes);
+    }
+}
+
+mod screens_tests {
+    use super::*;
+    use crate::screens::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// A screen that logs what it gets and closes or pushes on keys.
+    struct Scripted {
+        name: &'static str,
+        log: Rc<RefCell<Vec<String>>>,
+        color: [u8; 4],
+    }
+
+    impl Screen for Scripted {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn frame(&mut self, _: &mut ScreenCtx) -> ScreenStep {
+            self.log.borrow_mut().push(format!("{}:frame", self.name));
+            ScreenStep::Continue
+        }
+        fn input(&mut self, ctx: &mut ScreenCtx, ev: Input) {
+            self.log.borrow_mut().push(format!("{}:{ev:?}", self.name));
+            match ev {
+                Input::Key(KeyCode::Enter) => ctx.close(ScreenResult::Resume),
+                Input::Key(KeyCode::Escape) => ctx.close(ScreenResult::JumpLabel("next".into())),
+                Input::Key(KeyCode::Space) => ctx.push(Box::new(Scripted {
+                    name: "child",
+                    log: self.log.clone(),
+                    color: [0, 255, 0, 255],
+                })),
+                Input::Key(KeyCode::Ctrl) => ctx.close(ScreenResult::Quit),
+                Input::Key(KeyCode::Other(n)) => ctx.close(ScreenResult::JumpIndex(n)),
+                _ => {}
+            }
+        }
+        fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas) {
+            let c = self.color;
+            for y in 0..ctx.size.1.min(2) {
+                for x in 0..ctx.size.0.min(2) {
+                    let i = ((y * canvas.width + x) * 4) as usize;
+                    canvas.rgba[i..i + 4].copy_from_slice(&c);
+                }
+            }
+        }
+    }
+
+    fn scripted(log: &Rc<RefCell<Vec<String>>>) -> Box<Scripted> {
+        Box::new(Scripted {
+            name: "test",
+            log: log.clone(),
+            color: [255, 0, 0, 255],
+        })
+    }
+
+    /// boot: mark 1, label next: mark 2, quit.
+    fn marks() -> Session {
+        let mut a = Asm::new();
+        a.engine(0x37, &[S("m1")]);
+        a.label("next");
+        a.engine(0x37, &[S("m2")]);
+        a.quit();
+        session(&a, MemAssets::new())
+    }
+
+    fn marks_seen(s: &mut Session) -> Vec<String> {
+        s.take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::System(n) => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stack_push_and_pop() {
+        let log = Rc::default();
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        assert_eq!(s.screen_names(), ["test"]);
+        s.input(Input::Key(KeyCode::Space));
+        assert_eq!(s.screen_names(), ["test", "child"]);
+        // Input goes to the top one only.
+        s.input(Input::Move(1, 2));
+        assert_eq!(log.borrow().last().unwrap(), "child:Move(1, 2)");
+        s.input(Input::Key(KeyCode::Enter));
+        assert_eq!(s.screen_names(), ["test"]);
+        s.input(Input::Key(KeyCode::Enter));
+        assert!(!s.screen_open());
+        // Input without a screen is dropped.
+        s.input(Input::Wheel(1));
+        assert_eq!(
+            log.borrow().iter().filter(|l| l.contains("Wheel")).count(),
+            0
+        );
+    }
+
+    #[test]
+    fn frame_does_not_fetch_while_a_screen_is_open() {
+        let log = Rc::default();
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        let pc = s.vm.pc;
+        for _ in 0..10 {
+            s.frame().unwrap();
+        }
+        assert_eq!(s.vm.pc, pc);
+        assert!(marks_seen(&mut s).is_empty());
+        assert_eq!(log.borrow().len(), 10);
+        // Resume goes on with the script.
+        s.input(Input::Key(KeyCode::Enter));
+        s.run_until_blocked(100).unwrap();
+        assert_eq!(marks_seen(&mut s), ["m1", "m2"]);
+    }
+
+    #[test]
+    fn jump_label_resumes_at_the_label() {
+        let log = Rc::default();
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        s.input(Input::Key(KeyCode::Space));
+        // A jump closes the whole stack.
+        s.input(Input::Key(KeyCode::Escape));
+        assert!(!s.screen_open());
+        s.run_until_blocked(100).unwrap();
+        assert_eq!(marks_seen(&mut s), ["m2"]);
+        assert!(s.has_quit());
+    }
+
+    #[test]
+    fn jump_index_and_quit() {
+        let log = Rc::default();
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        s.input(Input::Key(KeyCode::Other(1)));
+        s.run_until_blocked(100).unwrap();
+        assert_eq!(marks_seen(&mut s), ["m2"]);
+
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        s.input(Input::Key(KeyCode::Ctrl));
+        assert!(s.has_quit());
+        assert!(!s.screen_open());
+    }
+
+    #[test]
+    fn snapshot_draws_the_screen_over_the_scene() {
+        let log = Rc::default();
+        let mut s = marks();
+        let before = s.snapshot();
+        assert_ne!(px(&before, 0, 0), [255, 0, 0, 255]);
+        s.open_screen(scripted(&log));
+        assert_eq!(px(&s.snapshot(), 0, 0), [255, 0, 0, 255]);
+        s.input(Input::Key(KeyCode::Space));
+        assert_eq!(px(&s.snapshot(), 0, 0), [0, 255, 0, 255]);
+        s.input(Input::Key(KeyCode::Enter));
+        assert_eq!(px(&s.snapshot(), 0, 0), [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn click_goes_to_the_screen_centre() {
+        let log = Rc::default();
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        assert!(s.click());
+        let (cx, cy) = (W as i32 / 2, H as i32 / 2);
+        let l = log.borrow();
+        assert_eq!(l[0], format!("test:Down({cx}, {cy})"));
+        assert_eq!(l[1], format!("test:Up({cx}, {cy})"));
+        drop(l);
+        assert_eq!(s.run_until_blocked(10).unwrap(), Stop::Screen);
+    }
+
+    #[test]
+    fn options_start_from_the_config() {
+        let s = marks();
+        assert_eq!(s.options.text_speed, s.config.text_speed);
+        assert_eq!(s.options.auto_factor, s.config.auto_factor);
     }
 }

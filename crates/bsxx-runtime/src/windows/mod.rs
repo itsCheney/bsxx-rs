@@ -96,6 +96,11 @@ fn rgb(c: u32) -> [u8; 3] {
 }
 
 impl Windows {
+    /// The fonts of the text drawing, for screens that draw text.
+    pub fn fonts(&self) -> &text::Fonts {
+        &self.fonts
+    }
+
     /// Reads the settings and loads what the windows draw with. Returns the
     /// windows and notes for the caller to report. `None` when the game has
     /// no `bsxx.cfg`.

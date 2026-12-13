@@ -7,6 +7,7 @@ use crate::clock::{Rng, SplitMix64};
 use crate::compose::{compose_slots, compose_slots_where, Canvas};
 use crate::layers::{is_effect_kind, Layers, Slot, State};
 use crate::picture::{load_picture, Assets, Picture};
+use crate::screens::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::trace::{trace_args, trace_call};
 use crate::transition;
 use crate::windows::{DrawState, Windows};
@@ -82,6 +83,37 @@ impl Default for Config {
     }
 }
 
+/// What the player can change in the game's options. They start from the
+/// defaults of [`Config`] and screens may write them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    /// A glyph is shown every `(int)(message_speed * text_speed)` ms; 0
+    /// shows all text at once.
+    pub text_speed: f32,
+    pub auto_factor: f64,
+    /// Volumes from 0 to 1.
+    pub master_volume: f32,
+    pub bgm_volume: f32,
+    pub se_volume: f32,
+    pub voice_volume: f32,
+    /// Named on/off options (a screen picks its own names).
+    pub flags: BTreeMap<String, bool>,
+}
+
+impl Options {
+    pub fn from_config(c: &Config) -> Options {
+        Options {
+            text_speed: c.text_speed,
+            auto_factor: c.auto_factor,
+            master_volume: 1.0,
+            bgm_volume: 1.0,
+            se_volume: 1.0,
+            voice_volume: 1.0,
+            flags: BTreeMap::new(),
+        }
+    }
+}
+
 /// What the engine is waiting for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
@@ -138,6 +170,9 @@ pub enum Stop {
     Message,
     Select,
     Forever,
+    /// A screen is open; it takes input ([`Session::input`], or
+    /// [`Session::click`] for one click in the middle of the screen).
+    Screen,
     Quit,
     Time,
 }
@@ -225,6 +260,8 @@ pub struct Session {
     pub unsupported: BTreeMap<String, u32>,
     /// Keep a trace call for every fetch.
     pub trace: bool,
+    /// The player's options.
+    pub options: Options,
     assets: Box<dyn Assets>,
     rng: Box<dyn Rng>,
     host: Option<Box<dyn Host>>,
@@ -252,6 +289,10 @@ pub struct Session {
     calls: Vec<Call>,
     quit: bool,
     sound: Option<SoundSide>,
+    /// The game's `bsxx.cfg`, when it has one.
+    game_cfg: Option<bsxx_format::cfg::Config>,
+    /// Open screens, the top one last.
+    screens: Vec<Box<dyn Screen>>,
     /// What a loaded save held that the runtime has no state for.
     pub(crate) saves: crate::saves::SaveRest,
 }
@@ -281,6 +322,9 @@ impl Session {
             screen_h: config.height as i32,
             ..Tasks::default()
         };
+        let game_cfg = assets
+            .file("bsxx.cfg")
+            .and_then(|b| bsxx_format::cfg::Config::parse(&b).ok());
         let loaded = Windows::load(
             assets.as_mut(),
             (config.width, config.height),
@@ -304,6 +348,7 @@ impl Session {
             events: Vec::new(),
             unsupported: BTreeMap::new(),
             trace: false,
+            options: Options::from_config(&config),
             assets,
             rng: Box::new(SplitMix64::new(config.seed)),
             host: None,
@@ -323,6 +368,8 @@ impl Session {
             calls: Vec::new(),
             quit: false,
             sound: None,
+            game_cfg,
+            screens: Vec::new(),
             saves: Default::default(),
             config,
         };
@@ -567,7 +614,145 @@ impl Session {
             };
             ui.draw(&mut c, &st);
         }
+        if let Some(top) = self.screens.last() {
+            let ctx = DrawCtx {
+                now_ms: self.now_ms,
+                size: (self.config.width, self.config.height),
+                cfg: self.game_cfg.as_ref(),
+                ui: self.ui.as_ref(),
+                options: &self.options,
+                vm: &self.vm,
+            };
+            top.draw(&ctx, &mut c);
+        }
         c
+    }
+
+    // ---- screens ----
+
+    /// Opens a screen on top of the stack.
+    pub fn open_screen(&mut self, screen: Box<dyn Screen>) {
+        self.screens.push(screen);
+    }
+
+    pub fn screen_open(&self) -> bool {
+        !self.screens.is_empty()
+    }
+
+    /// Names of the open screens, bottom first.
+    pub fn screen_names(&self) -> Vec<String> {
+        self.screens.iter().map(|s| s.name().to_string()).collect()
+    }
+
+    /// Sends an input event to the top screen. Without a screen the event is
+    /// dropped (a click for the script is [`Session::click`]).
+    pub fn input(&mut self, ev: Input) {
+        if let Some(step) = self.with_top(|sc, ctx| {
+            sc.input(ctx, ev);
+            ScreenStep::Continue
+        }) {
+            self.apply_step(step);
+        }
+    }
+
+    /// Takes the top screen off the stack, runs `f` on it with a context,
+    /// and puts it back. The step `f` returns is not applied here.
+    fn with_top(
+        &mut self,
+        f: impl FnOnce(&mut dyn Screen, &mut ScreenCtx) -> ScreenStep,
+    ) -> Option<ScreenStep> {
+        let mut top = self.screens.pop()?;
+        let mut ctx = ScreenCtx::new(
+            self.now_ms,
+            (self.config.width, self.config.height),
+            self.assets.as_mut(),
+            self.game_cfg.as_ref(),
+            self.ui.as_ref(),
+            self.sound.as_mut().map(|s| &mut s.sound),
+            &mut self.options,
+            self.rng.as_mut(),
+            &mut self.vm,
+        );
+        let step = f(top.as_mut(), &mut ctx);
+        // A request made through the context (from `input`) is taken by `f`;
+        // one left over from `frame` counts too.
+        let step = match (step, ctx.take_request()) {
+            (ScreenStep::Continue, Some(r)) => r,
+            (s, _) => s,
+        };
+        self.screens.push(top);
+        Some(step)
+    }
+
+    /// Acts on what the top screen asked for.
+    fn apply_step(&mut self, step: ScreenStep) {
+        match step {
+            ScreenStep::Continue => {}
+            ScreenStep::Push(n) => self.screens.push(n),
+            ScreenStep::Close(r) => {
+                self.screens.pop();
+                match r {
+                    ScreenResult::Resume => {}
+                    ScreenResult::Open(n) => self.screens.push(n),
+                    ScreenResult::JumpLabel(name) => {
+                        self.screens.clear();
+                        if let Err(e) = self.vm.jump_to_label(&name) {
+                            self.report(format!("screen jump: {e}"));
+                        } else {
+                            self.after_jump();
+                        }
+                    }
+                    ScreenResult::JumpIndex(n) => {
+                        self.screens.clear();
+                        if let Err(e) = self.vm.jump_to_label_index(n) {
+                            self.report(format!("screen jump: {e}"));
+                        } else {
+                            self.after_jump();
+                        }
+                    }
+                    ScreenResult::Reset => {
+                        self.screens.clear();
+                        match self.vm.reset() {
+                            Ok(()) => {
+                                self.reset_engine();
+                                self.after_jump();
+                            }
+                            Err(e) => self.report(format!("screen reset: {e}")),
+                        }
+                    }
+                    ScreenResult::Quit => {
+                        self.screens.clear();
+                        self.quit = true;
+                        self.events.push(Event::Quit);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The script goes on somewhere else: drop the wait and what hung on it.
+    fn after_jump(&mut self) {
+        self.vm.choices.clear();
+        self.choices.clear();
+        self.end_wait();
+    }
+
+    /// What opcode 0x00 does on the engine side, after the VM is reset.
+    fn reset_engine(&mut self) {
+        // Guess: a reset clears the layers, tasks and windows.
+        self.report("reset");
+        self.layers.clear();
+        self.tasks.clear();
+        self.windows = [false; 4];
+        if let Some(side) = &mut self.sound {
+            side.sound.stop_voices();
+            side.sound.stop_se();
+        }
+        if let Some(ui) = &mut self.ui {
+            ui.clear_message();
+            ui.clear_select();
+        }
+        self.events.push(Event::Reset);
     }
 
     /// Whether message text is still being shown glyph by glyph.
@@ -1309,6 +1494,12 @@ impl Session {
     /// of a message that is still being revealed. Timer and effect waits take
     /// no input. Returns whether the click was used.
     pub fn click(&mut self) -> bool {
+        if self.screen_open() {
+            let (x, y) = (self.config.width as i32 / 2, self.config.height as i32 / 2);
+            self.input(Input::Down(x, y));
+            self.input(Input::Up(x, y));
+            return true;
+        }
         if self.wait == Wait::Message && self.ui_revealing() {
             // Guess: a click while the text is being shown shows all of it
             // and does not end the wait.
@@ -1358,7 +1549,7 @@ impl Session {
         auto_wait_ms(
             text.encode_utf16().count(),
             self.config.message_speed,
-            self.config.auto_factor,
+            self.options.auto_factor,
             if self.skip { 0 } else { voice_ms },
         )
     }
@@ -1406,6 +1597,13 @@ impl Session {
         }
         self.now_ms += self.config.frame_ms.max(1) as u64;
         self.sound_sync();
+        if self.screen_open() {
+            // The scene and the script stand still under a screen.
+            if let Some(step) = self.with_top(|sc, ctx| sc.frame(ctx)) {
+                self.apply_step(step);
+            }
+            return Ok(!self.quit);
+        }
         self.step_transition();
         self.tasks.step(&mut self.layers, self.now_ms);
         let blinked = self.step_blinks();
@@ -1424,7 +1622,7 @@ impl Session {
             self.flash = None;
         }
         if self.wait == Wait::Message {
-            let (f, skip) = (self.config.text_speed, self.skip);
+            let (f, skip) = (self.options.text_speed, self.skip);
             if let Some(ui) = &mut self.ui {
                 ui.step(self.now_ms, f, skip);
             }
@@ -1472,7 +1670,7 @@ impl Session {
                 let t = self
                     .ui
                     .as_ref()
-                    .and_then(|u| u.next_reveal_ms(self.config.text_speed))
+                    .and_then(|u| u.next_reveal_ms(self.options.text_speed))
                     .unwrap_or(limit);
                 t.min(limit)
             }
@@ -1497,6 +1695,9 @@ impl Session {
         loop {
             if self.quit {
                 return Ok(Stop::Quit);
+            }
+            if self.screen_open() {
+                return Ok(Stop::Screen);
             }
             match self.wait {
                 Wait::Message if !self.ui_revealing() => return Ok(Stop::Message),
@@ -1543,20 +1744,7 @@ impl Session {
         match fetched {
             Fetched::Label(_) => {}
             Fetched::Reset => {
-                // Guess: a reset clears the layers, tasks and windows.
-                self.report("reset");
-                self.layers.clear();
-                self.tasks.clear();
-                self.windows = [false; 4];
-                if let Some(side) = &mut self.sound {
-                    side.sound.stop_voices();
-                    side.sound.stop_se();
-                }
-                if let Some(ui) = &mut self.ui {
-                    ui.clear_message();
-                    ui.clear_select();
-                }
-                self.events.push(Event::Reset);
+                self.reset_engine();
             }
             Fetched::Quit | Fetched::Close => {
                 self.quit = true;
@@ -1577,7 +1765,7 @@ impl Session {
                         name.as_deref(),
                         &text,
                         self.now_ms,
-                        self.config.text_speed,
+                        self.options.text_speed,
                         self.skip,
                     ),
                     None => Vec::new(),
@@ -1774,6 +1962,24 @@ impl Session {
             }
             0x37 => match self.arg_text(1)? {
                 Some(cmd) => {
+                    let opened = {
+                        let mut ctx = ScreenCtx::new(
+                            self.now_ms,
+                            (self.config.width, self.config.height),
+                            self.assets.as_mut(),
+                            self.game_cfg.as_ref(),
+                            self.ui.as_ref(),
+                            self.sound.as_mut().map(|s| &mut s.sound),
+                            &mut self.options,
+                            self.rng.as_mut(),
+                            &mut self.vm,
+                        );
+                        crate::screens::open_for(&cmd, &mut ctx)
+                    };
+                    if let Some(screen) = opened {
+                        self.screens.push(screen);
+                        return Ok(());
+                    }
                     let handled = match self.host.as_mut() {
                         Some(h) => h.system(&cmd, self.rng.as_mut()),
                         None => false,
