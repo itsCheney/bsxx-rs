@@ -5,6 +5,7 @@ members = [
     "crates/bsxx-vm",
     "crates/bsxx-audio",
     "crates/bsxx-trace",
+    "crates/bsxx-runtime",
     "crates/bsxx-tool",
 ]
 

@@ -3,7 +3,8 @@
 use bsxx_audio::{Class, GameSounds, Group, Mixer, SoundFiles};
 use bsxx_format::game::{self, GameFile, GameFiles};
 use bsxx_format::{bsa, bsg, script};
-use bsxx_trace::{Arg, Call, Producer, Trace};
+use bsxx_runtime::trace::trace_call;
+use bsxx_trace::{Call, Producer, Trace};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -47,6 +48,12 @@ usage: bsxx-tool <command> ...
                                      logging engine opcodes; stops at the first
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
+  snap <dir|iso> [options] -o out.png
+                                     run the game headless and write the screen as
+                                     a PNG. Options: --clicks N (messages and
+                                     waits to click through, 0) --ms T (more
+                                     milliseconds to run at the end, 0) --size WxH
+                                     (800x600) --trace FILE
   diff <expected> <actual> [options] compare two traces call by call; exit 1 if
                                      they differ. Options: --ignore F,.. (tick,
                                      script,pc,args,result) --only C,.. --skip
@@ -58,6 +65,15 @@ fn main() -> ExitCode {
     let mut a: Vec<&str> = args.iter().map(String::as_str).collect();
     if a.first() == Some(&"diff") {
         return diff_command(&a[1..]);
+    }
+    if a.first() == Some(&"snap") {
+        return match snap(&a[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let mut trace = None;
     if a.first() == Some(&"run") {
@@ -523,56 +539,6 @@ fn engine_args(vm: &bsxx_vm::Vm, args: &[bsxx_vm::opcodes::Arg]) -> String {
     out.join(", ")
 }
 
-/// The arguments of an engine opcode as trace values.
-fn trace_args(vm: &bsxx_vm::Vm, args: &[bsxx_vm::opcodes::Arg]) -> Vec<Arg> {
-    use bsxx_vm::opcodes::Arg as K;
-    args.iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let v = vm.arg(i + 1).unwrap_or(0);
-            match a {
-                K::Int => Arg::Int(v.into()),
-                K::StrOrStop if v < 0 => Arg::Int(v.into()),
-                K::Str | K::StrOrStop => match vm.string(v) {
-                    Some(s) => Arg::Str(s),
-                    None => Arg::Int(v.into()),
-                },
-            }
-        })
-        .collect()
-}
-
-/// The trace call for something the VM handed back, after the fetch.
-fn trace_call(vm: &bsxx_vm::Vm, f: &bsxx_vm::Fetched) -> Call {
-    use bsxx_vm::{opcodes, Fetched};
-    let mut c = match f {
-        Fetched::Reset => Call::new("reset", vec![]),
-        Fetched::Quit => Call::new("quit", vec![]),
-        Fetched::Close => Call::new("close", vec![]),
-        Fetched::Label(n) => Call::new("label", vec![Arg::Int((*n).into())]),
-        Fetched::Message(m) => {
-            let sc = vm.script();
-            let mut args = vec![match sc.message(m.message as usize) {
-                Ok(t) => Arg::Str(t),
-                Err(_) => Arg::Int(m.message.into()),
-            }];
-            if m.kind >= 1 {
-                args.push(match usize::try_from(m.name).ok().map(|n| sc.name(n)) {
-                    Some(Ok(n)) => Arg::Str(n),
-                    _ => Arg::Int(m.name.into()),
-                });
-            }
-            Call::new("message", args)
-        }
-        Fetched::Engine { opcode, .. } => match opcodes::engine_opcode(*opcode) {
-            Some((name, args)) => Call::new(name, trace_args(vm, args)),
-            None => Call::new(&format!("op.{opcode}"), vec![]),
-        },
-    };
-    c.pc = Some(vm.pc as u64);
-    c
-}
-
 fn run(file: &Path, max: usize, trace: Option<&Path>) -> Res {
     let mut calls = Vec::new();
     let res = run_script(file, max, trace.is_some().then_some(&mut calls));
@@ -695,4 +661,103 @@ fn diff_run(a: &[&str]) -> std::result::Result<bool, Box<dyn std::error::Error>>
     let report = diff(&read(expected)?.calls, &read(actual)?.calls, &p, walk);
     outp!("{report}");
     Ok(report.same())
+}
+
+/// Longest stretch of virtual time `snap` lets a script run before it gives
+/// up on it reaching a click or a choice.
+const SNAP_PHASE_MS: u64 = 600_000;
+
+fn event_line(e: &bsxx_runtime::session::Event) -> String {
+    use bsxx_runtime::session::Event;
+    match e {
+        Event::Message { name, text } => {
+            let short: String = text.chars().take(24).collect();
+            format!("message [{}] {short}", name.as_deref().unwrap_or(""))
+        }
+        Event::Select(list) => {
+            let items: Vec<String> = list.iter().map(|(k, t)| format!("{k}:{t}")).collect();
+            format!("select {}", items.join(" | "))
+        }
+        Event::Unsupported(s) => format!("unsupported: {s}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn snap(a: &[&str]) -> Res {
+    use bsxx_runtime::picture::GameAssets;
+    use bsxx_runtime::session::{Config, Session, Stop};
+    let (mut dir, mut out, mut trace) = (None, None, None);
+    let (mut clicks, mut ms, mut size) = (0u32, 0u64, (800u32, 600u32));
+    let mut it = a.iter();
+    while let Some(&arg) = it.next() {
+        let mut value = || it.next().copied().ok_or(format!("{arg} needs a value"));
+        match arg {
+            "-o" => out = Some(value()?),
+            "--clicks" => clicks = value()?.parse()?,
+            "--ms" => ms = value()?.parse()?,
+            "--trace" => trace = Some(value()?),
+            "--size" => {
+                let v = value()?;
+                let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
+                size = (w.parse()?, h.parse()?);
+            }
+            f if f.starts_with('-') => return Err(format!("unknown option {f}").into()),
+            f => dir = Some(f),
+        }
+    }
+    let (Some(dir), Some(out)) = (dir, out) else {
+        return Err("snap needs a game folder or image and -o out.png".into());
+    };
+    let (game, name) = game::resolve(Path::new(dir))?;
+    if !name.is_empty() {
+        return Err(format!("{dir} is not a game folder or image").into());
+    }
+    let dat = game.read("bsxx.dat")?;
+    let vm = bsxx_vm::Vm::new(script::Script::parse(dat)?)?;
+    let config = Config {
+        width: size.0,
+        height: size.1,
+        ..Config::default()
+    };
+    let mut s = Session::new(vm, Box::new(GameAssets::new(game)), config);
+    s.trace = trace.is_some();
+    let shown = |s: &mut Session| -> Res {
+        for e in s.take_events() {
+            out!("{}", event_line(&e));
+        }
+        Ok(())
+    };
+    for _ in 0..clicks {
+        let stop = s.run_until_blocked(SNAP_PHASE_MS)?;
+        shown(&mut s)?;
+        match stop {
+            Stop::Message | Stop::Forever => {
+                s.click();
+            }
+            Stop::Select => {
+                if let Some(k) = s.choice_keys().first().copied() {
+                    s.choose(k);
+                }
+            }
+            Stop::Quit | Stop::Time => break,
+        }
+    }
+    s.advance(ms)?;
+    shown(&mut s)?;
+    fs::write(out, s.snapshot().to_png())?;
+    if let Some(f) = trace {
+        let t = Trace {
+            producer: Producer {
+                kind: "runtime".into(),
+                name: "bsxx-tool snap".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+            },
+            game: None,
+            notes: vec![format!("snap --clicks {clicks} --ms {ms}")],
+            calls: s.take_trace(),
+        };
+        fs::write(f, t.to_json())?;
+    }
+    out!("wrote {out} at {} ms", s.now_ms);
+    Ok(())
 }

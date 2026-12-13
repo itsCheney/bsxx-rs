@@ -30,11 +30,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsxx-runtime"
+version = "0.1.0"
+dependencies = [
+ "bsxx-format",
+ "bsxx-trace",
+ "bsxx-vm",
+ "png",
+]
+
+[[package]]
 name = "bsxx-tool"
 version = "0.1.0"
 dependencies = [
  "bsxx-audio",
  "bsxx-format",
+ "bsxx-runtime",
  "bsxx-trace",
  "bsxx-vm",
  "png",

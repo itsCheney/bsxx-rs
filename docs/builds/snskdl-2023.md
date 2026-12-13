@@ -14,6 +14,26 @@
 | Named commands (0x37) | 0x40FA70 |
 | Message (0x1D) | 0x410FB0 |
 | Image layer manager vtable | 0x57AD3C |
+| Frame update: wait and state machine, transition step | 0x40B330 |
+| Transition start (id, duration) | 0x4108F0 |
+| Transition step | 0x410950 |
+| Transition finish | 0x410A80 |
+| Message shown, decides skip, auto or click wait | 0x411A80 |
+| End of a wait (runs layer actions to their end) | 0x411B90 |
+| Clear skip, clear auto | 0x411CC0, 0x411DB0 |
+| Transition dispatcher | 0x461530 |
+| Transition kernels | 0x439480 to 0x43B5D0 |
+| Layer manager singleton accessor | 0x4618E0 |
+| Layer load by kind, per-kind handlers | 0x42A270, 0x42CA00 to 0x42D400 |
+| Layer: image change (0x39), replace (0x21), show (0x22) | 0x42AE10, 0x42AC60, 0x42BBF0 |
+| Layer: timed action, named action, stop actions | 0x42BDE0, 0x42C000, 0x42C230 |
+| Layer swap | 0x497EE0 |
+| Slot by number, slot by name, take a free slot, move to tail | 0x4980B0, 0x498130, 0x497B90, 0x498040 |
+| Screen effect slot (0x24) | 0x454950 |
+| Task start, task update | 0x455F40, 0x4560A0 |
+| View object, per-frame view update | 0x45BFE0, 0x45BC80 |
+| Picture loader by name (solid colours, placeholder, composite) | 0x444C40 |
+| Picture decoder | 0x5498C0 |
 | Probe point: fetch has returned, opcode in `eax`, VM in `ebx` | 0x40E5F2 |
 
 The VM object at the probe point (`ebx`), as the probe spec reads it:

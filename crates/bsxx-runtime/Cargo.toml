@@ -1,0 +1,14 @@
+[package]
+name = "bsxx-runtime"
+description = "Headless runtime of BISHOP's BSXX engine: layers, transitions, waits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bsxx-format = { path = "../bsxx-format" }
+bsxx-vm = { path = "../bsxx-vm" }
+bsxx-trace = { path = "../bsxx-trace" }
+png = "0.17"
