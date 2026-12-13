@@ -1,28 +1,35 @@
 //! Compiled `BSXScript 3.x` scripts.
 //!
 //! The file starts with a 16-byte signature, `BSXScript 3.0` to `3.3`
-//! padded with zeros, then u32 header fields. Known so far:
+//! padded with zeros, then u32 header fields. A file whose every byte is
+//! inverted (bitwise not) is read the same way once turned back; the
+//! engine accepts both.
 //!
 //! | Offset | Field |
 //! | --- | --- |
-//! | 0x1C | u32 count of `@` variables, `#` variables, table 4 entries |
+//! | 0x10 | size of the VM stack, in 4-byte slots |
+//! | 0x14 | number of registers |
+//! | 0x18 | size of a byte array, one per choice (option) |
+//! | 0x1C | number of `@` variables, `#` variables and float variables |
+//! | 0x28 | number of 8-byte entries right after the header, at 0xA8 |
 //! | 0x2C | code offset, u32 code size |
+//! | 0x34 | size of a byte array, one per message |
 //! | 0x38 + 0x10 * n | table `n` (0 to 6): u32 list offset, u32 list size in bytes, u32 block offset, u32 block size in bytes |
 //!
 //! | Table | Holds |
 //! | --- | --- |
-//! | 0 | labels: 8-byte entries, u32 code offset and a u32 not known yet |
-//! | 1 | string constants (file names, call text) |
+//! | 0 | labels: 8-byte entries, u32 code offset and u32 name offset (in UTF-16 units) into the block |
+//! | 1 | string constants (file names, command text) |
 //! | 2 | names of `@` variables |
 //! | 3 | names of `#` variables |
-//! | 4 | empty in the scripts seen so far |
+//! | 4 | names of float variables |
 //! | 5 | character names |
 //! | 6 | messages |
 //!
 //! Tables 1 to 6 are lists of u32 offsets, in UTF-16 units, into their
 //! block of zero-terminated UTF-16LE strings. Opcode 0x38 marks where label
-//! `n` sits in the code. The fields at 0x10 to 0x18, 0x28 and 0x34 still
-//! have to be read from the engine.
+//! `n` sits in the code. What the entries after the header mean is not
+//! known yet.
 //!
 //! The code is byte code: one opcode byte, then operands whose length
 //! depends on the opcode (see [`instruction_len`]).
@@ -44,8 +51,10 @@ pub const VARIABLE_TABLE: usize = 3;
 pub const NAME_TABLE: usize = 5;
 /// Table of message text.
 pub const MESSAGE_TABLE: usize = 6;
-/// Size of the header read here.
+/// Size of the fixed header.
 const HEADER_LEN: usize = 0xA8;
+/// Table of float variable names.
+pub const FLOAT_TABLE: usize = 4;
 
 /// One header table: a list of entries and the block they point into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,13 +71,29 @@ pub struct Script {
     data: Vec<u8>,
     /// Minor version: 0 to 3 for `BSXScript 3.0` to `3.3`.
     pub minor: u8,
+    /// Whether the file was stored inverted.
+    pub inverted: bool,
+    pub stack_size: u32,
+    pub registers: u32,
+    pub globals: u32,
+    pub variables: u32,
+    pub floats: u32,
     pub code_offset: usize,
     pub code_size: usize,
     pub tables: [Table; TABLES],
+    /// The entries right after the header, as raw (u32, u32) pairs.
+    pub header_entries: Vec<(u32, u32)>,
 }
 
 impl Script {
-    pub fn parse(data: Vec<u8>) -> Result<Script> {
+    pub fn parse(mut data: Vec<u8>) -> Result<Script> {
+        let inverted = minor_version(&data).is_none() && {
+            let head: Vec<u8> = data.iter().take(16).map(|b| !b).collect();
+            minor_version(&head).is_some()
+        };
+        if inverted {
+            data.iter_mut().for_each(|b| *b = !*b);
+        }
         let minor = minor_version(&data).ok_or(Error::Signature("BSXScript 3.x"))?;
         if data.len() < HEADER_LEN {
             return Err(Error::Truncated {
@@ -97,7 +122,24 @@ impl Script {
             slice(&data, t.list_offset, t.list_size, "BSXScript table")?;
             slice(&data, t.block_offset, t.block_size, "BSXScript table")?;
         }
+        let entries = word(0x28)?;
+        slice(&data, HEADER_LEN, entries * 8, "BSXScript header entries")?;
+        let header_entries = (0..entries)
+            .map(|i| {
+                (
+                    word(HEADER_LEN + i * 8).unwrap() as u32,
+                    word(HEADER_LEN + i * 8 + 4).unwrap() as u32,
+                )
+            })
+            .collect();
         Ok(Script {
+            inverted,
+            stack_size: word(0x10)? as u32,
+            registers: word(0x14)? as u32,
+            globals: word(0x1C)? as u32,
+            variables: word(0x20)? as u32,
+            floats: word(0x24)? as u32,
+            header_entries,
             data,
             minor,
             code_offset,
@@ -146,7 +188,24 @@ impl Script {
         self.string(NAME_TABLE, index)
     }
 
-    /// The labels: (code offset, second field) for each.
+    /// Name of label `index`.
+    pub fn label_name(&self, index: usize) -> Result<String> {
+        let t = &self.tables[LABEL_TABLE];
+        if index >= t.list_size / 8 {
+            return Err(Error::Invalid(format!("label {index} does not exist")));
+        }
+        let units = u32_at(&self.data, t.list_offset + index * 8 + 4, "label")? as usize;
+        let block = &self.data[t.block_offset..t.block_offset + t.block_size];
+        cstr_utf16(block, units * 2, "label name")
+    }
+
+    /// Index of the label called `name`.
+    pub fn find_label(&self, name: &str) -> Option<usize> {
+        (0..self.tables[LABEL_TABLE].list_size / 8)
+            .find(|&i| self.label_name(i).is_ok_and(|n| n == name))
+    }
+
+    /// The labels: (code offset, name offset) for each.
     pub fn labels(&self) -> Result<Vec<(u32, u32)>> {
         let t = &self.tables[LABEL_TABLE];
         (0..t.list_size / 8)
@@ -341,6 +400,15 @@ mod tests {
         let ins: Vec<_> = s.instructions().collect();
         assert_eq!(ins.len(), 2);
         assert!(ins[1].is_err());
+    }
+
+    #[test]
+    fn inverted_file() {
+        let plain = build(&[0x0A], &["名"], &["文"]);
+        let inv: Vec<u8> = plain.iter().map(|b| !b).collect();
+        let s = Script::parse(inv).unwrap();
+        assert!(s.inverted);
+        assert_eq!(s.message(0).unwrap(), "文");
     }
 
     #[test]
