@@ -436,7 +436,7 @@ pub struct CommonSave {
     pub tree: Option<Vec<TreeNode>>,
     /// 19: optional "unlock" block.
     pub unlock: Option<Vec<UnlockEntry>>,
-    /// 20: one byte per choice.
+    /// 20: pick count of each choice, saturating at 255.
     pub choice_flags: Vec<u8>,
     /// 21: one byte per message, 1 = read.
     pub read_flags: Vec<u8>,
@@ -848,17 +848,45 @@ pub struct VmState {
     pub variables: Vec<i32>,
     /// Code offset of the last message.
     pub last_message: u32,
+    /// Index of the oldest message in `message_ring`.
     pub ring_start: u32,
+    /// Index of the next slot to fill in `message_ring`.
     pub ring_write: u32,
-    /// 50 code offsets, -1 = empty.
+    /// The message ring: 50 code offsets, -1 = empty, used as a circular
+    /// buffer. Entries run on from `ring_start` (the oldest) and wrap at 50.
+    /// Each push fills `ring_write`; when the ring is full the push
+    /// overwrites the oldest entry and `ring_start` moves on by one.
     pub message_ring: [i32; 50],
-    /// 24-byte records; the field order is not known.
+    /// Choice records, 24 bytes each: six u32 in file order
+    /// `[unknown, id, kind, value, target, extra]`. See [`choice_words`].
     pub choices: Vec<[u8; 24]>,
     pub select_operand: i32,
     /// Absent in `G2014`.
     pub label: Option<i32>,
     /// Offset set by 0x07 and 0x08, and the byte that goes with it.
     pub pending: (u32, u8),
+}
+
+/// The six u32 of a choice record, as i32, in file order:
+/// `[unknown, id, kind, value, target, extra]`.
+///
+/// `id` is the choice number (an index into the choice flags), `kind` is
+/// -2, -1 or a label (>= 0), `value` and `target` depend on `kind`, and
+/// `extra` is the message index of the text. The engine writes -1 (0xFFFF_FFFF)
+/// as the first word of a new record; its use is not known.
+pub fn choice_words(raw: &[u8; 24]) -> [i32; 6] {
+    std::array::from_fn(|i| {
+        i32::from_le_bytes([raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]])
+    })
+}
+
+/// The inverse of [`choice_words`].
+pub fn choice_bytes(words: &[i32; 6]) -> [u8; 24] {
+    let mut r = [0u8; 24];
+    for (i, w) in words.iter().enumerate() {
+        r[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+    }
+    r
 }
 
 /// A slot file `no%03d`, decoded up to the pan map. Read from the program
@@ -1084,62 +1112,108 @@ impl SlotSave {
 // ---------------------------------------------------------------------
 // object manager, windows, flag table (items 11 to 13)
 
-/// The common 80 bytes of an object (`IBSXXObjectBasic` payload): four
-/// u32, then 16 u32 gathered from the object (one of them a byte followed
-/// by three bytes of stack padding). Only the size is clear from the
-/// files; the rest is kept as raw values.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The common 80 bytes of an object (the base payload of every node).
+///
+/// Written in this order: four i32 positions (`x`, `y`, `x2`, `y2`), four
+/// i32 draw and source values, two u32 cell sizes, three u32 (`frame`,
+/// `frame_count`, `blend`), the alpha byte with three padding bytes, the
+/// f32 `scale`, three f32 `rotation` angles and two unknown u32. Offsets in
+/// the doc comments are those of the object in the engine.
+/// See docs/saves.md ("Layer nodes").
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObjectBase {
-    /// Object fields +4 to +0x10. A bustup has -663, 0, -663, 0 here; the
-    /// background has zeros.
-    pub unknown_head: [u32; 4],
-    /// Fields +0x4C to +0x58, zero in the files.
-    pub unknown_a: [u32; 4],
-    /// Fields +0x5C and +0x60: the picture size (1024 x 768 for the
-    /// background, 2350 x 2990 for the bustup).
-    pub size: [u32; 2],
-    /// Fields +0x74, +0x78, +0x80. Seen 0, 1, 0 (background) and 0, 1, 2
-    /// (bustup and reserved).
-    pub unknown_b: [u32; 3],
-    /// Field +0x7C, a byte; 0xFF in the files.
-    pub flag: u8,
-    /// Three bytes of uninitialised stack the engine wrote after the byte.
-    pub padding: [u8; 3],
-    /// Fields +0x84 to +0x98. The first is the float 1.0 in the files.
-    pub unknown_tail: [u32; 6],
+    /// +4: x position, the start of a move. A bustup has -663.
+    pub x: i32,
+    /// +8: y position.
+    pub y: i32,
+    /// +0xC: x position of the drawing copy. Written together with `x`.
+    pub x2: i32,
+    /// +0x10: y position of the drawing copy. Written together with `y`.
+    pub y2: i32,
+    /// +0x4C: draw offset x of the picture (the keyframe `delta_pos`).
+    pub delta_x: i32,
+    /// +0x50: draw offset y of the picture.
+    pub delta_y: i32,
+    /// +0x54: left of the source rectangle of the current cell.
+    pub src_left: i32,
+    /// +0x58: top of the source rectangle (cell height x frame).
+    pub src_top: i32,
+    /// +0x5C: width of one cell (the picture width).
+    pub cell_width: u32,
+    /// +0x60: height of one cell (picture height / frame count).
+    pub cell_height: u32,
+    /// +0x74: current frame.
+    pub frame: u32,
+    /// +0x78: number of frames stacked vertically (at least 1).
+    pub frame_count: u32,
+    /// +0x80: blend mode of the picture (0 copy, 2 alpha, ...).
+    pub blend: u32,
+    /// +0x7C: opacity, 0 to 255 (0xFF when shown in full).
+    pub alpha: u8,
+    /// The three bytes after `alpha`: uninitialised stack in the engine,
+    /// kept as they are.
+    pub alpha_padding: [u8; 3],
+    /// +0x84: scale, 1.0 initially. Kept bit for bit.
+    pub scale: f32,
+    /// +0x88, +0x8C, +0x90: rotation angles X, Y, Z. Kept bit for bit.
+    pub rotation: [f32; 3],
+    /// +0x94: unknown (zero in all files seen).
+    pub unknown_94: u32,
+    /// +0x98: unknown (zero in all files seen).
+    pub unknown_98: u32,
 }
 
-/// What jerk, steam, cutin and parts objects add after the base: a name,
-/// a byte, elapsed milliseconds and five u32. A custom object adds one u32.
+/// What jerk, steam, cutin and parts objects add after the base, and a
+/// custom object one u32.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ObjectExtra {
+    /// Keyframe animation state of the object (fields +0x724 to +0x754).
     Anim {
-        name: String,
-        name_units: Vec<u16>,
-        byte: u8,
+        /// Name of the attached keyframe script; empty when none.
+        script: String,
+        /// The name as stored, so that unpaired surrogates survive.
+        script_units: Vec<u16>,
+        /// 1 when a script is loaded and playing.
+        running: u8,
+        /// Elapsed milliseconds since the animation started (0 when not
+        /// playing). The loader re-bases it.
         elapsed_ms: u32,
-        values: [u32; 5],
+        /// Passes left, copied from the script's count; 0 loops for ever.
+        passes_left: u32,
+        /// Frame number played last.
+        last_frame: u32,
+        /// Frame where the animation stops; 0x7FFF_FFFF is none.
+        stop_frame: u32,
+        /// 0xFFFF_FFFF when none or running; 0 once a stop was honoured.
+        stop_state: u32,
+        /// Elapsed milliseconds of the current pass.
+        pass_elapsed_ms: u32,
     },
+    /// One u32 of a custom object (its meaning is not known).
     Custom(u32),
 }
 
 /// The payload of a node: the base, then the extra part of its class.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObjectPayload {
     pub base: ObjectBase,
     pub extra: Option<ObjectExtra>,
 }
 
-/// A node of the object manager.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A node of the object manager (a layer). Its number in the opcodes is its
+/// position in the file; free layer slots are not saved.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SlotObject {
-    /// Layer kind: 1 background, 2 "reserved" objects, 3 bustup in the
-    /// files seen.
-    pub key: u32,
-    /// Node byte; 0 for background and bustup, 0xFF for reserved.
-    pub flag: u8,
-    pub a: u32,
-    pub b: u32,
+    /// Layer kind: 1 background, 0x81 silhouette, 2 parts object (also the
+    /// "reserved" padding layers), 3 bustup, 0xE0 + n screen effect n.
+    pub kind: u32,
+    /// Visibility: 0 shown, 0xFF hidden, 0xFE the picture failed to load.
+    pub visibility: u8,
+    /// The first of the two u32 after the visibility byte: the first
+    /// effect parameter of a screen-effect node, 0 for pictures.
+    pub param1: u32,
+    /// The second effect parameter of a screen-effect node, 0 for pictures.
+    pub param2: u32,
     pub name: String,
     /// The name as stored, so that unpaired surrogates survive.
     pub name_units: Vec<u16>,
@@ -1153,11 +1227,51 @@ pub struct WindowState {
     pub extra: Option<u32>,
 }
 
+/// The 17 header bytes of the object manager: the colour adjustment that
+/// tints the pictures.
+///
+/// Byte 0 is `enabled`; then the script colour (`script`) as operator u32,
+/// colour u32, and the background colour (`background`) the same way. An
+/// operator is the char code of `*`, `+`, `-`, `/`, `&` or `^`, or 0 for
+/// none. A colour is 0xAARRGGBB. All u32 are little endian.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColourAdjust {
+    /// 1 when the colour adjustment is on, 0 when off.
+    pub enabled: u8,
+    /// (operator, colour) set by the script; used when its operator is not 0.
+    pub script: (u32, u32),
+    /// (operator, colour) set for the current background from the config.
+    pub background: (u32, u32),
+}
+
+impl ColourAdjust {
+    /// Reads the 17 bytes.
+    pub fn from_bytes(b: &[u8; 17]) -> ColourAdjust {
+        let u = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        ColourAdjust {
+            enabled: b[0],
+            script: (u(1), u(5)),
+            background: (u(9), u(13)),
+        }
+    }
+
+    /// The 17 bytes.
+    pub fn to_bytes(&self) -> [u8; 17] {
+        let mut b = [0u8; 17];
+        b[0] = self.enabled;
+        b[1..5].copy_from_slice(&self.script.0.to_le_bytes());
+        b[5..9].copy_from_slice(&self.script.1.to_le_bytes());
+        b[9..13].copy_from_slice(&self.background.0.to_le_bytes());
+        b[13..17].copy_from_slice(&self.background.1.to_le_bytes());
+        b
+    }
+}
+
 /// Items 11 to 13 of a slot.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayerState {
-    /// The 17 header bytes of the manager (not decoded).
-    pub header: [u8; 17],
+    /// The colour adjustment of the object manager (its 17 header bytes).
+    pub colour: ColourAdjust,
     pub objects: Vec<SlotObject>,
     pub windows: Vec<WindowState>,
     /// The two u32 before the flag table (game globals, not known).
@@ -1180,67 +1294,106 @@ impl ObjectBase {
         let a = arr(4)?;
         let s = arr(2)?;
         let b = arr(3)?;
-        let flag = r.u8(t).ok()?;
-        let padding = r.array::<3>(t).ok()?;
+        let alpha = r.u8(t).ok()?;
+        let alpha_padding = r.array::<3>(t).ok()?;
         let tail = (0..6).map(|_| r.u32(t).ok()).collect::<Option<Vec<_>>>()?;
         Some(ObjectBase {
-            unknown_head: h.try_into().ok()?,
-            unknown_a: a.try_into().ok()?,
-            size: s.try_into().ok()?,
-            unknown_b: b.try_into().ok()?,
-            flag,
-            padding,
-            unknown_tail: tail.try_into().ok()?,
+            x: h[0] as i32,
+            y: h[1] as i32,
+            x2: h[2] as i32,
+            y2: h[3] as i32,
+            delta_x: a[0] as i32,
+            delta_y: a[1] as i32,
+            src_left: a[2] as i32,
+            src_top: a[3] as i32,
+            cell_width: s[0],
+            cell_height: s[1],
+            frame: b[0],
+            frame_count: b[1],
+            blend: b[2],
+            alpha,
+            alpha_padding,
+            scale: f32::from_bits(tail[0]),
+            rotation: [
+                f32::from_bits(tail[1]),
+                f32::from_bits(tail[2]),
+                f32::from_bits(tail[3]),
+            ],
+            unknown_94: tail[4],
+            unknown_98: tail[5],
         })
     }
 
     fn write(&self, w: &mut Writer) {
-        for v in self
-            .unknown_head
-            .iter()
-            .chain(&self.unknown_a)
-            .chain(&self.size)
-            .chain(&self.unknown_b)
-        {
-            w.u32(*v);
+        for v in [self.x, self.y, self.x2, self.y2] {
+            w.i32(v);
         }
-        w.u8(self.flag);
-        w.raw(&self.padding);
-        self.unknown_tail.iter().for_each(|&v| w.u32(v));
+        for v in [self.delta_x, self.delta_y, self.src_left, self.src_top] {
+            w.i32(v);
+        }
+        w.u32(self.cell_width);
+        w.u32(self.cell_height);
+        w.u32(self.frame);
+        w.u32(self.frame_count);
+        w.u32(self.blend);
+        w.u8(self.alpha);
+        w.raw(&self.alpha_padding);
+        w.f32(self.scale);
+        for v in self.rotation {
+            w.f32(v);
+        }
+        w.u32(self.unknown_94);
+        w.u32(self.unknown_98);
     }
 }
 
 impl ObjectExtra {
     fn read_anim(r: &mut Reader) -> Option<ObjectExtra> {
-        let name_units = r.wstring("object name").ok()?;
-        let byte = r.u8("object byte").ok()?;
+        let script_units = r.wstring("object name").ok()?;
+        let running = r.u8("object running").ok()?;
         let elapsed_ms = r.u32("object time").ok()?;
-        let mut values = [0u32; 5];
-        for v in &mut values {
-            *v = r.u32("object value").ok()?;
+        let mut v = [0u32; 5];
+        for x in &mut v {
+            *x = r.u32("object value").ok()?;
         }
         Some(ObjectExtra::Anim {
-            name: String::from_utf16_lossy(&name_units),
-            name_units,
-            byte,
+            script: String::from_utf16_lossy(&script_units),
+            script_units,
+            running,
             elapsed_ms,
-            values,
+            passes_left: v[0],
+            last_frame: v[1],
+            stop_frame: v[2],
+            stop_state: v[3],
+            pass_elapsed_ms: v[4],
         })
     }
 
     fn write(&self, w: &mut Writer) {
         match self {
             ObjectExtra::Anim {
-                name,
-                name_units,
-                byte,
+                script,
+                script_units,
+                running,
                 elapsed_ms,
-                values,
+                passes_left,
+                last_frame,
+                stop_frame,
+                stop_state,
+                pass_elapsed_ms,
             } => {
-                put_name(w, name, name_units);
-                w.u8(*byte);
+                put_name(w, script, script_units);
+                w.u8(*running);
                 w.u32(*elapsed_ms);
-                values.iter().for_each(|&v| w.u32(v));
+                for v in [
+                    passes_left,
+                    last_frame,
+                    stop_frame,
+                    stop_state,
+                    pass_elapsed_ms,
+                ] {
+                    w.u32(*v);
+                }
             }
             ObjectExtra::Custom(v) => w.u32(*v),
         }
@@ -1258,10 +1411,10 @@ fn put_name(w: &mut Writer, text: &str, units: &[u16]) {
 }
 
 /// The payload shapes tried for a node, most likely first: jerk-like
-/// objects (key 2 in the files) carry the extra part, others only the base.
-fn payload_shapes(key: u32) -> [u8; 3] {
+/// objects (kind 2 in the files) carry the extra part, others only the base.
+fn payload_shapes(kind: u32) -> [u8; 3] {
     // 0 = base only, 1 = base + anim, 2 = base + custom u32
-    if key == 2 {
+    if kind == 2 {
         [1, 0, 2]
     } else {
         [0, 1, 2]
@@ -1274,12 +1427,12 @@ impl LayerState {
     /// turn and the one that lets the whole list end at the file end wins.
     fn parse(data: &[u8], layout: &SlotLayout) -> Option<LayerState> {
         let mut r = Reader::new(data);
-        let header = r.array::<17>("layer header").ok()?;
+        let colour = ColourAdjust::from_bytes(&r.array::<17>("layer header").ok()?);
         let mut objects = Vec::new();
         let mut budget = PARSE_BUDGET;
         let (windows, flag_words, flag_table) = Self::nodes(r, layout, &mut objects, &mut budget)?;
         Some(LayerState {
-            header,
+            colour,
             objects,
             windows,
             flag_words,
@@ -1295,19 +1448,19 @@ impl LayerState {
         budget: &mut usize,
     ) -> Option<(Vec<WindowState>, [u32; 2], FlagTable)> {
         *budget = budget.checked_sub(1)?;
-        let key = r.u32("node key").ok()?;
-        if key == OBJECT_END {
+        let kind = r.u32("node kind").ok()?;
+        if kind == OBJECT_END {
             return Self::tail(r, layout);
         }
-        let flag = r.u8("node byte").ok()?;
-        let a = r.u32("node a").ok()?;
-        let b = r.u32("node b").ok()?;
+        let visibility = r.u8("node visibility").ok()?;
+        let param1 = r.u32("node param1").ok()?;
+        let param2 = r.u32("node param2").ok()?;
         let name_units = r.wstring("node name").ok()?;
         // names are plain text: a control character means a wrong guess
         if name_units.iter().any(|&u| u < 0x20) {
             return None;
         }
-        for shape in payload_shapes(key) {
+        for shape in payload_shapes(kind) {
             let mut q = r.clone();
             let base = ObjectBase::read(&mut q)?;
             let extra = match shape {
@@ -1322,10 +1475,10 @@ impl LayerState {
                 },
             };
             out.push(SlotObject {
-                key,
-                flag,
-                a,
-                b,
+                kind,
+                visibility,
+                param1,
+                param2,
                 name: String::from_utf16_lossy(&name_units),
                 name_units: name_units.clone(),
                 payload: ObjectPayload { base, extra },
@@ -1364,12 +1517,12 @@ impl LayerState {
     }
 
     fn write(&self, w: &mut Writer) {
-        w.raw(&self.header);
+        w.raw(&self.colour.to_bytes());
         for o in &self.objects {
-            w.u32(o.key);
-            w.u8(o.flag);
-            w.u32(o.a);
-            w.u32(o.b);
+            w.u32(o.kind);
+            w.u8(o.visibility);
+            w.u32(o.param1);
+            w.u32(o.param2);
             put_name(w, &o.name, &o.name_units);
             o.payload.base.write(w);
             if let Some(e) = &o.payload.extra {

@@ -11,21 +11,25 @@ use crate::layers::{is_effect_kind, State};
 use crate::session::{Result, Session};
 use bsxx_audio::SoundState;
 use bsxx_format::save::{
-    CommonSave, FlagTable, LayerState, LuaText, ObjectBase, ObjectExtra, ObjectPayload,
-    SaveGeneration, SlotInfo, SlotObject, SlotSave, VmState, WindowState, SLOT_INFO_LEN,
+    choice_bytes, choice_words, ColourAdjust, CommonSave, FlagTable, LayerState, LuaText,
+    ObjectBase, ObjectExtra, ObjectPayload, SaveGeneration, SlotInfo, SlotObject, SlotSave,
+    VmState, WindowState, SLOT_INFO_LEN,
 };
 use bsxx_format::script::CONSTANT_TABLE;
 use bsxx_vm::{Choice, Error};
 
-/// Header of the object manager as seen in the real files (not decoded).
-const MANAGER_HEADER: [u8; 17] = [
-    1, 0, 0, 0, 0, 0, 0, 0, 0, 0x2a, 0, 0, 0, 0x80, 0x80, 0x7e, 0x26,
-];
+/// Colour adjustment of the object manager as seen in the real files: on,
+/// no script colour, and the background colour of `bg01001ab` (multiply).
+const MANAGER_COLOUR: ColourAdjust = ColourAdjust {
+    enabled: 1,
+    script: (0, 0),
+    background: (0x2a, 0x267e_8080),
+};
 
-/// Layer keys of the object manager.
-const KEY_BACKGROUND: u32 = 1;
-const KEY_RESERVED: u32 = 2;
-const KEY_BUSTUP: u32 = 3;
+/// Layer kinds of the object manager (see `SlotObject::kind`).
+const KIND_BACKGROUND: u32 = 1;
+const KIND_RESERVED: u32 = 2;
+const KIND_BUSTUP: u32 = 3;
 
 /// Saved data the session has no state of its own for.
 #[derive(Default)]
@@ -50,27 +54,20 @@ fn hash_error(what: &str, file: &[u8; 32], script: &[u8; 32]) -> Error {
     ))
 }
 
+/// A choice record in the save: `[unknown, id, kind, value, target, extra]`.
+/// A new record gets -1 as its unknown first word.
 fn choice_to_raw(c: &Choice) -> [u8; 24] {
-    // Guess: the five values come first, in the order of `Choice`; the
-    // sixth u32 is not known and written as 0 for a new record.
-    let mut r = [0u8; 24];
-    for (i, v) in [c.id, c.kind, c.value, c.target, c.extra]
-        .iter()
-        .enumerate()
-    {
-        r[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    r
+    choice_bytes(&[-1, c.id, c.kind, c.value, c.target, c.extra])
 }
 
 fn choice_from_raw(r: &[u8; 24]) -> Choice {
-    let v = |i: usize| i32::from_le_bytes([r[i * 4], r[i * 4 + 1], r[i * 4 + 2], r[i * 4 + 3]]);
+    let w = choice_words(r);
     Choice {
-        id: v(0),
-        kind: v(1),
-        value: v(2),
-        target: v(3),
-        extra: v(4),
+        id: w[1],
+        kind: w[2],
+        value: w[3],
+        target: w[4],
+        extra: w[5],
     }
 }
 
@@ -177,12 +174,12 @@ impl Session {
     }
 
     fn place_object(&mut self, o: &SlotObject) {
-        match o.key {
-            KEY_BACKGROUND => self.load_layer(1, &o.name, 0, 0),
-            KEY_BUSTUP => self.load_layer(3, &o.name, 0, 0),
-            KEY_RESERVED => self.load_layer(2, &o.name, 0, 0),
+        match o.kind {
+            KIND_BACKGROUND => self.load_layer(1, &o.name, 0, 0),
+            KIND_BUSTUP => self.load_layer(3, &o.name, 0, 0),
+            KIND_RESERVED => self.load_layer(2, &o.name, 0, 0),
             k => {
-                self.report(format!("save object key {k}: handled like key 2"));
+                self.report(format!("save object kind {k}: handled like kind 2"));
                 self.load_layer(2, &o.name, 0, 0);
             }
         }
@@ -190,12 +187,12 @@ impl Session {
         let Some(pos) = self.layers.slots.len().checked_sub(1) else {
             return;
         };
-        let h = o.payload.base.unknown_head;
+        let base = &o.payload.base;
         let slot = &mut self.layers.slots[pos];
-        if o.key == KEY_BUSTUP {
-            // Guess: the first two values are the position of the picture.
-            slot.x = h[0] as i32;
-            slot.y = h[1] as i32;
+        if o.kind == KIND_BUSTUP {
+            // The picture position; x2 and y2 are its drawing copy.
+            slot.x = base.x;
+            slot.y = base.y;
         }
         let id = slot.id;
         self.saves.objects.push((id, o.clone()));
@@ -209,23 +206,25 @@ impl Session {
             if s.is_free() || is_effect_kind(s.kind) {
                 continue;
             }
-            let key = match s.kind {
-                1 | 0x81 => KEY_BACKGROUND,
-                3 => KEY_BUSTUP,
-                _ => KEY_RESERVED,
+            let kind = match s.kind {
+                1 | 0x81 => KIND_BACKGROUND,
+                3 => KIND_BUSTUP,
+                _ => KIND_RESERVED,
             };
             let kept = self
                 .saves
                 .objects
                 .iter()
-                .find(|(id, o)| *id == s.id && o.key == key && o.name == s.name);
+                .find(|(id, o)| *id == s.id && o.kind == kind && o.name == s.name);
             if let Some((_, o)) = kept {
                 let mut o = o.clone();
-                if key == KEY_BUSTUP {
-                    let h = &mut o.payload.base.unknown_head;
-                    if (h[0] as i32, h[1] as i32) != (s.x, s.y) {
-                        h[0] = s.x as u32;
-                        h[1] = s.y as u32;
+                if kind == KIND_BUSTUP {
+                    let b = &mut o.payload.base;
+                    if (b.x, b.y) != (s.x, s.y) {
+                        b.x = s.x;
+                        b.y = s.y;
+                        b.x2 = s.x;
+                        b.y2 = s.y;
                     }
                 }
                 out.push(o);
@@ -236,33 +235,50 @@ impl Session {
                 .as_ref()
                 .and_then(|p| p.first())
                 .map_or((0, 0), |p| (p.width, p.height));
-            let mut head = [0u32; 4];
-            if key == KEY_BUSTUP {
-                head = [s.x as u32, s.y as u32, s.x as u32, s.y as u32];
-            }
+            let (x, y) = if kind == KIND_BUSTUP {
+                (s.x, s.y)
+            } else {
+                (0, 0)
+            };
             out.push(SlotObject {
-                key,
-                flag: if key == KEY_RESERVED { 0xFF } else { 0 },
-                a: 0,
-                b: 0,
+                kind,
+                visibility: if kind == KIND_RESERVED { 0xFF } else { 0 },
+                param1: 0,
+                param2: 0,
                 name: s.name.clone(),
                 name_units: s.name.encode_utf16().collect(),
                 payload: ObjectPayload {
                     base: ObjectBase {
-                        unknown_head: head,
-                        unknown_a: [0; 4],
-                        size: [w, h],
-                        unknown_b: [0, 1, if key == KEY_BACKGROUND { 0 } else { 2 }],
-                        flag: 0xFF,
-                        padding: [0; 3],
-                        unknown_tail: [1.0f32.to_bits(), 0, 0, 0, 0, 0],
+                        x,
+                        y,
+                        x2: x,
+                        y2: y,
+                        delta_x: 0,
+                        delta_y: 0,
+                        src_left: 0,
+                        src_top: 0,
+                        cell_width: w,
+                        cell_height: h,
+                        frame: 0,
+                        frame_count: 1,
+                        blend: if kind == KIND_BACKGROUND { 0 } else { 2 },
+                        alpha: 0xFF,
+                        alpha_padding: [0; 3],
+                        scale: 1.0,
+                        rotation: [0.0; 3],
+                        unknown_94: 0,
+                        unknown_98: 0,
                     },
-                    extra: (key == KEY_RESERVED).then(|| ObjectExtra::Anim {
-                        name: String::new(),
-                        name_units: Vec::new(),
-                        byte: 0,
+                    extra: (kind == KIND_RESERVED).then(|| ObjectExtra::Anim {
+                        script: String::new(),
+                        script_units: Vec::new(),
+                        running: 0,
                         elapsed_ms: 0,
-                        values: [0; 5],
+                        passes_left: 0,
+                        last_frame: 0,
+                        stop_frame: 0,
+                        stop_state: 0,
+                        pass_elapsed_ms: 0,
                     }),
                 },
             });
@@ -317,7 +333,7 @@ impl Session {
             looping_voices: Vec::new(),
             pan_map: Vec::new(),
             layers: Some(LayerState {
-                header: MANAGER_HEADER,
+                colour: MANAGER_COLOUR,
                 objects: Vec::new(),
                 windows: vec![
                     WindowState {

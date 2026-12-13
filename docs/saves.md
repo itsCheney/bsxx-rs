@@ -64,7 +64,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 17 | per group: u32 n, n x u8 | Per CG group, the "ever seen" byte of each element |
 | 18 | optional | "Common" config tree: u32 node count; per node u32, u32 pair count, pairs of two u32. Never seen in a file. **Unverified** |
 | 19 | optional | "Unlock" list: u32 count; per entry u32 length, name bytes, u32 value. Never seen in a file |
-| 20 | u32 + bytes | Choice flags, one byte per choice (script header 0x18) |
+| 20 | u32 + bytes | Choice flags, one byte per choice: how many times it was picked, saturating at 255 (script header 0x18) |
 | 21 | u32 + bytes | Read flags, one byte per message (header 0x34); 1 = read |
 | 22 | u32 + i32s | The `@` variables (header 0x1C); `[-1]` in the files |
 | 23 | u32 + bytes | One byte per `cg.dat` entry, first byte of each entry = seen |
@@ -105,7 +105,7 @@ Sizes (Files): 54772 bytes for slot 1 and slot 2 (one background object), 55603 
 | 8 | u32 n + n x u32 | Looping effects (string indices) |
 | 9 | u32 n + n x (4 bytes, u32) | Looping voices: character prefix, string index |
 | 10 | u32 n + n x (4 bytes, u32) | Pan settings per voice, applied on load unless the config turns pan off. Value type not known |
-| 11 | | Object (layer) manager: 17 header bytes, then nodes up to key 0xFF. See below. Files |
+| 11 | | Object (layer) manager: 17 colour adjustment bytes, then the layers up to the end mark 0xFF. See below. Files |
 | 12 | | Windows: a u32 state per window; the extra window writes two. 3 windows, all 0 in the files. Files (the extra window and the custom window with its Lua call are Read) |
 | 13 | | Flag table: two u32, then a u32 count and bytes as in common item 35. All 0 in the files. Files |
 
@@ -113,17 +113,66 @@ Sizes (Files): 54772 bytes for slot 1 and slot 2 (one background object), 55603 
 
 ### Layer nodes (Files)
 
-17 header bytes (kept raw; the files have `01 00 00 00 00 00 00 00 00 2a 00 00 00 80 80 7e 26` before the first node in slot 1). Then per node:
+The layers are a list. A layer's number in the opcodes is its position in the list, back to front (Read). A free layer slot is not saved: deleting a layer removes it from the list, so the later layers move down by one. When a layer beyond the current count is set, the gap is filled with placeholder "reserved" layers (kind 2, hidden, no picture), which are saved like any other layer (Read; in no003 the bustup is at list position 6, after a background and five reserved layers).
+
+The first 17 bytes are the colour adjustment of the manager (Read for the meanings; the values are the files'):
+
+| Bytes | Field |
+| --- | --- |
+| 0 | Enabled: 1 on, 0 off (1 in all files) |
+| 1 to 4 | Script colour operator, u32: char code of `*`, `+`, `-`, `/`, `&` or `^`, or 0 for none (0 in all files) |
+| 5 to 8 | Script colour, u32 0xAARRGGBB (0 in all files) |
+| 9 to 12 | Background colour operator, u32, same codes (0x2A, `*`, in no001 and no002; 0 in no003) |
+| 13 to 16 | Background colour, u32 0xAARRGGBB (0x267E8080 in no001 and no002, the value of `bg01001ab = *0x267e8080` in the config; 0 in no003) |
+
+The script colour is used when its operator is not 0, otherwise the background colour (Read). The background colour is set from the config for each background picture.
+
+Then the nodes. Each node is:
 
 | Size | Field |
 | --- | --- |
-| u32 | Key: 1 background, 2 "reserved", 3 bustup (character picture) |
-| u8, u32, u32 | Node byte (0, or 0xFF for key 2) and two u32, 0 in the files |
+| u32 | Kind: 1 background, 0x81 silhouette, 2 parts object (also the reserved layers), 3 bustup (character picture), 0xE0 + n screen effect n (Read; 1, 2 and 3 in the files) |
+| u8 | Visibility: 0 shown, 0xFF hidden, 0xFE picture failed to load (Read; 0 for the background and bustup, 0xFF for reserved) |
+| u32, u32 | Two parameters: the two effect parameters of a screen effect, 0 for pictures (Read; 0 in the files, no screen effect in them) |
 | u32 n + n UTF-16 units | Name: `bg01001ab`, `reserved`, `bu01u0012a06` |
-| 80 bytes | Base payload |
-| 29 + 2n bytes | Only for key 2: extra part |
+| 80 bytes | Base payload, below |
+| 29 + 2n bytes | Only for kind 2: animation part, below |
 
-The list ends with the u32 0xFF. The base payload is four u32, then 16 u32 gathered from the object, where the tenth is a byte (0xFF in the files) followed by three bytes of stack leftovers (they differ from slot to slot and are kept). Clear from the files: the fields at +0x5C and +0x60 hold the picture size (1024 x 768 for the background, 2350 x 2990 for the bustup), the first of the last six u32 is the float 1.0, and the first four u32 of the bustup are -663, 0, -663, 0 (a position or offset, not checked). The rest is zero or not known. The extra part (for objects of the jerk, steam, cutin, parts classes in the program) is a name (u32 count and units, empty in the files), a byte, a u32 of elapsed milliseconds and five u32; a custom object adds one u32 (Read). The class is not stored, so the reader picks the payload shape per node: key 2 is read with the extra part, others without, and if the list then does not end at the end of the file it tries the other shapes.
+The list ends with the u32 0xFF. The name of a bustup is its current picture, with the part and expression codes in it.
+
+Base payload (Read for the meanings; the last column is the value in the files, as background / bustup / reserved):
+
+| Field | Bytes | Meaning | Files |
+| --- | --- | --- | --- |
+| `x`, `y` | i32, i32 | Position, where a move starts | 0, 0 / -663, 0 / 0, 0 |
+| `x2`, `y2` | i32, i32 | Position of the drawing copy; written together with `x`, `y` | same as `x`, `y` |
+| `delta_x`, `delta_y` | i32, i32 | Draw offset of the picture, set by keyframes | 0 |
+| `src_left`, `src_top` | i32, i32 | Top left of the current cell (top = cell height x frame) | 0 |
+| `cell_width`, `cell_height` | u32, u32 | Size of one cell | 1024 x 768 / 2350 x 2990 / 0 x 0 |
+| `frame`, `frame_count` | u32, u32 | Current frame; frames stacked vertically (at least 1) | 0, 1 |
+| `blend` | u32 | Blend mode of the picture: 0 copy, 2 alpha | 0 / 2 / 2 |
+| `alpha` | u8 | Opacity, 0 to 255 | 0xFF |
+| `alpha_padding` | 3 bytes | Stack bytes after `alpha` that the engine did not set; kept as they are | varies |
+| `scale` | f32 | Scale, 1.0 at the start | 1.0 |
+| `rotation` | 3 x f32 | Angles X, Y, Z | 0 |
+| unknown | 2 x u32 | Not known; compared with each other when the transform is built | 0 |
+
+A bustup is centred on the 1024 pixel wide screen: (1024 - 2350) / 2 = -663. This is a guess at the rule; the value matches. The two positions are written together, so the file holds the same value twice.
+
+Animation part, only for kind 2 (Read): the state of an attached keyframe animation.
+
+| Field | Meaning | Files |
+| --- | --- | --- |
+| u32 n + n units | Name of the keyframe script; empty when none | empty |
+| u8 | Running: 1 while a script is loaded and playing | 0 |
+| u32 | Elapsed milliseconds (0 when not playing); the loader starts the clock again from it | 0 |
+| u32 | Passes left, from the script's count; 0 loops for ever | 0 |
+| u32 | Last frame played | 0 |
+| u32 | Stop frame; 0x7FFFFFFF is none | 0x7FFFFFFF |
+| u32 | Stop state; 0xFFFFFFFF is none or running, 0 once a stop was honoured | 0xFFFFFFFF |
+| u32 | Elapsed milliseconds of the current pass | 0 |
+
+The extra part of other classes in the program (jerk, steam, cutin) has the same shape, and a custom object adds one u32 (Read). The file does not store the class, so the reader picks the shape per node: kind 2 is read with the animation part, others without, and if the list then does not end at the end of the file it tries the other shapes.
 
 Info record, 0x250 bytes, read by the slot list:
 
@@ -158,8 +207,8 @@ VM state, with the `bsxx-vm` names:
 | `stack` | u32 count and the whole array (header 0x10, 1024 in the files seen) |
 | `registers`, `variables` | u32 count and values (headers 0x14 and 0x20) |
 | last message, ring start, ring write | u32 each |
-| `message_ring` | 50 x i32 code offsets, -1 = empty |
-| `choices` | u32 count and 24-byte records; the field order is not known |
+| `message_ring` | 50 x i32 code offsets, -1 = empty. A circular buffer: entries run on from ring start (the oldest), and when it is full a new message overwrites the oldest and ring start moves on by one (Read; the files are not full yet) |
+| `choices` | u32 count and 24-byte records, six u32 in this order: unknown, id (the choice number, an index into the choice flags), kind (-2, -1 or a label), value, target, extra (the message index). The unknown first word is -1 in a new record (Read; no file has a choice yet) |
 | `select_operand` | i32 |
 | `label` | i32, -1 = none. Not in the 2014-16 engine |
 | `pending` | u32 offset and a byte |
@@ -181,7 +230,7 @@ Counts are checked against the script on load. The `@` variables, choice flags a
 
 - The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
 - The layout of the museum items (item 34), of the flag table when it is not empty, of the optional tree and unlock blocks.
-- The thumbnail pixel order, the 24-byte choice record, the pan value, the play-time counters, the 17 object manager header bytes, the meaning of most object fields (position, alpha, scale, frame), the 0x4C info field, the auto save file (never produced), the window state values (all 0 in the files) and a non-empty slot flag table.
+- The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the 0x4C info field, the auto save file (never produced), the window state values (all 0 in the files) and a non-empty slot flag table.
 - What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
 
 ## bsxx.ini

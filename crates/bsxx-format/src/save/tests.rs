@@ -135,22 +135,34 @@ fn lua_text_shift_jis() {
 
 fn sample_base(size: [u32; 2]) -> ObjectBase {
     ObjectBase {
-        unknown_head: [1, 2, 3, 4],
-        unknown_a: [0; 4],
-        size,
-        unknown_b: [0, 1, 2],
-        flag: 0xff,
-        padding: [0xf5, 0x31, 0],
-        unknown_tail: [1.0f32.to_bits(), 0, 0, 0, 0, 7],
+        x: 1,
+        y: 2,
+        x2: 3,
+        y2: 4,
+        delta_x: 0,
+        delta_y: 0,
+        src_left: 0,
+        src_top: 0,
+        cell_width: size[0],
+        cell_height: size[1],
+        frame: 0,
+        frame_count: 1,
+        blend: 2,
+        alpha: 0xff,
+        alpha_padding: [0xf5, 0x31, 0],
+        scale: 1.0,
+        rotation: [0.0, f32::from_bits(0x8000_0001), 0.5],
+        unknown_94: 0,
+        unknown_98: 7,
     }
 }
 
 fn sample_layers() -> LayerState {
-    let obj = |key, name: &str, extra| SlotObject {
-        key,
-        flag: 0,
-        a: 1,
-        b: 2,
+    let obj = |kind, name: &str, extra| SlotObject {
+        kind,
+        visibility: 0,
+        param1: 1,
+        param2: 2,
         name: name.into(),
         name_units: name.encode_utf16().collect(),
         payload: ObjectPayload {
@@ -159,18 +171,26 @@ fn sample_layers() -> LayerState {
         },
     };
     LayerState {
-        header: [3; 17],
+        colour: ColourAdjust {
+            enabled: 1,
+            script: (0x2a, 0x267e_8080),
+            background: (0, 0),
+        },
         objects: vec![
             obj(1, "bg", None),
             obj(
                 2,
                 "reserved",
                 Some(ObjectExtra::Anim {
-                    name: String::new(),
-                    name_units: vec![],
-                    byte: 0,
+                    script: String::new(),
+                    script_units: vec![],
+                    running: 0,
                     elapsed_ms: 5,
-                    values: [1, 2, 3, 4, 5],
+                    passes_left: 1,
+                    last_frame: 2,
+                    stop_frame: 0x7FFF_FFFF,
+                    stop_state: 0xFFFF_FFFF,
+                    pass_elapsed_ms: 5,
                 }),
             ),
             obj(9, "custom", Some(ObjectExtra::Custom(0x1234_5678))),
@@ -290,6 +310,21 @@ fn layers_decode_and_fall_back() {
     l3.windows[1].extra = Some(9);
     let b3 = s3.write();
     assert_eq!(SlotSave::read(&b3, &s3.layout()).unwrap(), s3);
+}
+
+#[test]
+fn colour_adjust_bytes_and_choice_words() {
+    let bytes: [u8; 17] = [
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0x2a, 0, 0, 0, 0x80, 0x80, 0x7e, 0x26,
+    ];
+    let c = ColourAdjust::from_bytes(&bytes);
+    assert_eq!(c.enabled, 1);
+    assert_eq!(c.script, (0, 0));
+    assert_eq!(c.background, (0x2a, 0x267e_8080));
+    assert_eq!(c.to_bytes(), bytes);
+    let raw = choice_bytes(&[-1, 3, -1, 7, 9, 0]);
+    assert_eq!(choice_words(&raw), [-1, 3, -1, 7, 9, 0]);
+    assert_eq!(&raw[..4], &[0xff; 4]);
 }
 
 #[test]

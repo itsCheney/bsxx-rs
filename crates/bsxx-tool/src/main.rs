@@ -631,6 +631,26 @@ fn run_script(file: &Path, max: usize, mut trace: Option<&mut Vec<Call>>) -> Res
     Ok(())
 }
 
+/// The name of a layer kind (see `SlotObject::kind`).
+fn kind_name(kind: u32) -> String {
+    match kind {
+        1 => "background".into(),
+        0x81 => "silhouette".into(),
+        2 => "parts object".into(),
+        3 => "bustup".into(),
+        0xE0.. => format!("screen effect {}", kind - 0xE0),
+        k => format!("kind {k}"),
+    }
+}
+
+/// A colour adjustment operator as text: its char code, or none for 0.
+fn op_char(op: u32) -> String {
+    match char::from_u32(op) {
+        Some(c) if op != 0 => format!("'{c}'"),
+        _ => "none".into(),
+    }
+}
+
 fn save_command(a: &[&str]) -> Res {
     let mut file = None;
     let mut script_arg = None;
@@ -837,29 +857,45 @@ fn save_command(a: &[&str]) -> Res {
         );
         match &s.layers {
             Some(l) => {
+                let c = &l.colour;
+                out!(
+                    "colour adjust: {}, script op {} {:#010x}, background op {} {:#010x}",
+                    if c.enabled != 0 { "on" } else { "off" },
+                    op_char(c.script.0),
+                    c.script.1,
+                    op_char(c.background.0),
+                    c.background.1
+                );
                 out!("layers: {} objects", l.objects.len());
-                for o in &l.objects {
+                for (n, o) in l.objects.iter().enumerate() {
                     let b = &o.payload.base;
-                    let extra = match &o.payload.extra {
+                    let anim = match &o.payload.extra {
                         None => String::new(),
                         Some(save::ObjectExtra::Anim {
-                            elapsed_ms, byte, ..
-                        }) => format!(", anim byte {byte} elapsed {elapsed_ms} ms"),
+                            elapsed_ms,
+                            running,
+                            ..
+                        }) => format!(", anim running {running} elapsed {elapsed_ms} ms"),
                         Some(save::ObjectExtra::Custom(v)) => format!(", custom {v}"),
                     };
+                    let effect = if o.kind >= 0xE0 {
+                        format!(", params {} {}", o.param1, o.param2)
+                    } else {
+                        String::new()
+                    };
                     out!(
-                        "  key {} {:?}: node {} {} {}, size {}x{}, byte {:#x}, head {:?}, scale {}{}",
-                        o.key,
+                        "  layer {n} {:?}: {}, visibility {:#x}, x {} y {}, cell {}x{}, alpha {}, scale {}, frame {}, blend {}{effect}{anim}",
                         o.name,
-                        o.flag,
-                        o.a,
-                        o.b,
-                        b.size[0],
-                        b.size[1],
-                        b.flag,
-                        b.unknown_head.map(|v| v as i32),
-                        f32::from_bits(b.unknown_tail[0]),
-                        extra
+                        kind_name(o.kind),
+                        o.visibility,
+                        b.x,
+                        b.y,
+                        b.cell_width,
+                        b.cell_height,
+                        b.alpha,
+                        b.scale,
+                        b.frame,
+                        b.blend
                     );
                 }
                 out!(
