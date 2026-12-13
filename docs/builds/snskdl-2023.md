@@ -53,6 +53,32 @@
 | Picture decoder | 0x5498C0 |
 | Probe point: fetch has returned, opcode in `eax`, VM in `ebx` | 0x40E5F2 |
 
+Save files, see [../saves.md](../saves.md):
+
+| What | Address |
+| --- | --- |
+| System parameter object: getter, constructor (global 0x5A30F8) | 0x44CFC0, 0x44D030 |
+| Path format strings (`%ssave\common.dat`, `%ssave\no%03d`) | 0x57A3DC, 0x57A400 |
+| Start-up (registry, mutex, ini), registry `DataPath`, set data folder, create `save\` | 0x446EF0, 0x47E520, 0x44D5C0, 0x4164C0 |
+| MD5 of the code section, caller that stores it | 0x47E110, 0x44EFB0 |
+| Save common, load common (core virtuals 25, 26) | 0x4142C0, 0x4144D0 |
+| Save slot, load slot (core virtuals 27, 28) | 0x414740, 0x415230 |
+| System part of common: write, read | 0x44FBD0, 0x450100 |
+| "common" config tree, "unlock" block | 0x433B00, 0x401A80 |
+| CG gallery flags: write, read | 0x471190, 0x471260 |
+| Scene thumbnail flags: write, read | 0x486450, 0x486530 |
+| Lua store and restore helper, `OutputData`, `InputData` | 0x43EFC0, 0x43E2A0, 0x43E410 |
+| Volumes: bgm, se, voice write; voice read | 0x463EF0, 0x4649F0, 0x4689D0; 0x468B10 |
+| Window manager: common write, slot write | 0x508630, 0x508750 |
+| Museum list: write, read | 0x4C8780, 0x4C3BB0 |
+| Flag table: common write, read; slot write, read | 0x480CC0, 0x481000; 0x481370, 0x4816D0 |
+| Slot system state: write, read | 0x450650, 0x450730 |
+| Play-time block: singleton, write, read | 0x45BFE0, 0x45BEB0, 0x45BF40 |
+| VM state: write, read | 0x44BAC0, 0x44BC60 |
+| Object manager: write, read | 0x42C540, 0x42C6D0 |
+| Slot viewer (reads the info record) | 0x4E2C10 |
+| `buex_ds%02d.dat` writer | 0x4AEC20 |
+
 The VM object at the probe point (`ebx`), as the probe spec reads it:
 
 | Field | Offset |

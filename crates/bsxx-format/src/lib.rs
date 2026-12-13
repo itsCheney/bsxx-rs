@@ -7,6 +7,7 @@
 //! - [`cfg`], [`layout`], [`anime`], [`link`]: the text files (`bsxx.cfg`,
 //!   brace layouts and lists, keyframe animations, `.link`).
 //! - [`game`]: a game folder or disc image behind one interface.
+//! - [`save`]: save files (`common.dat`, slots) and the script hash they carry.
 //!
 //! Nothing here touches a window, sound device or the engine program.
 
@@ -20,6 +21,7 @@ pub mod game;
 pub mod iso;
 pub mod layout;
 pub mod link;
+pub mod save;
 pub mod script;
 
 pub use bytes::Error;

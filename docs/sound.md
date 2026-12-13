@@ -102,6 +102,8 @@ The save file stores, after the other engine fields: the current BGM string inde
 
 On load the engine resets sound (which also sets the current BGM to none), then plays the BGM with fade 0, starts each looping effect and each looping voice again. (Read)
 
+The file layout around these fields is in [saves.md](saves.md).
+
 `Sound::state` and `Sound::restore` do the same with names; turning names into the string indices of a save file is up to the save code.
 
 ## In the crate

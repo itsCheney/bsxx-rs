@@ -41,7 +41,7 @@ Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed 
 | Label table and the 0x38 marks that place each label | Game (3.1 to 3.3) |
 | Instruction lengths | Game (3.1 to 3.3): every script walks with no gap, same lengths in all three |
 | Header sizes (stack, registers, variables, choice and message arrays), label names, inverted files | Exe (3.3) |
-| Entries after the header (count at 0x28) | Not known |
+| Entries after the header (count at 0x28) | Register aliases: u16 id, u16 kind, u32 index; kind 0x103 is a `#` variable (ids 0, 1, 2, 10, 1000, 100 to 104 seen in two games, mapped to `#` variables 0 to 9). The engine reads ids 0 and 1 for the info record of a save slot. Other kinds not known |
 | Operands and opcodes | Exe, see [vm.md](vm.md) |
 | Version 3.0 | Public |
 
@@ -57,7 +57,7 @@ The script is one file, `bsxx.dat`, next to the archives. The engine accepts onl
 | 5 | Character names |
 | 6 | Messages |
 
-The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
+The u32 at 0x18 is the number of choice flags and the u32 at 0x34 the number of messages (one read flag each); both size arrays in the [save files](saves.md). The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
 
 Opcodes are described in [vm.md](vm.md).
 

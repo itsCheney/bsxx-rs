@@ -1,0 +1,1393 @@
+//! Save files of the original engine: `common.dat` and the slot files
+//! `no%03d`, and the hash that binds them to a script.
+//!
+//! Every save file starts with 32 ASCII bytes: the lowercase hex MD5 of the
+//! script's code section as stored on disk ([`Script::save_hash`]). The rest
+//! is raw little-endian structs written one after another, with no framing:
+//! several arrays have no length in the file, so the reader needs a layout
+//! ([`CommonLayout`], [`SlotLayout`]) that says how long they are.
+//!
+//! Both layouts were read from the program and checked on the real files
+//! listed in docs/saves.md. Reading and writing are
+//! byte-exact: what is not understood is kept as raw values.
+
+use crate::bytes::Error;
+use crate::script::Script;
+use crate::Result;
+use md5::{Digest, Md5};
+
+/// Engine generation, as far as it changes the save layout.
+///
+/// `G2014` (builds of 2014 to 2016) has no Lua and a VM state without the
+/// label field. `G2018` (2018 to 2020) has no Lua but writes the label.
+/// `G2022` (2022 and later) adds the Lua blocks and the play-time block.
+/// `common.dat` is the same in `G2014` and `G2018`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SaveGeneration {
+    G2014,
+    G2018,
+    G2022,
+}
+
+impl SaveGeneration {
+    /// Whether this generation has the Lua blocks and the play-time block.
+    pub fn has_lua(self) -> bool {
+        self == SaveGeneration::G2022
+    }
+
+    /// Whether the VM state has the label field.
+    pub fn has_label(self) -> bool {
+        self != SaveGeneration::G2014
+    }
+
+    /// Parse `2014`, `2018`, `2022` or `g2014` and so on.
+    pub fn parse(s: &str) -> Option<SaveGeneration> {
+        match s.trim_start_matches(['g', 'G']) {
+            "2014" => Some(SaveGeneration::G2014),
+            "2018" => Some(SaveGeneration::G2018),
+            "2022" => Some(SaveGeneration::G2022),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for SaveGeneration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SaveGeneration::G2014 => "2014-16",
+            SaveGeneration::G2018 => "2018-20",
+            SaveGeneration::G2022 => "2022+",
+        })
+    }
+}
+
+impl Script {
+    /// The 32 lowercase hex digits the engine writes at the start of every
+    /// save file: the MD5 of the code section bytes as they sit on disk.
+    /// When the script file is stored inverted the engine hashes the
+    /// inverted bytes, so they are inverted back here first.
+    pub fn save_hash(&self) -> [u8; 32] {
+        let mut md5 = Md5::new();
+        if self.inverted {
+            let inv: Vec<u8> = self.code().iter().map(|b| !b).collect();
+            md5.update(&inv);
+        } else {
+            md5.update(self.code());
+        }
+        let digest = md5.finalize();
+        let mut out = [0u8; 32];
+        for (i, b) in digest.iter().enumerate() {
+            out[i * 2] = HEX[(b >> 4) as usize];
+            out[i * 2 + 1] = HEX[(b & 15) as usize];
+        }
+        out
+    }
+}
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// The hash of a save file, as text (lossy when it is not ASCII).
+pub fn hash_text(hash: &[u8; 32]) -> String {
+    String::from_utf8_lossy(hash).into_owned()
+}
+
+// ---------------------------------------------------------------------
+// byte helpers
+
+#[derive(Clone)]
+struct Reader<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Reader { data, pos: 0 }
+    }
+
+    fn left(&self) -> usize {
+        self.data.len() - self.pos
+    }
+
+    fn take(&mut self, n: usize, what: &'static str) -> Result<&'a [u8]> {
+        if n > self.left() {
+            return Err(Error::Truncated {
+                what,
+                offset: self.pos,
+            });
+        }
+        let s = &self.data[self.pos..self.pos + n];
+        self.pos += n;
+        Ok(s)
+    }
+
+    fn u8(&mut self, what: &'static str) -> Result<u8> {
+        Ok(self.take(1, what)?[0])
+    }
+
+    fn u32(&mut self, what: &'static str) -> Result<u32> {
+        let b = self.take(4, what)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn i32(&mut self, what: &'static str) -> Result<i32> {
+        Ok(self.u32(what)? as i32)
+    }
+
+    fn f32(&mut self, what: &'static str) -> Result<f32> {
+        Ok(f32::from_bits(self.u32(what)?))
+    }
+
+    fn array<const N: usize>(&mut self, what: &'static str) -> Result<[u8; N]> {
+        let mut a = [0u8; N];
+        a.copy_from_slice(self.take(N, what)?);
+        Ok(a)
+    }
+
+    /// A u32 count of elements of `elem` bytes, checked against what is left.
+    fn count(&mut self, elem: usize, what: &'static str) -> Result<usize> {
+        let at = self.pos;
+        let n = self.u32(what)? as usize;
+        if n.checked_mul(elem).is_none_or(|b| b > self.left()) {
+            return Err(Error::Truncated { what, offset: at });
+        }
+        Ok(n)
+    }
+
+    /// u32 count, then that many bytes.
+    fn bytes_vec(&mut self, what: &'static str) -> Result<Vec<u8>> {
+        let n = self.count(1, what)?;
+        Ok(self.take(n, what)?.to_vec())
+    }
+
+    fn i32_vec(&mut self, what: &'static str) -> Result<Vec<i32>> {
+        let n = self.count(4, what)?;
+        (0..n).map(|_| self.i32(what)).collect()
+    }
+
+    fn u32_vec(&mut self, what: &'static str) -> Result<Vec<u32>> {
+        let n = self.count(4, what)?;
+        (0..n).map(|_| self.u32(what)).collect()
+    }
+
+    /// u32 count of UTF-16 units, then the units.
+    fn wstring(&mut self, what: &'static str) -> Result<Vec<u16>> {
+        let n = self.count(2, what)?;
+        Ok(self
+            .take(n * 2, what)?
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect())
+    }
+
+    fn pair_vec(&mut self, what: &'static str) -> Result<Vec<([u16; 2], u32)>> {
+        let n = self.count(8, what)?;
+        (0..n)
+            .map(|_| {
+                let k = self.take(4, what)?;
+                let v = self.u32(what)?;
+                Ok((key_of(k), v))
+            })
+            .collect()
+    }
+
+    fn tree(&mut self, what: &'static str) -> Result<Vec<TreeNode>> {
+        let n = self.count(8, what)?;
+        (0..n)
+            .map(|_| {
+                let unknown = self.u32(what)?;
+                let c = self.count(8, what)?;
+                let pairs = (0..c)
+                    .map(|_| Ok([self.u32(what)?, self.u32(what)?]))
+                    .collect::<Result<_>>()?;
+                Ok(TreeNode { unknown, pairs })
+            })
+            .collect()
+    }
+}
+
+fn key_of(b: &[u8]) -> [u16; 2] {
+    [
+        u16::from_le_bytes([b[0], b[1]]),
+        u16::from_le_bytes([b[2], b[3]]),
+    ]
+}
+
+#[derive(Default)]
+struct Writer(Vec<u8>);
+
+impl Writer {
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn i32(&mut self, v: i32) {
+        self.u32(v as u32);
+    }
+    fn f32(&mut self, v: f32) {
+        self.u32(v.to_bits());
+    }
+    fn raw(&mut self, b: &[u8]) {
+        self.0.extend_from_slice(b);
+    }
+    fn bytes_vec(&mut self, b: &[u8]) {
+        self.u32(b.len() as u32);
+        self.raw(b);
+    }
+    fn i32_vec(&mut self, v: &[i32]) {
+        self.u32(v.len() as u32);
+        v.iter().for_each(|&x| self.i32(x));
+    }
+    fn u32_vec(&mut self, v: &[u32]) {
+        self.u32(v.len() as u32);
+        v.iter().for_each(|&x| self.u32(x));
+    }
+    fn wstring(&mut self, s: &[u16]) {
+        self.u32(s.len() as u32);
+        s.iter().for_each(|u| self.raw(&u.to_le_bytes()));
+    }
+    fn pair_vec(&mut self, v: &[([u16; 2], u32)]) {
+        self.u32(v.len() as u32);
+        for (k, x) in v {
+            self.raw(&k[0].to_le_bytes());
+            self.raw(&k[1].to_le_bytes());
+            self.u32(*x);
+        }
+    }
+    fn tree(&mut self, t: &[TreeNode]) {
+        self.u32(t.len() as u32);
+        for n in t {
+            self.u32(n.unknown);
+            self.u32(n.pairs.len() as u32);
+            for p in &n.pairs {
+                self.u32(p[0]);
+                self.u32(p[1]);
+            }
+        }
+    }
+}
+
+/// A Lua table written as source text by the engine's `OutputData`:
+/// a u32 length and that many narrow characters. The raw bytes are kept so
+/// that writing gives the same file back.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LuaText {
+    pub raw: Vec<u8>,
+}
+
+impl LuaText {
+    pub fn from_text(s: &str) -> LuaText {
+        LuaText {
+            raw: encoding_rs::SHIFT_JIS.encode(s).0.into_owned(),
+        }
+    }
+
+    /// The text; Shift-JIS is used when the bytes are not plain ASCII.
+    pub fn text(&self) -> String {
+        if self.raw.is_ascii() {
+            String::from_utf8_lossy(&self.raw).into_owned()
+        } else {
+            encoding_rs::SHIFT_JIS.decode(&self.raw).0.into_owned()
+        }
+    }
+}
+
+/// A node of the optional config-tree blocks: an unknown u32, then pairs of
+/// u32. The layout was read from the program only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeNode {
+    pub unknown: u32,
+    pub pairs: Vec<[u32; 2]>,
+}
+
+/// An entry of the optional "unlock" block of `common.dat`: a narrow name
+/// and a u32 value. The layout was read from the program only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnlockEntry {
+    pub name: Vec<u8>,
+    pub value: u32,
+}
+
+// ---------------------------------------------------------------------
+// common.dat
+
+/// What `common.dat` does not record about itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommonLayout {
+    pub generation: SaveGeneration,
+    /// Item 15: bytes of the select-window type vector (no length in file).
+    pub option_types: usize,
+    /// Item 31: entries of the per-character voice map (no count in file).
+    pub voice_chars: usize,
+    /// Item 33: bytes of the window manager block (no count in file).
+    pub windows: usize,
+    /// Item 18: the "common" config tree block is present. Read from the
+    /// program only; never seen in a file, so unverified.
+    pub tree_common: bool,
+    /// Item 19: the "unlock" block is present (read from the program only).
+    pub unlock: bool,
+}
+
+impl CommonLayout {
+    pub fn new(generation: SaveGeneration) -> CommonLayout {
+        CommonLayout {
+            generation,
+            option_types: 2,
+            voice_chars: 5,
+            windows: 3,
+            tree_common: false,
+            unlock: false,
+        }
+    }
+
+    /// Find the layout whose parse ends exactly at the end of `data`.
+    ///
+    /// Tries `G2022` (Lua blob present) and the no-Lua form, option types
+    /// 0 to 16, voice characters 0 to 32, windows 0 to 8, tree blocks off.
+    /// A layout is only accepted when the flag table is empty and every
+    /// voice map key is two printable ASCII characters. The no-Lua form is reported as
+    /// `G2014`: `common.dat` is the same in `G2014` and `G2018`. When
+    /// several layouts fit, the one with the fewest windows wins if that
+    /// is unique; otherwise the result is an error. (Not needed on the
+    /// three real files, each of which fits exactly one layout.)
+    pub fn guess(data: &[u8]) -> Result<CommonLayout> {
+        let mut found: Vec<(CommonLayout, CommonSave)> = Vec::new();
+        for generation in [SaveGeneration::G2022, SaveGeneration::G2014] {
+            for option_types in 0..=16 {
+                for voice_chars in 0..=32 {
+                    for windows in 0..=8 {
+                        let l = CommonLayout {
+                            generation,
+                            option_types,
+                            voice_chars,
+                            windows,
+                            tree_common: false,
+                            unlock: false,
+                        };
+                        if let Ok(s) = CommonSave::read(data, &l) {
+                            let keys_ok = s
+                                .voice_map
+                                .iter()
+                                .all(|(k, _, _)| k.iter().all(|&u| (0x20..0x7f).contains(&u)));
+                            if s.flag_table.count == 0 && keys_ok {
+                                found.push((l, s));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        match found.len() {
+            0 => Err(Error::Invalid(
+                "no layout fits: the file does not end where the parse ends".into(),
+            )),
+            1 => Ok(found[0].0),
+            _ => {
+                let best = found.iter().min_by_key(|(l, _)| l.windows).unwrap();
+                let ties = found
+                    .iter()
+                    .filter(|(l, _)| l.windows == best.0.windows)
+                    .count();
+                if ties == 1 {
+                    Ok(best.0)
+                } else {
+                    Err(Error::Invalid(format!(
+                        "{} layouts fit and the window count does not settle it",
+                        found.len()
+                    )))
+                }
+            }
+        }
+    }
+}
+
+/// `common.dat`: the state shared by all slots. Item numbers are those of
+/// docs/saves.md. Floats are kept bit for bit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommonSave {
+    pub generation: SaveGeneration,
+    /// 1: hash of the script code.
+    pub hash: [u8; 32],
+    /// 2: last data slot used.
+    pub last_slot: u32,
+    /// 3: slot screen sort mode, 0 to 3.
+    pub slot_sort: u32,
+    pub unknown_flag_834: u32,
+    pub unknown_838: u8,
+    pub unknown_83c: u32,
+    /// 7: "liquid" level.
+    pub liquid: u32,
+    pub unknown_844: f32,
+    pub unknown_848: f32,
+    /// 10: message window background colour, ARGB.
+    pub message_bg_color: u32,
+    pub unknown_850: u32,
+    /// 12: option flags (bit 31 gates others).
+    pub option_flags: u32,
+    pub unknown_858: [u8; 4],
+    pub unknown_85c: u32,
+    /// 15: one byte per select-window type.
+    pub option_types: Vec<u8>,
+    /// 16, 17: per CG group, byte 0 ("ever seen") of every element.
+    pub cg_groups: Vec<Vec<u8>>,
+    /// 18: optional "common" tree block (unverified).
+    pub tree: Option<Vec<TreeNode>>,
+    /// 19: optional "unlock" block.
+    pub unlock: Option<Vec<UnlockEntry>>,
+    /// 20: one byte per choice.
+    pub choice_flags: Vec<u8>,
+    /// 21: one byte per message, 1 = read.
+    pub read_flags: Vec<u8>,
+    /// 22: the `@` variables.
+    pub globals: Vec<i32>,
+    /// 23: one byte per `cg.dat` entry.
+    pub cg_seen: Vec<u8>,
+    /// 24: one byte per `scene.dat` entry.
+    pub scene_seen: Vec<u8>,
+    /// 25: Lua `StoreCommonData` text, `G2022` only.
+    pub lua: Option<LuaText>,
+    pub movie_volume: f32,
+    pub bgm_volume: f32,
+    pub bgm_attenuated_volume: f32,
+    pub se_volume: f32,
+    pub bgs_volume: f32,
+    pub voice_volume: f32,
+    pub bgv_volume: f32,
+    pub unknown_voice_68: i32,
+    /// 31: per character prefix (two UTF-16 units): volume and an unknown
+    /// float, in file order.
+    pub voice_map: Vec<([u16; 2], f32, f32)>,
+    pub unknown_voice_70: [f32; 2],
+    /// 33: one byte per registered window.
+    pub window_flags: Vec<u8>,
+    /// 34: museum lists, items of 12 unknown bytes.
+    pub museum: Vec<Vec<[u8; 12]>>,
+    /// 35: flag table.
+    pub flag_table: FlagTable,
+}
+
+/// Item 35. The layout behind a non-zero count is not known, so the bytes
+/// after the count are kept raw (to the end of the file).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FlagTable {
+    pub count: u32,
+    pub rest: Vec<u8>,
+}
+
+impl CommonSave {
+    /// Parse `data` with the given layout. The whole file must be used.
+    pub fn read(data: &[u8], layout: &CommonLayout) -> Result<CommonSave> {
+        let mut r = Reader::new(data);
+        let hash = r.array::<32>("save hash")?;
+        let last_slot = r.u32("last slot")?;
+        let slot_sort = r.u32("slot sort")?;
+        let unknown_flag_834 = r.u32("common 0x834")?;
+        let unknown_838 = r.u8("common 0x838")?;
+        let unknown_83c = r.u32("common 0x83c")?;
+        let liquid = r.u32("liquid")?;
+        let unknown_844 = r.f32("common 0x844")?;
+        let unknown_848 = r.f32("common 0x848")?;
+        let message_bg_color = r.u32("message colour")?;
+        let unknown_850 = r.u32("common 0x850")?;
+        let option_flags = r.u32("option flags")?;
+        let unknown_858 = r.array::<4>("common 0x858")?;
+        let unknown_85c = r.u32("common 0x85c")?;
+        let option_types = r.take(layout.option_types, "option types")?.to_vec();
+        let ng = r.count(4, "CG groups")?;
+        let cg_groups = (0..ng)
+            .map(|_| r.bytes_vec("CG group"))
+            .collect::<Result<Vec<_>>>()?;
+        let tree = if layout.tree_common {
+            Some(r.tree("common tree")?)
+        } else {
+            None
+        };
+        let unlock = if layout.unlock {
+            let n = r.count(8, "unlock")?;
+            Some(
+                (0..n)
+                    .map(|_| {
+                        let name = r.bytes_vec("unlock name")?;
+                        let value = r.u32("unlock value")?;
+                        Ok(UnlockEntry { name, value })
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            )
+        } else {
+            None
+        };
+        let choice_flags = r.bytes_vec("choice flags")?;
+        let read_flags = r.bytes_vec("read flags")?;
+        let globals = r.i32_vec("globals")?;
+        let cg_seen = r.bytes_vec("CG flags")?;
+        let scene_seen = r.bytes_vec("scene flags")?;
+        let lua = if layout.generation.has_lua() {
+            Some(LuaText {
+                raw: r.bytes_vec("Lua common data")?,
+            })
+        } else {
+            None
+        };
+        let movie_volume = r.f32("movie volume")?;
+        let bgm_volume = r.f32("bgm volume")?;
+        let bgm_attenuated_volume = r.f32("bgm volume")?;
+        let se_volume = r.f32("se volume")?;
+        let bgs_volume = r.f32("bgs volume")?;
+        let voice_volume = r.f32("voice volume")?;
+        let bgv_volume = r.f32("bgv volume")?;
+        let unknown_voice_68 = r.i32("voice 0x68")?;
+        let voice_map = (0..layout.voice_chars)
+            .map(|_| {
+                let k = key_of(r.take(4, "voice map")?);
+                Ok((k, r.f32("voice map")?, r.f32("voice map")?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let unknown_voice_70 = [r.f32("voice 0x70")?, r.f32("voice 0x74")?];
+        let window_flags = r.take(layout.windows, "window flags")?.to_vec();
+        let ne = r.count(4, "museum")?;
+        let museum = (0..ne)
+            .map(|_| {
+                let s = r.count(12, "museum list")?;
+                (0..s).map(|_| r.array::<12>("museum item")).collect()
+            })
+            .collect::<Result<Vec<Vec<_>>>>()?;
+        let count = r.u32("flag table")?;
+        let rest = if count == 0 {
+            Vec::new()
+        } else {
+            r.take(r.left(), "flag table")?.to_vec()
+        };
+        if r.left() != 0 {
+            return Err(Error::Invalid(format!(
+                "{} bytes left after the common data",
+                r.left()
+            )));
+        }
+        Ok(CommonSave {
+            generation: layout.generation,
+            hash,
+            last_slot,
+            slot_sort,
+            unknown_flag_834,
+            unknown_838,
+            unknown_83c,
+            liquid,
+            unknown_844,
+            unknown_848,
+            message_bg_color,
+            unknown_850,
+            option_flags,
+            unknown_858,
+            unknown_85c,
+            option_types,
+            cg_groups,
+            tree,
+            unlock,
+            choice_flags,
+            read_flags,
+            globals,
+            cg_seen,
+            scene_seen,
+            lua,
+            movie_volume,
+            bgm_volume,
+            bgm_attenuated_volume,
+            se_volume,
+            bgs_volume,
+            voice_volume,
+            bgv_volume,
+            unknown_voice_68,
+            voice_map,
+            unknown_voice_70,
+            window_flags,
+            museum,
+            flag_table: FlagTable { count, rest },
+        })
+    }
+
+    /// The layout this value was read with (or would be written in).
+    pub fn layout(&self) -> CommonLayout {
+        CommonLayout {
+            generation: self.generation,
+            option_types: self.option_types.len(),
+            voice_chars: self.voice_map.len(),
+            windows: self.window_flags.len(),
+            tree_common: self.tree.is_some(),
+            unlock: self.unlock.is_some(),
+        }
+    }
+
+    /// The file bytes.
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(&self.hash);
+        w.u32(self.last_slot);
+        w.u32(self.slot_sort);
+        w.u32(self.unknown_flag_834);
+        w.u8(self.unknown_838);
+        w.u32(self.unknown_83c);
+        w.u32(self.liquid);
+        w.f32(self.unknown_844);
+        w.f32(self.unknown_848);
+        w.u32(self.message_bg_color);
+        w.u32(self.unknown_850);
+        w.u32(self.option_flags);
+        w.raw(&self.unknown_858);
+        w.u32(self.unknown_85c);
+        w.raw(&self.option_types);
+        w.u32(self.cg_groups.len() as u32);
+        for g in &self.cg_groups {
+            w.bytes_vec(g);
+        }
+        if let Some(t) = &self.tree {
+            w.tree(t);
+        }
+        if let Some(u) = &self.unlock {
+            w.u32(u.len() as u32);
+            for e in u {
+                w.bytes_vec(&e.name);
+                w.u32(e.value);
+            }
+        }
+        w.bytes_vec(&self.choice_flags);
+        w.bytes_vec(&self.read_flags);
+        w.i32_vec(&self.globals);
+        w.bytes_vec(&self.cg_seen);
+        w.bytes_vec(&self.scene_seen);
+        if let Some(l) = &self.lua {
+            w.bytes_vec(&l.raw);
+        }
+        w.f32(self.movie_volume);
+        w.f32(self.bgm_volume);
+        w.f32(self.bgm_attenuated_volume);
+        w.f32(self.se_volume);
+        w.f32(self.bgs_volume);
+        w.f32(self.voice_volume);
+        w.f32(self.bgv_volume);
+        w.i32(self.unknown_voice_68);
+        for (k, a, b) in &self.voice_map {
+            w.raw(&k[0].to_le_bytes());
+            w.raw(&k[1].to_le_bytes());
+            w.f32(*a);
+            w.f32(*b);
+        }
+        w.f32(self.unknown_voice_70[0]);
+        w.f32(self.unknown_voice_70[1]);
+        w.raw(&self.window_flags);
+        w.u32(self.museum.len() as u32);
+        for list in &self.museum {
+            w.u32(list.len() as u32);
+            list.iter().for_each(|i| w.raw(i));
+        }
+        w.u32(self.flag_table.count);
+        w.raw(&self.flag_table.rest);
+        w.0
+    }
+}
+
+// ---------------------------------------------------------------------
+// slot files
+
+/// What a slot file does not record about itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotLayout {
+    pub generation: SaveGeneration,
+    /// The optional "private" config tree block in the sys state; the same
+    /// flag as item 18 of `common.dat` (unverified).
+    pub tree_common: bool,
+    /// Number of windows after the object list (no count in the file).
+    pub windows: usize,
+    /// Index of the window that writes two u32 instead of one (the "extra"
+    /// window). Not registered in the 侵蝕 files.
+    pub extra_window: Option<usize>,
+}
+
+impl SlotLayout {
+    pub fn new(generation: SaveGeneration) -> SlotLayout {
+        SlotLayout {
+            generation,
+            tree_common: false,
+            windows: 3,
+            extra_window: None,
+        }
+    }
+
+    /// A guess: the first of `G2022`, `G2018`, `G2014` (tree block off, 3
+    /// windows) whose body reads, whose sound lists look sane (the BGM index
+    /// is -1 or small) and whose object list decodes to the end of the
+    /// file; failing that, the first that reads at all. Weak: give the
+    /// generation when you know it.
+    pub fn guess(data: &[u8]) -> Result<SlotLayout> {
+        for generation in [
+            SaveGeneration::G2022,
+            SaveGeneration::G2018,
+            SaveGeneration::G2014,
+        ] {
+            let l = SlotLayout::new(generation);
+            if let Ok(s) = SlotSave::read(data, &l) {
+                if s.bgm_index >= -1
+                    && s.bgm_index < 100_000
+                    && s.looping_se.len() < 4096
+                    && s.layers.is_some()
+                {
+                    return Ok(l);
+                }
+            }
+        }
+        // Nothing decodes the layers: take the first that reads at all.
+        for generation in [
+            SaveGeneration::G2022,
+            SaveGeneration::G2018,
+            SaveGeneration::G2014,
+        ] {
+            let l = SlotLayout::new(generation);
+            if let Ok(s) = SlotSave::read(data, &l) {
+                if s.bgm_index >= -1 && s.bgm_index < 100_000 && s.looping_se.len() < 4096 {
+                    return Ok(l);
+                }
+            }
+        }
+        Err(Error::Invalid("no slot layout reads this file".into()))
+    }
+}
+
+/// Size of the info record of a slot.
+pub const SLOT_INFO_LEN: usize = 0x250;
+
+/// The 0x250-byte record the data screen reads. The raw bytes are kept and
+/// used for writing; decoded fields that differ from what `raw` holds are
+/// written over them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotInfo {
+    /// `%04d/%02d/%02d`, wchar[16] at +0x00.
+    pub date: String,
+    /// `%02d:%02d:%02d`, wchar[16] at +0x20.
+    pub time: String,
+    /// Value of script register 0 (`#` variable 0), +0x40.
+    pub register0: u32,
+    /// Value of script register 1, +0x44.
+    pub register1: u32,
+    /// +0x48: -1 when the global table is empty, else a flag word.
+    pub flags: u32,
+    /// +0x4C, unknown.
+    pub unknown_4c: u32,
+    /// Message text for the slot list, wchar[256] at +0x50, up to its NUL.
+    pub text: String,
+    /// The whole record as read.
+    pub raw: Vec<u8>,
+}
+
+fn wchars(b: &[u8]) -> String {
+    let units: Vec<u16> = b
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .take_while(|&u| u != 0)
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn put_wchars(dst: &mut [u8], s: &str) {
+    dst.fill(0);
+    // keep the last unit as a terminator
+    for (i, u) in s.encode_utf16().take(dst.len() / 2 - 1).enumerate() {
+        dst[i * 2..i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+    }
+}
+
+impl SlotInfo {
+    fn decode(raw: &[u8]) -> SlotInfo {
+        let u = |at: usize| u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
+        SlotInfo {
+            date: wchars(&raw[0..0x20]),
+            time: wchars(&raw[0x20..0x40]),
+            register0: u(0x40),
+            register1: u(0x44),
+            flags: u(0x48),
+            unknown_4c: u(0x4C),
+            text: wchars(&raw[0x50..0x250]),
+            raw: raw.to_vec(),
+        }
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut out = self.raw.clone();
+        out.resize(SLOT_INFO_LEN, 0);
+        let old = SlotInfo::decode(&out);
+        if self.date != old.date {
+            put_wchars(&mut out[0..0x20], &self.date);
+        }
+        if self.time != old.time {
+            put_wchars(&mut out[0x20..0x40], &self.time);
+        }
+        for (at, new, was) in [
+            (0x40, self.register0, old.register0),
+            (0x44, self.register1, old.register1),
+            (0x48, self.flags, old.flags),
+            (0x4C, self.unknown_4c, old.unknown_4c),
+        ] {
+            if new != was {
+                out[at..at + 4].copy_from_slice(&new.to_le_bytes());
+            }
+        }
+        if self.text != old.text {
+            put_wchars(&mut out[0x50..0x250], &self.text);
+        }
+        out
+    }
+}
+
+/// The script VM state of a slot (names as in `bsxx-vm`'s `Vm`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmState {
+    pub pc: u32,
+    pub sp: u32,
+    pub stack: Vec<i32>,
+    pub registers: Vec<i32>,
+    pub variables: Vec<i32>,
+    /// Code offset of the last message.
+    pub last_message: u32,
+    pub ring_start: u32,
+    pub ring_write: u32,
+    /// 50 code offsets, -1 = empty.
+    pub message_ring: [i32; 50],
+    /// 24-byte records; the field order is not known.
+    pub choices: Vec<[u8; 24]>,
+    pub select_operand: i32,
+    /// Absent in `G2014`.
+    pub label: Option<i32>,
+    /// Offset set by 0x07 and 0x08, and the byte that goes with it.
+    pub pending: (u32, u8),
+}
+
+/// A slot file `no%03d`, decoded up to the pan map. Read from the program
+/// and checked only on the files listed in docs/saves.md.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotSave {
+    pub generation: SaveGeneration,
+    pub hash: [u8; 32],
+    /// Thumbnail pixels (length is the u32 size minus 0x250).
+    pub thumbnail: Vec<u8>,
+    pub info: SlotInfo,
+    /// Play-time block, `G2022` only: 9 u32 (two are elapsed ms).
+    pub play_time: Option<[u32; 9]>,
+    pub ui_mode: u32,
+    /// The unknown wide string (UTF-16 units).
+    pub unknown_text: Vec<u16>,
+    pub unknown_byte: u8,
+    /// The three counters at sys +0x87c, +0x880, +0x884.
+    pub counters: [u32; 3],
+    /// CG groups, byte 2 ("seen in this playthrough") of each element.
+    pub cg_groups: Vec<Vec<u8>>,
+    /// Optional private tree block (unverified).
+    pub tree: Option<Vec<TreeNode>>,
+    pub vm: VmState,
+    /// Lua `StorePrivateData` text, `G2022` only.
+    pub lua: Option<LuaText>,
+    /// Item 6, unknown small counter.
+    pub unknown_6d04: u8,
+    /// Current BGM string index, -1 for none.
+    pub bgm_index: i32,
+    pub looping_se: Vec<u32>,
+    /// Looping voices: character prefix and string index.
+    pub looping_voices: Vec<([u16; 2], u32)>,
+    /// Pan settings: character prefix and an unknown value.
+    pub pan_map: Vec<([u16; 2], u32)>,
+    /// Object manager, windows and flag table (items 11 to 13), when they
+    /// decode to exactly the end of the file.
+    pub layers: Option<LayerState>,
+    /// The bytes of items 11 to 13 when `layers` is `None`; empty otherwise.
+    pub raw_rest: Vec<u8>,
+}
+
+impl SlotSave {
+    pub fn read(data: &[u8], layout: &SlotLayout) -> Result<SlotSave> {
+        let g = layout.generation;
+        let mut r = Reader::new(data);
+        let hash = r.array::<32>("save hash")?;
+        let sz = r.u32("slot size")? as usize;
+        let thumb_len = sz.checked_sub(SLOT_INFO_LEN).ok_or_else(|| {
+            Error::Invalid(format!("slot size {sz:#x} is smaller than the info record"))
+        })?;
+        let thumbnail = r.take(thumb_len, "thumbnail")?.to_vec();
+        let info = SlotInfo::decode(r.take(SLOT_INFO_LEN, "slot info")?);
+        let play_time = if g.has_lua() {
+            let mut p = [0u32; 9];
+            for v in &mut p {
+                *v = r.u32("play time")?;
+            }
+            Some(p)
+        } else {
+            None
+        };
+        let ui_mode = r.u32("UI mode")?;
+        let unknown_text = r.wstring("sys text")?;
+        let unknown_byte = r.u8("sys byte")?;
+        let counters = [r.u32("counter")?, r.u32("counter")?, r.u32("counter")?];
+        let ng = r.count(4, "CG groups")?;
+        let cg_groups = (0..ng)
+            .map(|_| r.bytes_vec("CG group"))
+            .collect::<Result<Vec<_>>>()?;
+        let tree = if layout.tree_common {
+            Some(r.tree("private tree")?)
+        } else {
+            None
+        };
+        let vm = {
+            let pc = r.u32("pc")?;
+            let sp = r.u32("sp")?;
+            let stack = r.i32_vec("stack")?;
+            let registers = r.i32_vec("registers")?;
+            let variables = r.i32_vec("variables")?;
+            let last_message = r.u32("last message")?;
+            let ring_start = r.u32("ring start")?;
+            let ring_write = r.u32("ring write")?;
+            let mut message_ring = [0i32; 50];
+            for v in &mut message_ring {
+                *v = r.i32("message ring")?;
+            }
+            let n = r.count(24, "choices")?;
+            let choices = (0..n)
+                .map(|_| r.array::<24>("choice"))
+                .collect::<Result<Vec<_>>>()?;
+            let select_operand = r.i32("select operand")?;
+            let label = if g.has_label() {
+                Some(r.i32("label")?)
+            } else {
+                None
+            };
+            let pending = (r.u32("pending")?, r.u8("pending")?);
+            VmState {
+                pc,
+                sp,
+                stack,
+                registers,
+                variables,
+                last_message,
+                ring_start,
+                ring_write,
+                message_ring,
+                choices,
+                select_operand,
+                label,
+                pending,
+            }
+        };
+        let lua = if g.has_lua() {
+            Some(LuaText {
+                raw: r.bytes_vec("Lua private data")?,
+            })
+        } else {
+            None
+        };
+        let unknown_6d04 = r.u8("core 0x6d04")?;
+        let bgm_index = r.i32("BGM index")?;
+        let looping_se = r.u32_vec("looping SE")?;
+        let looping_voices = r.pair_vec("looping voices")?;
+        let pan_map = r.pair_vec("pan map")?;
+        let rest = r.take(r.left(), "layers")?;
+        let (layers, raw_rest) = match LayerState::parse(rest, layout) {
+            Some(l) => (Some(l), Vec::new()),
+            None => (None, rest.to_vec()),
+        };
+        Ok(SlotSave {
+            generation: g,
+            hash,
+            thumbnail,
+            info,
+            play_time,
+            ui_mode,
+            unknown_text,
+            unknown_byte,
+            counters,
+            cg_groups,
+            tree,
+            vm,
+            lua,
+            unknown_6d04,
+            bgm_index,
+            looping_se,
+            looping_voices,
+            pan_map,
+            layers,
+            raw_rest,
+        })
+    }
+
+    pub fn layout(&self) -> SlotLayout {
+        SlotLayout {
+            generation: self.generation,
+            tree_common: self.tree.is_some(),
+            windows: self.layers.as_ref().map_or(3, |l| l.windows.len()),
+            extra_window: self
+                .layers
+                .as_ref()
+                .and_then(|l| l.windows.iter().position(|w| w.extra.is_some())),
+        }
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.raw(&self.hash);
+        w.u32((SLOT_INFO_LEN + self.thumbnail.len()) as u32);
+        w.raw(&self.thumbnail);
+        w.raw(&self.info.encode());
+        if let Some(p) = &self.play_time {
+            p.iter().for_each(|&v| w.u32(v));
+        }
+        w.u32(self.ui_mode);
+        w.wstring(&self.unknown_text);
+        w.u8(self.unknown_byte);
+        self.counters.iter().for_each(|&v| w.u32(v));
+        w.u32(self.cg_groups.len() as u32);
+        for g in &self.cg_groups {
+            w.bytes_vec(g);
+        }
+        if let Some(t) = &self.tree {
+            w.tree(t);
+        }
+        let vm = &self.vm;
+        w.u32(vm.pc);
+        w.u32(vm.sp);
+        w.i32_vec(&vm.stack);
+        w.i32_vec(&vm.registers);
+        w.i32_vec(&vm.variables);
+        w.u32(vm.last_message);
+        w.u32(vm.ring_start);
+        w.u32(vm.ring_write);
+        vm.message_ring.iter().for_each(|&v| w.i32(v));
+        w.u32(vm.choices.len() as u32);
+        vm.choices.iter().for_each(|c| w.raw(c));
+        w.i32(vm.select_operand);
+        if let Some(l) = vm.label {
+            w.i32(l);
+        }
+        w.u32(vm.pending.0);
+        w.u8(vm.pending.1);
+        if let Some(l) = &self.lua {
+            w.bytes_vec(&l.raw);
+        }
+        w.u8(self.unknown_6d04);
+        w.i32(self.bgm_index);
+        w.u32_vec(&self.looping_se);
+        w.pair_vec(&self.looping_voices);
+        w.pair_vec(&self.pan_map);
+        match &self.layers {
+            Some(l) => l.write(&mut w),
+            None => w.raw(&self.raw_rest),
+        }
+        w.0
+    }
+}
+
+// ---------------------------------------------------------------------
+// object manager, windows, flag table (items 11 to 13)
+
+/// The common 80 bytes of an object (`IBSXXObjectBasic` payload): four
+/// u32, then 16 u32 gathered from the object (one of them a byte followed
+/// by three bytes of stack padding). Only the size is clear from the
+/// files; the rest is kept as raw values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectBase {
+    /// Object fields +4 to +0x10. A bustup has -663, 0, -663, 0 here; the
+    /// background has zeros.
+    pub unknown_head: [u32; 4],
+    /// Fields +0x4C to +0x58, zero in the files.
+    pub unknown_a: [u32; 4],
+    /// Fields +0x5C and +0x60: the picture size (1024 x 768 for the
+    /// background, 2350 x 2990 for the bustup).
+    pub size: [u32; 2],
+    /// Fields +0x74, +0x78, +0x80. Seen 0, 1, 0 (background) and 0, 1, 2
+    /// (bustup and reserved).
+    pub unknown_b: [u32; 3],
+    /// Field +0x7C, a byte; 0xFF in the files.
+    pub flag: u8,
+    /// Three bytes of uninitialised stack the engine wrote after the byte.
+    pub padding: [u8; 3],
+    /// Fields +0x84 to +0x98. The first is the float 1.0 in the files.
+    pub unknown_tail: [u32; 6],
+}
+
+/// What jerk, steam, cutin and parts objects add after the base: a name,
+/// a byte, elapsed milliseconds and five u32. A custom object adds one u32.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObjectExtra {
+    Anim {
+        name: String,
+        name_units: Vec<u16>,
+        byte: u8,
+        elapsed_ms: u32,
+        values: [u32; 5],
+    },
+    Custom(u32),
+}
+
+/// The payload of a node: the base, then the extra part of its class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPayload {
+    pub base: ObjectBase,
+    pub extra: Option<ObjectExtra>,
+}
+
+/// A node of the object manager.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotObject {
+    /// Layer kind: 1 background, 2 "reserved" objects, 3 bustup in the
+    /// files seen.
+    pub key: u32,
+    /// Node byte; 0 for background and bustup, 0xFF for reserved.
+    pub flag: u8,
+    pub a: u32,
+    pub b: u32,
+    pub name: String,
+    /// The name as stored, so that unpaired surrogates survive.
+    pub name_units: Vec<u16>,
+    pub payload: ObjectPayload,
+}
+
+/// Window state: the u32 at +0x120, and a second u32 for the extra window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowState {
+    pub state: u32,
+    pub extra: Option<u32>,
+}
+
+/// Items 11 to 13 of a slot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerState {
+    /// The 17 header bytes of the manager (not decoded).
+    pub header: [u8; 17],
+    pub objects: Vec<SlotObject>,
+    pub windows: Vec<WindowState>,
+    /// The two u32 before the flag table (game globals, not known).
+    pub flag_words: [u32; 2],
+    /// The flag table; the bytes after a non-zero count are raw.
+    pub flag_table: FlagTable,
+}
+
+/// Terminator of the node list.
+const OBJECT_END: u32 = 0xff;
+
+/// Limit on parse attempts, so that damaged files fail fast.
+const PARSE_BUDGET: usize = 200_000;
+
+impl ObjectBase {
+    fn read(r: &mut Reader) -> Option<ObjectBase> {
+        let t = "object";
+        let mut arr = |n: usize| -> Option<Vec<u32>> { (0..n).map(|_| r.u32(t).ok()).collect() };
+        let h = arr(4)?;
+        let a = arr(4)?;
+        let s = arr(2)?;
+        let b = arr(3)?;
+        let flag = r.u8(t).ok()?;
+        let padding = r.array::<3>(t).ok()?;
+        let tail = (0..6).map(|_| r.u32(t).ok()).collect::<Option<Vec<_>>>()?;
+        Some(ObjectBase {
+            unknown_head: h.try_into().ok()?,
+            unknown_a: a.try_into().ok()?,
+            size: s.try_into().ok()?,
+            unknown_b: b.try_into().ok()?,
+            flag,
+            padding,
+            unknown_tail: tail.try_into().ok()?,
+        })
+    }
+
+    fn write(&self, w: &mut Writer) {
+        for v in self
+            .unknown_head
+            .iter()
+            .chain(&self.unknown_a)
+            .chain(&self.size)
+            .chain(&self.unknown_b)
+        {
+            w.u32(*v);
+        }
+        w.u8(self.flag);
+        w.raw(&self.padding);
+        self.unknown_tail.iter().for_each(|&v| w.u32(v));
+    }
+}
+
+impl ObjectExtra {
+    fn read_anim(r: &mut Reader) -> Option<ObjectExtra> {
+        let name_units = r.wstring("object name").ok()?;
+        let byte = r.u8("object byte").ok()?;
+        let elapsed_ms = r.u32("object time").ok()?;
+        let mut values = [0u32; 5];
+        for v in &mut values {
+            *v = r.u32("object value").ok()?;
+        }
+        Some(ObjectExtra::Anim {
+            name: String::from_utf16_lossy(&name_units),
+            name_units,
+            byte,
+            elapsed_ms,
+            values,
+        })
+    }
+
+    fn write(&self, w: &mut Writer) {
+        match self {
+            ObjectExtra::Anim {
+                name,
+                name_units,
+                byte,
+                elapsed_ms,
+                values,
+            } => {
+                put_name(w, name, name_units);
+                w.u8(*byte);
+                w.u32(*elapsed_ms);
+                values.iter().for_each(|&v| w.u32(v));
+            }
+            ObjectExtra::Custom(v) => w.u32(*v),
+        }
+    }
+}
+
+/// Write a name: the stored units, unless the text was edited.
+fn put_name(w: &mut Writer, text: &str, units: &[u16]) {
+    if String::from_utf16_lossy(units) == text {
+        w.wstring(units);
+    } else {
+        let u: Vec<u16> = text.encode_utf16().collect();
+        w.wstring(&u);
+    }
+}
+
+/// The payload shapes tried for a node, most likely first: jerk-like
+/// objects (key 2 in the files) carry the extra part, others only the base.
+fn payload_shapes(key: u32) -> [u8; 3] {
+    // 0 = base only, 1 = base + anim, 2 = base + custom u32
+    if key == 2 {
+        [1, 0, 2]
+    } else {
+        [0, 1, 2]
+    }
+}
+
+impl LayerState {
+    /// Parse items 11 to 13, which must end exactly at the end of `data`.
+    /// Where an object class is not known the payload shapes are tried in
+    /// turn and the one that lets the whole list end at the file end wins.
+    fn parse(data: &[u8], layout: &SlotLayout) -> Option<LayerState> {
+        let mut r = Reader::new(data);
+        let header = r.array::<17>("layer header").ok()?;
+        let mut objects = Vec::new();
+        let mut budget = PARSE_BUDGET;
+        let (windows, flag_words, flag_table) = Self::nodes(r, layout, &mut objects, &mut budget)?;
+        Some(LayerState {
+            header,
+            objects,
+            windows,
+            flag_words,
+            flag_table,
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn nodes(
+        mut r: Reader,
+        layout: &SlotLayout,
+        out: &mut Vec<SlotObject>,
+        budget: &mut usize,
+    ) -> Option<(Vec<WindowState>, [u32; 2], FlagTable)> {
+        *budget = budget.checked_sub(1)?;
+        let key = r.u32("node key").ok()?;
+        if key == OBJECT_END {
+            return Self::tail(r, layout);
+        }
+        let flag = r.u8("node byte").ok()?;
+        let a = r.u32("node a").ok()?;
+        let b = r.u32("node b").ok()?;
+        let name_units = r.wstring("node name").ok()?;
+        // names are plain text: a control character means a wrong guess
+        if name_units.iter().any(|&u| u < 0x20) {
+            return None;
+        }
+        for shape in payload_shapes(key) {
+            let mut q = r.clone();
+            let base = ObjectBase::read(&mut q)?;
+            let extra = match shape {
+                0 => None,
+                1 => match ObjectExtra::read_anim(&mut q) {
+                    Some(e) => Some(e),
+                    None => continue,
+                },
+                _ => match q.u32("custom").ok() {
+                    Some(v) => Some(ObjectExtra::Custom(v)),
+                    None => continue,
+                },
+            };
+            out.push(SlotObject {
+                key,
+                flag,
+                a,
+                b,
+                name: String::from_utf16_lossy(&name_units),
+                name_units: name_units.clone(),
+                payload: ObjectPayload { base, extra },
+            });
+            if let Some(t) = Self::nodes(q, layout, out, budget) {
+                return Some(t);
+            }
+            out.pop();
+        }
+        None
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn tail(mut r: Reader, layout: &SlotLayout) -> Option<(Vec<WindowState>, [u32; 2], FlagTable)> {
+        let mut windows = Vec::new();
+        for i in 0..layout.windows {
+            let state = r.u32("window").ok()?;
+            let extra = if layout.extra_window == Some(i) {
+                Some(r.u32("window extra").ok()?)
+            } else {
+                None
+            };
+            windows.push(WindowState { state, extra });
+        }
+        let flag_words = [r.u32("flag word").ok()?, r.u32("flag word").ok()?];
+        let count = r.u32("flag table").ok()?;
+        let rest = if count == 0 {
+            Vec::new()
+        } else {
+            r.take(r.left(), "flag table").ok()?.to_vec()
+        };
+        if r.left() != 0 {
+            return None;
+        }
+        Some((windows, flag_words, FlagTable { count, rest }))
+    }
+
+    fn write(&self, w: &mut Writer) {
+        w.raw(&self.header);
+        for o in &self.objects {
+            w.u32(o.key);
+            w.u8(o.flag);
+            w.u32(o.a);
+            w.u32(o.b);
+            put_name(w, &o.name, &o.name_units);
+            o.payload.base.write(w);
+            if let Some(e) = &o.payload.extra {
+                e.write(w);
+            }
+        }
+        w.u32(OBJECT_END);
+        for win in &self.windows {
+            w.u32(win.state);
+            if let Some(e) = win.extra {
+                w.u32(e);
+            }
+        }
+        self.flag_words.iter().for_each(|&v| w.u32(v));
+        w.u32(self.flag_table.count);
+        w.raw(&self.flag_table.rest);
+    }
+}
+
+#[cfg(test)]
+mod tests;

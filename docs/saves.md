@@ -1,0 +1,194 @@
+# Save files
+
+The original engine keeps its saves in a folder per game: one `common.dat` for the state shared by all slots, and one file per slot. `bsxx_format::save` reads and writes both, byte for byte, and `bsxx-tool save` prints them.
+
+How each statement was checked: **Read** means read from the program's code, **Files** means checked on real save files. Where neither is marked, it is a plain description. Addresses for the 侵蝕 build are in [builds/snskdl-2023.md](builds/snskdl-2023.md).
+
+Real files seen: `common.dat` from 侵蝕 and キョウセイ支配 (2022 engine) and from 放課後3 (2016 engine), and four slot files from 侵蝕 (a manual slot 1, 2 and 3 and a quick save, all 2022 engine). The slot parts below are marked **Files** where those four showed them, **Read** otherwise.
+
+## Where saves live
+
+The game does not work out its data folder itself. It reads the string value `DataPath` from `HKCU\Software\Bishop\<title>` (the title is the game's name, for example `侵蝕　DL版` with a full-width space) and adds a `\` if it is missing. When the key is missing the folder is the current directory. (Read) Files: with no `DataPath` value (as when the game is run under Wine and no launcher has written the key), the game wrote `save\` in the game folder.
+
+The launcher, which has to start the game (the game refuses to run otherwise), creates the key and sets `DataPath` to `%LOCALAPPDATA%\BISHOP\<GAME>\`, where `<GAME>` is a short id such as `SNSK` for 侵蝕. So the usual place is `%LOCALAPPDATA%\BISHOP\<GAME>\save\`. (Read for the launcher of 淫獄の放課後; the `SNSK` name is from the player's readme.)
+
+The game creates `save\` at start-up. If that fails, it tells the player that nothing will be saved.
+
+| File | What |
+| --- | --- |
+| `save\common.dat` | Shared state. One file. |
+| `save\no%03d` | One slot per file, no extension. Thumbnail and text are inside. |
+| `save\buex_ds%02d.dat` | Raw pixels of an extra drawing surface, width x height x 4 bytes. Not decoded. |
+
+Slot numbers (Files): the manual slot n is the file `no%03d` with n starting at 1, so `no001` is the first slot on the data screen. The quick save is `no-01` (slot -1). The auto save is slot 0 (`no000`, the top-left cell of the data screen); it is Read only, because the game wrote none in about 60 messages of play. Files are rewritten in place, with no backup. (Read)
+
+## The header hash
+
+Every save file starts with 32 ASCII bytes, lowercase hex, no terminator: the MD5 of the code section of `bsxx.dat`, taken from the code offset and size in the script header (see [formats.md](formats.md)). Files, on all three games; the MD5 of the whole script is not it. The text tables are not covered, so a save only fails to match when the code changed.
+
+The engine hashes the file as it sits on disk. A script stored inverted is hashed inverted; `Script::save_hash` does the same. (Read; no inverted script with a save has been seen.)
+
+Nothing else in a save is checksummed, signed, compressed or encrypted, and there is no length or footer.
+
+## What the loader does on a mismatch
+
+All Read, same in the three engines:
+
+- `common.dat`: if the hash differs, nothing is loaded and the defaults stay, with no message. The next save overwrites the file with the new hash. A read error or a count that does not match the script in a later part also stops quietly, keeping what was already applied.
+- Slot: a wrong hash is silently ignored. A later read error shows a "the save data may be damaged, restart the game" box.
+- Slot list: a slot with a wrong hash or no file shows as empty.
+
+The writer refuses to save while a picture is still loading.
+
+## common.dat
+
+All numbers little endian. Several arrays have no length in the file, so a reader needs a layout from outside (`CommonLayout`): the option type count (item 15), the voice character count (31), the window count (33), and whether the two optional blocks (18, 19) are present. Items 1 to 17 and 20 to 35 were **Files** on the three real files; the walk ends exactly at the end of each. The meanings are mostly **Read**.
+
+| # | Size | Field |
+| --- | --- | --- |
+| 1 | 32 | Hash |
+| 2 | u32 | Last data slot used (the page is this divided by the slots per page). 80 and 7 in the files |
+| 3 | u32 | Slot screen sort mode, 0 to 3 |
+| 4 | u32 | Flag, 0 or 1, meaning not known |
+| 5 | u8 | Not known |
+| 6 | u32 | Not known, 1 in the files |
+| 7 | u32 | "Liquid" level, cycles from 0 to a maximum set in the game's config. 2 in the 2022 files, 0x7FFFFFFF in 放課後3 |
+| 8, 9 | f32, f32 | Not known, 0.5 and 0.5 (0 and 0 in 放課後3) |
+| 10 | u32 | Message window background colour, ARGB |
+| 11 | u32 | Bit mask, 0xFFFFFFFF |
+| 12 | u32 | Option flags; bit 31 gates others |
+| 13 | 4 x u8 | Not known |
+| 14 | u32 | Not known, 0 |
+| 15 | N x u8 | One byte per select-window type. No length; N = 2 in the files |
+| 16 | u32 | Number of CG groups, 5 in the files |
+| 17 | per group: u32 n, n x u8 | Per CG group, the "ever seen" byte of each element |
+| 18 | optional | "Common" config tree: u32 node count; per node u32, u32 pair count, pairs of two u32. Never seen in a file. **Unverified** |
+| 19 | optional | "Unlock" list: u32 count; per entry u32 length, name bytes, u32 value. Never seen in a file |
+| 20 | u32 + bytes | Choice flags, one byte per choice (script header 0x18) |
+| 21 | u32 + bytes | Read flags, one byte per message (header 0x34); 1 = read |
+| 22 | u32 + i32s | The `@` variables (header 0x1C); `[-1]` in the files |
+| 23 | u32 + bytes | One byte per `cg.dat` entry, first byte of each entry = seen |
+| 24 | u32 + bytes | One byte per `scene.dat` entry, same idea |
+| 25 | u32 + bytes | Lua table text from the game's `StoreCommonData`; 2022 engine only. `{}` in the files |
+| 26 | f32 | Movie volume factor |
+| 27 | 2 x f32 | BGM volume, attenuated BGM volume |
+| 28 | 2 x f32 | SE volume, BGS volume |
+| 29 | 2 x f32 | Voice volume, BGV volume |
+| 30 | i32 | Voice manager field, -1 in the files, not known |
+| 31 | M x (4 bytes, f32, f32) | Per character voice map: key is two UTF-16 characters (`01` to `05`), then a volume and a float not known. No count; M = 5 in the files, in key order |
+| 32 | 2 x f32 | Voice manager fields, 1.0 and 1.0, not known |
+| 33 | W x u8 | One byte per registered window (the visible flag). W = 3 in the files |
+| 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum mode lists. E = 10, all empty in the files, so the item layout is not known |
+| 35 | u32 N, then bytes | Flag table. N = 0 in the files. For N not 0 the bytes are a flag per element of a table in the game data; the crate keeps them raw |
+
+The file ends after item 35.
+
+Item 15 and 31 and 33 have game-data lengths (the number of `type%d pos0` keys in the select window config, the `ch%d default volume` keys, the registered windows). `CommonLayout::guess` tries 0 to 16, 0 to 32 and 0 to 8, with the two optional blocks off, a zero flag table and printable ASCII voice keys, and takes the one layout that ends exactly at the end of the file. It finds `2, 5, 3` for the three files. If several layouts fit, it takes the one with the fewest windows when that is unique, otherwise it fails.
+
+Sizes of the real files: 40001 (侵蝕), 40465 (キョウセイ支配), 35749 (放課後3). Values seen: 36301, 36707 and 32212 read flags; 3004, 3036 and 3090 CG flags; 215, 188 and 119 scene flags.
+
+## Slot files
+
+The crate follows the writer in the 2022 program and the differences found in the older ones. Files: the four 侵蝕 slot files decode to the last byte and write back identically.
+
+Sizes (Files): 54772 bytes for slot 1 and slot 2 (one background object), 55603 for slot 3 and the quick save taken on the same screen (a background, five reserved objects and a character picture). The slot size field is 0xC250 in all four: 49152 + 0x250.
+
+| # | Size | Field |
+| --- | --- | --- |
+| 1 | 32 | Hash |
+| 2 | u32 | SZ = 0x250 + thumbnail length. The slot list skips SZ bytes after reading it |
+| 3 | SZ - 0x250 | Thumbnail: 32-bit pixels, width x height x 4 bytes. Files: 49152 bytes in all four files, which is 128 x 96 x 4: the config has `thumbnail ratio = .125` and a 1024 x 768 screen, and the size is the floor of each side times the ratio. Pixel order not checked (bottom-up BGRA is likely) |
+| 4 | 0x250 | Info record, below |
+| 5 | | System state, below |
+| 6 | u8 | Small counter, not known |
+| 7 | i32 | Current BGM string index, -1 for none (see [sound.md](sound.md)) |
+| 8 | u32 n + n x u32 | Looping effects (string indices) |
+| 9 | u32 n + n x (4 bytes, u32) | Looping voices: character prefix, string index |
+| 10 | u32 n + n x (4 bytes, u32) | Pan settings per voice, applied on load unless the config turns pan off. Value type not known |
+| 11 | | Object (layer) manager: 17 header bytes, then nodes up to key 0xFF. See below. Files |
+| 12 | | Windows: a u32 state per window; the extra window writes two. 3 windows, all 0 in the files. Files (the extra window and the custom window with its Lua call are Read) |
+| 13 | | Flag table: two u32, then a u32 count and bytes as in common item 35. All 0 in the files. Files |
+
+`SlotSave` decodes items 1 to 13. `SlotLayout` carries what the file does not say: the window count (3) and which window, if any, writes two u32. When items 11 to 13 do not parse to exactly the end of the file, they are kept as raw bytes (`raw_rest`) and written back unchanged.
+
+### Layer nodes (Files)
+
+17 header bytes (kept raw; the files have `01 00 00 00 00 00 00 00 00 2a 00 00 00 80 80 7e 26` before the first node in slot 1). Then per node:
+
+| Size | Field |
+| --- | --- |
+| u32 | Key: 1 background, 2 "reserved", 3 bustup (character picture) |
+| u8, u32, u32 | Node byte (0, or 0xFF for key 2) and two u32, 0 in the files |
+| u32 n + n UTF-16 units | Name: `bg01001ab`, `reserved`, `bu01u0012a06` |
+| 80 bytes | Base payload |
+| 29 + 2n bytes | Only for key 2: extra part |
+
+The list ends with the u32 0xFF. The base payload is four u32, then 16 u32 gathered from the object, where the tenth is a byte (0xFF in the files) followed by three bytes of stack leftovers (they differ from slot to slot and are kept). Clear from the files: the fields at +0x5C and +0x60 hold the picture size (1024 x 768 for the background, 2350 x 2990 for the bustup), the first of the last six u32 is the float 1.0, and the first four u32 of the bustup are -663, 0, -663, 0 (a position or offset, not checked). The rest is zero or not known. The extra part (for objects of the jerk, steam, cutin, parts classes in the program) is a name (u32 count and units, empty in the files), a byte, a u32 of elapsed milliseconds and five u32; a custom object adds one u32 (Read). The class is not stored, so the reader picks the payload shape per node: key 2 is read with the extra part, others without, and if the list then does not end at the end of the file it tries the other shapes.
+
+Info record, 0x250 bytes, read by the slot list:
+
+| Offset | Field |
+| --- | --- |
+| 0x000 | Date, 16 UTF-16 units, `YYYY/MM/DD` |
+| 0x020 | Time, 16 units, `HH:MM:SS` |
+| 0x040 | Value of script register 0 (a `#` variable, see [formats.md](formats.md)) |
+| 0x044 | Value of register 1 |
+| 0x048 | -1 when the global flag table is empty, else a flag word |
+| 0x04C | u32 not known |
+| 0x050 | 256 units: the text of the current and previous messages, `\r\n` between them |
+
+The list sorts slots by the digits of date and time joined. When the date cannot be read, the field holds whatever was on the stack.
+
+System state (item 5), in order:
+
+1. 2022 engine only: the play-time block, 9 u32. Two of them are elapsed milliseconds that the loader re-bases; the rest are counters, meaning not known.
+2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal.
+3. u32 length, then that many UTF-16 units: a text not known (perhaps a chapter name).
+4. u8, initial value 1.
+5. Three u32 counters (reset on a new game), then the CG groups as in common item 16 and 17, but with the "seen in this playthrough" byte (the third byte of each element).
+6. Optional config tree block, same layout flag and same unverified layout as common item 18.
+7. Script VM state, below.
+8. 2022 engine only: Lua table text from `StorePrivateData`.
+
+VM state, with the `bsxx-vm` names:
+
+| Field | Notes |
+| --- | --- |
+| `pc`, `sp` | u32 each; `pc` is a code offset |
+| `stack` | u32 count and the whole array (header 0x10, 1024 in the files seen) |
+| `registers`, `variables` | u32 count and values (headers 0x14 and 0x20) |
+| last message, ring start, ring write | u32 each |
+| `message_ring` | 50 x i32 code offsets, -1 = empty |
+| `choices` | u32 count and 24-byte records; the field order is not known |
+| `select_operand` | i32 |
+| `label` | i32, -1 = none. Not in the 2014-16 engine |
+| `pending` | u32 offset and a byte |
+
+Counts are checked against the script on load. The `@` variables, choice flags and read flags are not in slots; they live in `common.dat`.
+
+## Generations
+
+| | 2014-16 | 2018-20 | 2022+ |
+| --- | --- | --- | --- |
+| Seen | 放課後3 | 支配の教壇II (program only, no file) | 侵蝕, キョウセイ支配 |
+| Lua blocks (common 25, slot item 5.8) | no | no | yes |
+| Play-time block in slots | no | no | yes |
+| Label in the VM state | no | yes | yes |
+
+`common.dat` is identical in the first two generations, so a guess cannot tell them apart and reports the older name. In the older engines the two optional tree blocks are guarded by flags in the system object; they are off in the files. (Files for 2014-16; Read for 2018-20.) The window, object and museum internals of the older builds were not compared with the 2022 build.
+
+## Not known
+
+- The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
+- The layout of the museum items (item 34), of the flag table when it is not empty, of the optional tree and unlock blocks.
+- The thumbnail pixel order, the 24-byte choice record, the pan value, the play-time counters, the 17 object manager header bytes, the meaning of most object fields (position, alpha, scale, frame), the 0x4C info field, the auto save file (never produced), the window state values (all 0 in the files) and a non-empty slot flag table.
+- What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
+
+## bsxx.ini
+
+The game folder ships a `bsxx.ini`, and the game loads it from the data folder at start-up. (Read) It is binary, not text. In 侵蝕 it holds four zero-terminated UTF-16 strings, then four bytes, then two u16:
+
+1. The game id with the brand, such as `SNSK@BISHOP`.
+2. The registry title, such as `侵蝕　DL版`.
+3. Two more names, probably the default hero names (not checked).
+4. Bytes `01 03 01 00`, then u16 2000 and u16 0. What they mean is not known.

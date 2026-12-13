@@ -2,7 +2,7 @@
 
 use bsxx_audio::{Class, GameSounds, Group, Mixer, SoundFiles};
 use bsxx_format::game::{self, GameFile, GameFiles};
-use bsxx_format::{bsa, bsg, script};
+use bsxx_format::{bsa, bsg, save, script};
 use bsxx_runtime::trace::trace_call;
 use bsxx_trace::{Call, Producer, Trace};
 use std::collections::BTreeMap;
@@ -56,6 +56,11 @@ usage: bsxx-tool <command> ...
                                      (from bsxx.cfg, else 800x600) --trace FILE; --font FILE is the
                                      font that draws the message text (a system
                                      Japanese font is looked for otherwise)
+  save <file> [--script S] [--gen Y] decode a save file (common.dat or a slot
+                                     no###); S is a bsxx.dat, game folder or
+                                     disc image whose script hash is checked;
+                                     Y (2014, 2018, 2022) forces the generation
+                                     of a slot file
   diff <expected> <actual> [options] compare two traces call by call; exit 1 if
                                      they differ. Options: --ignore F,.. (tick,
                                      script,pc,args,result) --only C,.. --skip
@@ -70,6 +75,15 @@ fn main() -> ExitCode {
     }
     if a.first() == Some(&"snap") {
         return match snap(&a[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if a.first() == Some(&"save") {
+        return match save_command(&a[1..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -614,6 +628,276 @@ fn run_script(file: &Path, max: usize, mut trace: Option<&mut Vec<Call>>) -> Res
         engine += 1;
     }
     out!("stopped after {max} engine opcodes");
+    Ok(())
+}
+
+fn save_command(a: &[&str]) -> Res {
+    let mut file = None;
+    let mut script_arg = None;
+    let mut gen = None;
+    let mut i = 0;
+    while i < a.len() {
+        match a[i] {
+            "--script" | "--gen" => {
+                let v = *a.get(i + 1).ok_or("missing value")?;
+                if a[i] == "--script" {
+                    script_arg = Some(v);
+                } else {
+                    gen = Some(
+                        save::SaveGeneration::parse(v).ok_or("generation is 2014, 2018 or 2022")?,
+                    );
+                }
+                i += 2;
+            }
+            f if file.is_none() => {
+                file = Some(f);
+                i += 1;
+            }
+            _ => return Err("usage: save <file> [--script S] [--gen Y]".into()),
+        }
+    }
+    let file = file.ok_or("usage: save <file> [--script S] [--gen Y]")?;
+    let data = read_arg(Path::new(file))?;
+    let name = Path::new(file)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let is_slot_name = name.len() > 2
+        && name.starts_with("no")
+        && name[2..]
+            .trim_start_matches('-')
+            .chars()
+            .all(|c| c.is_ascii_digit());
+    let hash: [u8; 32];
+    if name.ends_with("common.dat") || (!is_slot_name && save::CommonLayout::guess(&data).is_ok()) {
+        let l = save::CommonLayout::guess(&data)?;
+        let c = save::CommonSave::read(&data, &l)?;
+        hash = c.hash;
+        out!(
+            "common.dat, {} bytes, hash {}",
+            data.len(),
+            save::hash_text(&c.hash)
+        );
+        out!(
+            "layout (guessed): generation {}, {} option types, {} voice characters, {} windows",
+            l.generation,
+            l.option_types,
+            l.voice_chars,
+            l.windows
+        );
+        out!(
+            "last slot {}, sort {}, liquid {}, bg colour {:#010x}, option flags {:#010x}",
+            c.last_slot,
+            c.slot_sort,
+            c.liquid,
+            c.message_bg_color,
+            c.option_flags
+        );
+        out!(
+            "unknown: 834 {}, 838 {}, 83c {}, 844 {}, 848 {}, 850 {:#x}, 858 {:?}, 85c {}",
+            c.unknown_flag_834,
+            c.unknown_838,
+            c.unknown_83c,
+            c.unknown_844,
+            c.unknown_848,
+            c.unknown_850,
+            c.unknown_858,
+            c.unknown_85c
+        );
+        out!("option types {:?}", c.option_types);
+        let groups: Vec<String> = c
+            .cg_groups
+            .iter()
+            .map(|g| format!("{}/{}", g.iter().filter(|&&b| b != 0).count(), g.len()))
+            .collect();
+        out!("CG groups (seen/total) {}", groups.join(" "));
+        let set = |v: &[u8]| v.iter().filter(|&&b| b != 0).count();
+        out!(
+            "choice flags {} ({} set), read flags {} ({} set), cg.dat {} ({} set), scene.dat {} ({} set)",
+            c.choice_flags.len(),
+            set(&c.choice_flags),
+            c.read_flags.len(),
+            set(&c.read_flags),
+            c.cg_seen.len(),
+            set(&c.cg_seen),
+            c.scene_seen.len(),
+            set(&c.scene_seen)
+        );
+        out!("@ variables {:?}", c.globals);
+        if let Some(l) = &c.lua {
+            out!("Lua common data {:?}", l.text());
+        }
+        out!(
+            "volumes: movie {}, bgm {}/{}, se {}, bgs {}, voice {}, bgv {}",
+            c.movie_volume,
+            c.bgm_volume,
+            c.bgm_attenuated_volume,
+            c.se_volume,
+            c.bgs_volume,
+            c.voice_volume,
+            c.bgv_volume
+        );
+        let vm: Vec<String> = c
+            .voice_map
+            .iter()
+            .map(|(k, a, b)| format!("{}={a}/{b}", String::from_utf16_lossy(k)))
+            .collect();
+        out!(
+            "voice map {}; voice 0x68 {}, 0x70/0x74 {:?}",
+            vm.join(" "),
+            c.unknown_voice_68,
+            c.unknown_voice_70
+        );
+        out!(
+            "window flags {:?}, museum lists {:?}, flag table {}",
+            c.window_flags,
+            c.museum.iter().map(Vec::len).collect::<Vec<_>>(),
+            c.flag_table.count
+        );
+        if let Some(t) = &c.tree {
+            out!("common tree: {} nodes", t.len());
+        }
+        if let Some(u) = &c.unlock {
+            out!("unlock: {} entries", u.len());
+        }
+        if c.write() != data {
+            out!("warning: writing it back does not give the same bytes");
+        }
+    } else {
+        let l = match gen {
+            Some(g) => save::SlotLayout::new(g),
+            None => save::SlotLayout::guess(&data)?,
+        };
+        let s = save::SlotSave::read(&data, &l)?;
+        hash = s.hash;
+        out!(
+            "slot file, {} bytes, hash {}",
+            data.len(),
+            save::hash_text(&s.hash)
+        );
+        out!(
+            "layout{}: generation {}",
+            if gen.is_some() { "" } else { " (guessed)" },
+            l.generation
+        );
+        out!(
+            "date {} {}, registers {} {}, flags {:#x}, unknown 4c {:#x}",
+            s.info.date,
+            s.info.time,
+            s.info.register0,
+            s.info.register1,
+            s.info.flags,
+            s.info.unknown_4c
+        );
+        out!("text {:?}", s.info.text);
+        out!("thumbnail {} bytes", s.thumbnail.len());
+        if let Some(p) = &s.play_time {
+            out!("play time block {:?}", p);
+        }
+        out!(
+            "ui mode {}, text {:?}, byte {}, counters {:?}, CG groups {}",
+            s.ui_mode,
+            String::from_utf16_lossy(&s.unknown_text),
+            s.unknown_byte,
+            s.counters,
+            s.cg_groups.len()
+        );
+        let v = &s.vm;
+        out!(
+            "vm: pc {:#x}, sp {}, stack {}, registers {:?}, variables {} , label {:?}, pending {:?}, select operand {}, choices {}",
+            v.pc,
+            v.sp,
+            v.stack.len(),
+            v.registers,
+            v.variables.len(),
+            v.label,
+            v.pending,
+            v.select_operand,
+            v.choices.len()
+        );
+        let ring: Vec<i32> = v.message_ring.iter().copied().filter(|&x| x >= 0).collect();
+        out!(
+            "message ring: last {:#x}, start {}, write {}, {} filled {:x?}",
+            v.last_message,
+            v.ring_start,
+            v.ring_write,
+            ring.len(),
+            ring
+        );
+        if let Some(l) = &s.lua {
+            out!("Lua private data {:?}", l.text());
+        }
+        out!(
+            "core byte {}, bgm index {}, looping se {:?}, looping voices {}, pan {}",
+            s.unknown_6d04,
+            s.bgm_index,
+            s.looping_se,
+            s.looping_voices.len(),
+            s.pan_map.len()
+        );
+        match &s.layers {
+            Some(l) => {
+                out!("layers: {} objects", l.objects.len());
+                for o in &l.objects {
+                    let b = &o.payload.base;
+                    let extra = match &o.payload.extra {
+                        None => String::new(),
+                        Some(save::ObjectExtra::Anim {
+                            elapsed_ms, byte, ..
+                        }) => format!(", anim byte {byte} elapsed {elapsed_ms} ms"),
+                        Some(save::ObjectExtra::Custom(v)) => format!(", custom {v}"),
+                    };
+                    out!(
+                        "  key {} {:?}: node {} {} {}, size {}x{}, byte {:#x}, head {:?}, scale {}{}",
+                        o.key,
+                        o.name,
+                        o.flag,
+                        o.a,
+                        o.b,
+                        b.size[0],
+                        b.size[1],
+                        b.flag,
+                        b.unknown_head.map(|v| v as i32),
+                        f32::from_bits(b.unknown_tail[0]),
+                        extra
+                    );
+                }
+                out!(
+                    "windows {:?}, flag words {:?}, flag table {}",
+                    l.windows.iter().map(|w| w.state).collect::<Vec<_>>(),
+                    l.flag_words,
+                    l.flag_table.count
+                );
+            }
+            None => out!(
+                "layers, windows and flag table: {} bytes, not decoded",
+                s.raw_rest.len()
+            ),
+        }
+        if s.write() != data {
+            out!("warning: writing it back does not give the same bytes");
+        }
+    }
+    if let Some(sp) = script_arg {
+        let (game, mut name) = game::resolve(Path::new(sp))?;
+        if name.is_empty() {
+            name = "bsxx.dat".into();
+        }
+        let script = script::Script::parse(game.read(&name)?)?;
+        let want = script.save_hash();
+        out!(
+            "script hash {}: {}",
+            save::hash_text(&want),
+            if want == hash {
+                "matches"
+            } else {
+                "DOES NOT MATCH"
+            }
+        );
+        if want != hash {
+            return Err("the save belongs to another build of the script".into());
+        }
+    }
     Ok(())
 }
 
