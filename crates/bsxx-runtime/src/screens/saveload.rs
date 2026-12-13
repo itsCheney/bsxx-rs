@@ -16,6 +16,7 @@
 //! hash, a size, the thumbnail (bottom-up BGRA) and the 0x250 byte info
 //! record; see `docs/saves.md`.
 
+use super::dialog::{Confirm, Yes};
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep, SlotRequest};
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{Assets, Part, Picture};
@@ -763,12 +764,16 @@ impl SaveLoad {
                 ctx.close(ScreenResult::Open(next));
             }
             Target::Back => ctx.close(ScreenResult::Resume),
-            // Guess: the original asks "back to the title?" first and then
-            // resets to the title. The runtime has no yes/no box yet, so the
-            // choice is taken as yes.
-            Target::Title => ctx.close(ScreenResult::Reset),
-            // The same for "quit the game?".
-            Target::Exit => ctx.close(ScreenResult::Quit),
+            Target::Title => ctx.push(Box::new(Confirm::new(
+                "タイトル画面に戻りますか？",
+                Yes::Reset,
+                ctx.size,
+            ))),
+            Target::Exit => ctx.push(Box::new(Confirm::new(
+                "終了しますか？",
+                Yes::Quit,
+                ctx.size,
+            ))),
             Target::None => {}
         }
     }
@@ -1048,5 +1053,119 @@ impl SaveLoad {
             opacity: 255,
         };
         blit_part(canvas, &part, x, y, 255);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::SplitMix64;
+    use crate::picture::{MemAssets, BLEND_COPY};
+    use crate::session::{Config, Options};
+    use crate::tests::Asm;
+    use bsxx_vm::Vm;
+
+    /// Two pixels: the title button on the left, the exit button on the
+    /// right.
+    fn hit_picture() -> Picture {
+        Picture {
+            width: 2,
+            height: 1,
+            parts: vec![Part {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 1,
+                rgba: vec![HIT_TITLE as u8, 0, 0, 255, HIT_EXIT as u8, 0, 0, 255],
+                blend: BLEND_COPY,
+                opacity: 255,
+            }],
+        }
+    }
+
+    fn load_screen() -> SaveLoad {
+        SaveLoad {
+            kind: SaveLoadKind::Load,
+            look: Look {
+                hit: Some(hit_picture()),
+                ..Look::default()
+            },
+            dir: None,
+            hash: [0; 32],
+            snapshot: None,
+            save_disabled: false,
+            data: RefCell::new(Data::default()),
+            mouse: (-1, -1),
+            hover: -1,
+            popup: None,
+            popup_hover: 0,
+        }
+    }
+
+    /// The box the screen pushed last.
+    fn take_push(ctx: &mut ScreenCtx<'_>) -> Box<dyn Screen> {
+        match ctx.take_request() {
+            Some(ScreenStep::Push(s)) => s,
+            _ => panic!("expected a box on top of the screen"),
+        }
+    }
+
+    fn take_close(ctx: &mut ScreenCtx<'_>) -> ScreenResult {
+        match ctx.take_request() {
+            Some(ScreenStep::Close(r)) => r,
+            _ => panic!("expected the screen to close"),
+        }
+    }
+
+    /// A click: the button down and up at the same point.
+    fn click(screen: &mut dyn Screen, ctx: &mut ScreenCtx<'_>, (x, y): (i32, i32)) {
+        screen.input(ctx, Input::Down(x, y));
+        screen.input(ctx, Input::Up(x, y));
+    }
+
+    #[test]
+    fn title_and_exit_ask_first() {
+        let mut assets = MemAssets::default();
+        let mut options = Options::from_config(&Config::default());
+        let mut rng = SplitMix64::new(1);
+        let mut vm = Vm::new(Asm::new().build()).unwrap();
+        let mut ctx = ScreenCtx::new(
+            0,
+            (640, 480),
+            &mut assets,
+            None,
+            None,
+            None,
+            &mut options,
+            &mut rng,
+            &mut vm,
+        );
+        let mut s = load_screen();
+
+        // The title button opens the box; the screen does not close.
+        let mut title_box = {
+            s.input(&mut ctx, Input::Move(0, 0));
+            s.input(&mut ctx, Input::Down(0, 0));
+            take_push(&mut ctx)
+        };
+        // No keeps the screen: the box closes with Resume.
+        let no = title_box.buttons()[1];
+        click(title_box.as_mut(), &mut ctx, no);
+        assert!(matches!(take_close(&mut ctx), ScreenResult::Resume));
+
+        // Yes resets, as the title does.
+        s.input(&mut ctx, Input::Down(0, 0));
+        let mut title_box = take_push(&mut ctx);
+        let yes = title_box.buttons()[0];
+        click(title_box.as_mut(), &mut ctx, yes);
+        assert!(matches!(take_close(&mut ctx), ScreenResult::Reset));
+
+        // The exit button asks "quit?" first; Yes quits.
+        s.input(&mut ctx, Input::Move(1, 0));
+        s.input(&mut ctx, Input::Down(1, 0));
+        let mut exit_box = take_push(&mut ctx);
+        let yes = exit_box.buttons()[0];
+        click(exit_box.as_mut(), &mut ctx, yes);
+        assert!(matches!(take_close(&mut ctx), ScreenResult::Quit));
     }
 }

@@ -12,6 +12,8 @@ use crate::windows::Windows;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Yes {
     Quit,
+    /// Restart the script, as the save and load screen's title button does.
+    Reset,
     ResetJump(String),
 }
 
@@ -66,6 +68,7 @@ impl Confirm {
         }
         ctx.close(match &self.yes {
             Yes::Quit => ScreenResult::Quit,
+            Yes::Reset => ScreenResult::Reset,
             Yes::ResetJump(l) => ScreenResult::ResetJump(l.clone()),
         });
     }

@@ -21,7 +21,7 @@ enum A<'a> {
 use A::*;
 
 #[derive(Default)]
-struct Asm {
+pub(crate) struct Asm {
     code: Vec<u8>,
     strings: Vec<String>,
     messages: Vec<String>,
@@ -45,7 +45,7 @@ fn utf16z(s: &str) -> Vec<u8> {
 }
 
 impl Asm {
-    fn new() -> Asm {
+    pub(crate) fn new() -> Asm {
         let mut a = Asm::default();
         a.label("boot");
         a
@@ -99,7 +99,7 @@ impl Asm {
         self
     }
 
-    fn build(&self) -> Script {
+    pub(crate) fn build(&self) -> Script {
         let mut out = vec![0u8; 0xA8];
         out[..16].copy_from_slice(b"BSXScript 3.3\0\0\0");
         let set = |out: &mut Vec<u8>, at: usize, v: usize| {
@@ -3088,7 +3088,14 @@ radio button = lamp\nauto only = auto\n";
         click(&mut s, 9, 6);
         assert!(!s.screen_open());
         s.open_named("open save");
+        // The exit button asks first: Escape (No) keeps the screen, Enter
+        // (Yes, the default) quits.
         click(&mut s, 1, 9);
+        assert_eq!(s.screen_names(), ["save", "confirm"]);
+        s.input(Input::Key(KeyCode::Escape));
+        assert_eq!(s.screen_names(), ["save"]);
+        click(&mut s, 1, 9);
+        s.input(Input::Key(KeyCode::Enter));
         assert!(s.has_quit());
         let _ = SaveLoadKind::Save;
     }
