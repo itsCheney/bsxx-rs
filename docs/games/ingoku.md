@@ -18,6 +18,8 @@ DL version, 2023 (archive dated 2023-01-27). The files sit at the top of the gam
 
 The engine is not packed, so it can be read for the VM work.
 
+Sound: `bgm.bsa`, `se.bsa`, `sesys.bsa` and `Voice01.bsa` to `Voice05.bsa` index and play with `bsxx-audio` (see [../sound.md](../sound.md)).
+
 ## Not yet
 
 Everything that runs: the VM, engine calls, screens. The `.link`, `_layout` and `.db` files and `bsxx.cfg`.

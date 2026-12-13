@@ -1,11 +1,12 @@
 # Sound
 
-How the engine plays sound, as read from the engine of 侵蝕 (2023, see [builds/snskdl-2023.md](builds/snskdl-2023.md)) and checked against how its script uses the opcodes. The code is in `crates/bsxx-audio`. No game archives were at hand when this was read, so no real sound file has been looked at; the two test files are synthetic tones.
+How the engine plays sound, as read from the engine of 侵蝕 (2023, see [builds/snskdl-2023.md](builds/snskdl-2023.md)) and checked against how the script of 淫獄の放課後 (also `BSXScript 3.3`) uses the opcodes. The code is in `crates/bsxx-audio`; its two test files are synthetic tones.
 
 How sure:
 
 - **Read**: read from the engine program.
 - **Scripts**: from how the scripts use it.
+- **Files**: seen in a game's files.
 - **Guess**: inferred, not read.
 
 ## Opcodes
@@ -73,7 +74,7 @@ Loop counts by caller: BGM forever unless `*`; 0x2E forever; 0x32 as given; 0x30
 
 ## Volume
 
-Volumes are floats from 0 to 1. The config file `bsxx.cfg` has a `default volume` section with the keys `bgm`, `attenuated bgm`, `se`, `bgs`, `voice` and `bgv`; the config screen changes them and runs the same apply function again. The values in the shipped cfg are not known, and `bsxx-audio` does not read the file. (Read for the keys)
+Volumes are floats from 0 to 1. The config file `bsxx.cfg` has a `default volume` section with the keys `bgm`, `attenuated bgm`, `se`, `bgs`, `voice` and `bgv`; the config screen changes them and runs the same apply function again. 淫獄の放課後 ships `bgm = 0.5`, `se = 0.75`, `bgs = 0.75`, `voice = 1`, `bgv = 0.75` and `attenuated bgm = 0.5`; its comments call `bgs` ambient sound and say the ducked BGM is master × bgm × attenuated bgm. `bsxx-audio` does not read the file; that is left to the cfg reader. (Read for the keys, Files for the values)
 
 | Group | Used by | Config key |
 | --- | --- | --- |
@@ -121,8 +122,11 @@ Fade steps count from the fade's own start, not from a global clock. `Sound::ren
 - Whether a plain click stops the message voice.
 - What 0x3E does with its `NN_99999_999` names.
 - What the `bgs` index is used for, and how the BGM selector table is built.
-- What sets the master volume after start-up, and the default values in `bsxx.cfg`.
+- What sets the master volume after start-up.
 - What bit of the flag word the skip check tests (guessed to be message skipping).
 - Whether Lua code (0x41) touches sound.
 - When finished one-shot tracks are freed.
-- A real archive was not available: the extension and the uncompressed storage of sound entries are from the engine's reading code only.
+
+## Checked on game files
+
+淫獄の放課後: `bgm.bsa` (20 files), `se.bsa` and `sesys.bsa` (336 names together; `sesys` lands in the `se` index through the prefix match), `Voice01.bsa` to `Voice05.bsa` (13,418 names, in per-scene folders such as `00001/01_00001_001.ogg`). No `bgs` archive. Every entry checked is an uncompressed `.ogg` starting with `OggS`, and `bsxx-tool sound` mixes a BGM, an effect and a voice with the expected length and level.
