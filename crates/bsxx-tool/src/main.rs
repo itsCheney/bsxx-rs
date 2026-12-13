@@ -1129,13 +1129,6 @@ fn snap(a: &[&str]) -> Res {
         let data = fs::read(file)?;
         let slot = save::SlotSave::read(&data, &save::SlotLayout::guess(&data)?)?;
         s.load_slot(&slot)?;
-        // Until load_slot calls it itself: windows and the last message.
-        let states: Vec<u32> = slot
-            .layers
-            .as_ref()
-            .map(|l| l.windows.iter().map(|w| w.state).collect())
-            .unwrap_or_default();
-        s.after_load(&states);
         out!("loaded {f}: {} layers", s.visible_layers());
     }
     if let Some(d) = saves {

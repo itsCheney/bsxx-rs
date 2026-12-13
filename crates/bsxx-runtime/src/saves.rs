@@ -255,6 +255,13 @@ impl Session {
         // Show the rebuilt layers at once, as a commit with id 0 does.
         self.commit(0, 0, None);
         self.saves.slot = Some(save.clone());
+        // Windows come back in their saved states, then the last message.
+        let states: Vec<u32> = save
+            .layers
+            .as_ref()
+            .map(|l| l.windows.iter().map(|w| w.state).collect())
+            .unwrap_or_default();
+        self.after_load(&states);
         Ok(())
     }
 
