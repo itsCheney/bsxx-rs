@@ -1,7 +1,7 @@
 //! Drawing the layer list onto a canvas.
 
 use crate::layers::Layers;
-use crate::picture::{Picture, BLEND_ALPHA, BLEND_COPY, BLEND_KEY};
+use crate::picture::{Part, Picture, BLEND_ALPHA, BLEND_COPY, BLEND_KEY};
 
 /// An RGBA canvas, rows top-down.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +67,22 @@ impl Canvas {
     }
 }
 
-/// Draws one picture at (x, y) with the layer alpha.
+/// Draws every part of a picture, in order, with the picture's canvas
+/// origin at (x, y).
 pub fn blit(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8) {
+    for part in &pic.parts {
+        blit_part(
+            canvas,
+            part,
+            x.wrapping_add(part.x),
+            y.wrapping_add(part.y),
+            alpha,
+        );
+    }
+}
+
+/// Draws one part at (x, y) with the layer alpha.
+pub fn blit_part(canvas: &mut Canvas, pic: &Part, x: i32, y: i32, alpha: u8) {
     // Mode 0 only copies at full alpha; below that it blends.
     let mode = match pic.blend {
         BLEND_COPY if alpha == 255 => BLEND_COPY,
@@ -124,13 +138,7 @@ pub fn compose(layers: &Layers, width: u32, height: u32) -> Canvas {
     let mut canvas = Canvas::new(width, height);
     for s in layers.slots.iter().filter(|s| s.is_drawn()) {
         if let Some(p) = &s.picture {
-            blit(
-                &mut canvas,
-                p,
-                s.x.wrapping_add(p.offset_x),
-                s.y.wrapping_add(p.offset_y),
-                s.alpha,
-            );
+            blit(&mut canvas, p, s.x, s.y, s.alpha);
         }
     }
     canvas

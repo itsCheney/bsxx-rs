@@ -31,6 +31,18 @@ pub struct Config {
     /// How long an auto-advanced message waits. Guess: the original works
     /// this out from the text and the voice.
     pub auto_ms: u32,
+    /// Hair mode: the hair picture of a character is drawn (default on in
+    /// the game; the player can switch it).
+    pub hair: bool,
+    /// Text added to a body name to get its hair picture. Comes from
+    /// bsxx.cfg ([main window] `hair suffix`); not read yet.
+    pub hair_suffix: String,
+    /// Frames in the eye strip of a face. Comes from bsxx.cfg ([bustup
+    /// setting] `eye pattern`); Guess until the cfg reader lands.
+    pub eye_frames: u32,
+    /// Number of outfit stages (0 to this minus 1). Comes from bsxx.cfg
+    /// ([bustup setting] `max strip`); Guess until the cfg reader lands.
+    pub outfit_stages: u32,
 }
 
 impl Default for Config {
@@ -41,6 +53,10 @@ impl Default for Config {
             seed: 0,
             frame_ms: 1,
             auto_ms: 2000,
+            hair: true,
+            hair_suffix: "_hair".to_string(),
+            eye_frames: 6,
+            outfit_stages: 7,
         }
     }
 }
@@ -303,7 +319,7 @@ impl Session {
             .iter()
             .filter(|s| s.is_drawn())
             .filter_map(|s| s.picture.as_ref())
-            .map(|p| p.blend)
+            .flat_map(|p| p.parts.iter().map(|q| q.blend))
             .filter(|&b| b > crate::picture::BLEND_ALPHA)
             .collect();
         for m in odd {
@@ -335,6 +351,7 @@ impl Session {
     /// A screen-sized canvas from a rule picture; Guess: a picture of another
     /// size is sampled with its edges repeated and its offset ignored.
     fn rule_canvas(&self, pic: &Picture) -> Option<Canvas> {
+        let pic = pic.first()?;
         if pic.width == 0 || pic.height == 0 {
             return None;
         }
@@ -367,13 +384,36 @@ impl Session {
         pic.map(Rc::new)
     }
 
+    /// A character picture (kind 3) built from its parts.
+    fn fetch_bustup(&mut self, name: &str) -> Option<Rc<Picture>> {
+        let opts = crate::bustup::Options {
+            hair: self.config.hair,
+            hair_suffix: self.config.hair_suffix.clone(),
+            eye_frames: self.config.eye_frames,
+            outfit_stages: self.config.outfit_stages,
+        };
+        match crate::bustup::load_bustup(self.assets.as_mut(), name, &opts) {
+            Some(p) => Some(Rc::new(p)),
+            None => {
+                self.report(format!("picture not found: {name:?}"));
+                None
+            }
+        }
+    }
+
     /// Loads the picture `name` into the slot at `pos`; the slot becomes
     /// visible, or failed when the picture is missing.
     fn set_picture(&mut self, pos: usize, name: &str) {
+        let bustup = self.layers.slots[pos].kind == 3 && crate::bustup::is_bustup_name(name);
         let (pic, state) = if name == "reserved" {
             (None, State::Visible)
         } else {
-            match self.fetch_picture(name) {
+            let found = if bustup {
+                self.fetch_bustup(name)
+            } else {
+                self.fetch_picture(name)
+            };
+            match found {
                 Some(p) => (Some(p), State::Visible),
                 None => (None, State::Failed),
             }
@@ -448,8 +488,12 @@ impl Session {
                 }
             }
             1 | 0x81 => {
-                // A new background ends everything that was running.
+                // A new background ends every running action and empties
+                // the layer list: it becomes layer 0 and the layers built
+                // on it start again.
                 self.tasks.finish_all(&mut self.layers);
+                self.tasks.list.clear();
+                self.layers.clear();
                 let p = self.layers.alloc(kind, name);
                 self.set_picture(p, name);
             }

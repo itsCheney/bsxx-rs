@@ -11,17 +11,27 @@ pub const BLEND_KEY: u8 = 1;
 /// Alpha blend.
 pub const BLEND_ALPHA: u8 = 2;
 
-/// A decoded picture: straight-alpha RGBA, rows top-down.
+/// One drawn piece of a picture: straight-alpha RGBA, rows top-down, placed
+/// by its own offset inside the picture's canvas.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picture {
+pub struct Part {
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
-    pub offset_x: i32,
-    pub offset_y: i32,
     pub rgba: Vec<u8>,
     pub blend: u8,
-    /// Number of frames; only 1 for now.
-    pub frames: u32,
+}
+
+/// A decoded picture: a canvas size and the parts drawn onto it in order
+/// (the first at the bottom). A plain graphics file has one part; a
+/// composition has one per frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Canvas size; for a plain graphics file, the size of its one part.
+    pub width: u32,
+    pub height: u32,
+    pub parts: Vec<Part>,
 }
 
 impl Picture {
@@ -30,26 +40,49 @@ impl Picture {
         Picture {
             width,
             height,
-            offset_x: 0,
-            offset_y: 0,
-            rgba: rgba.repeat(width as usize * height as usize),
-            blend: BLEND_ALPHA,
-            frames: 1,
+            parts: vec![Part {
+                x: 0,
+                y: 0,
+                width,
+                height,
+                rgba: rgba.repeat(width as usize * height as usize),
+                blend: BLEND_ALPHA,
+            }],
         }
     }
 
-    /// Guess: a picture loaded from a file is alpha-blended. The mode a
-    /// loaded image gets in the original was not read.
-    pub fn from_image(img: bsg::Image) -> Picture {
+    /// Guess: parts loaded from a file are alpha-blended. The mode a loaded
+    /// image gets in the original was not read.
+    pub fn from_frames(f: bsg::Frames) -> Picture {
+        let single = f.images.len() == 1;
+        let parts = f
+            .images
+            .into_iter()
+            .map(|img| Part {
+                x: img.offset_x,
+                y: img.offset_y,
+                width: img.width,
+                height: img.height,
+                rgba: img.rgba,
+                blend: BLEND_ALPHA,
+            })
+            .collect::<Vec<_>>();
+        // A plain file is its own canvas; a composition has the size of its
+        // header.
+        let (width, height) = match parts.first() {
+            Some(p) if single => (p.width, p.height),
+            _ => (f.width, f.height),
+        };
         Picture {
-            width: img.width,
-            height: img.height,
-            offset_x: img.offset_x,
-            offset_y: img.offset_y,
-            rgba: img.rgba,
-            blend: BLEND_ALPHA,
-            frames: 1,
+            width,
+            height,
+            parts,
         }
+    }
+
+    /// The first part, if any.
+    pub fn first(&self) -> Option<&Part> {
+        self.parts.first()
     }
 }
 
@@ -81,11 +114,105 @@ impl Assets for MemAssets {
     }
 }
 
+/// Where one name is stored: archive and path inside it.
+type Place = (String, String);
+
+/// The lookup table of picture names.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct StemIndex {
+    /// Stem to place, exact spelling.
+    exact: HashMap<String, Place>,
+    /// ASCII-lower-case stem to place (Guess: the original may be case
+    /// sensitive).
+    lower: HashMap<String, Place>,
+    /// Link stem to the target stem its text names.
+    links: Vec<(String, String)>,
+}
+
+/// The name of an entry without folders, cut at its first dot.
+pub fn entry_stem(path: &str) -> &str {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    file.split('.').next().unwrap_or(file)
+}
+
+impl StemIndex {
+    pub fn new() -> StemIndex {
+        StemIndex::default()
+    }
+
+    /// Registers a file; a stem seen again replaces the earlier one.
+    pub fn add(&mut self, archive: &str, path: &str) {
+        let stem = entry_stem(path);
+        if stem.is_empty() {
+            return;
+        }
+        let place = (archive.to_string(), path.to_string());
+        self.lower.insert(stem.to_ascii_lowercase(), place.clone());
+        self.exact.insert(stem.to_string(), place);
+    }
+
+    /// Registers a `.link` file with its text.
+    pub fn add_link(&mut self, path: &str, text: &str) {
+        let stem = entry_stem(path);
+        let target = text.trim_matches([' ', '\t', '\r', '\n', '\0']);
+        if !stem.is_empty() && !target.is_empty() {
+            self.links.push((stem.to_string(), target.to_string()));
+        }
+    }
+
+    /// Makes every link stem an alias of its target's place, repeating until
+    /// nothing more resolves (so chains and loops end).
+    pub fn resolve_links(&mut self) {
+        let mut pending = std::mem::take(&mut self.links);
+        loop {
+            let before = pending.len();
+            let mut rest = Vec::new();
+            for (stem, target) in pending {
+                match self.exact.get(&target).cloned() {
+                    Some(place) => {
+                        self.lower.insert(stem.to_ascii_lowercase(), place.clone());
+                        self.exact.insert(stem, place);
+                    }
+                    None => rest.push((stem, target)),
+                }
+            }
+            pending = rest;
+            if pending.is_empty() || pending.len() == before {
+                break;
+            }
+        }
+        // What is left points at nothing.
+        self.links = pending;
+    }
+
+    /// Looks a stem up exactly. The flag is true when only the
+    /// case-insensitive match worked (Guess).
+    pub fn find(&self, name: &str) -> Option<(&Place, bool)> {
+        if let Some(p) = self.exact.get(name) {
+            return Some((p, false));
+        }
+        self.lower
+            .get(&name.to_ascii_lowercase())
+            .map(|p| (p, true))
+    }
+}
+
+/// Whether a file name is one of the game's graphics archives:
+/// `graphics*.bsa`, ignoring case.
+fn is_graphics_archive(path: &str) -> bool {
+    let file = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    file.starts_with("graphics") && file.ends_with(".bsa")
+}
+
 /// Pictures from the archives of a game folder or disc image.
 pub struct GameAssets {
     game: GameFiles,
-    /// Lower-case file stem to (archive, path inside it); built on first use.
-    index: Option<HashMap<String, (String, String)>>,
+    /// Built on first use.
+    index: Option<StemIndex>,
 }
 
 impl GameAssets {
@@ -93,30 +220,37 @@ impl GameAssets {
         GameAssets { game, index: None }
     }
 
-    fn build_index(&self) -> HashMap<String, (String, String)> {
-        let mut index = HashMap::new();
+    /// Stems of all graphics archives in the order the original scans them
+    /// (by name, ignoring case); the last of equal stems wins. Loose folders
+    /// and other archives are not looked at.
+    fn build_index(&self) -> StemIndex {
+        let mut index = StemIndex::new();
         let Ok(files) = self.game.files() else {
             return index;
         };
-        for f in files {
-            if !f.path.to_ascii_lowercase().ends_with(".bsa") {
-                continue;
-            }
-            let Ok(archive) = self.game.archive(&f.path) else {
+        let mut paths: Vec<String> = files
+            .into_iter()
+            .map(|f| f.path)
+            .filter(|p| is_graphics_archive(p))
+            .collect();
+        paths.sort_by_key(|p| p.to_ascii_lowercase());
+        for path in paths {
+            let Ok(mut archive) = self.game.archive(&path) else {
                 continue;
             };
-            for e in archive.entries() {
-                let file = e.path.rsplit(['/', '\\']).next().unwrap_or(&e.path);
-                let stem = match file.rfind('.') {
-                    Some(i) if i > 0 => &file[..i],
-                    _ => file,
-                };
-                // The first archive that has a name wins.
-                index
-                    .entry(stem.to_ascii_lowercase())
-                    .or_insert_with(|| (f.path.clone(), e.path.clone()));
+            let entries: Vec<_> = archive.entries().to_vec();
+            for e in &entries {
+                if e.path.to_ascii_lowercase().ends_with(".link") {
+                    if let Ok(data) = archive.read(e) {
+                        let text = String::from_utf8_lossy(&data).into_owned();
+                        index.add_link(&e.path, &text);
+                    }
+                } else {
+                    index.add(&path, &e.path);
+                }
             }
         }
+        index.resolve_links();
         index
     }
 }
@@ -126,13 +260,13 @@ impl Assets for GameAssets {
         if self.index.is_none() {
             self.index = Some(self.build_index());
         }
-        let (arc, path) = self.index.as_ref()?.get(&name.to_ascii_lowercase())?;
+        let ((arc, path), _guess) = self.index.as_ref()?.find(name)?;
         let mut archive = self.game.archive(arc).ok()?;
         let data = archive.read_path(path).ok()??;
         if !bsg::is_bsg(&data) {
             return None;
         }
-        bsg::decode(&data).ok().map(Picture::from_image)
+        bsg::decode_all(&data).ok().map(Picture::from_frames)
     }
 }
 

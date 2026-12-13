@@ -152,6 +152,39 @@ pub fn frames(data: &[u8]) -> Result<Vec<usize>> {
     Ok(offsets)
 }
 
+/// A picture with all its frames: a plain graphics file has one frame, a
+/// composition has a canvas size and any number of frames, each placed by
+/// its own offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frames {
+    pub width: u32,
+    pub height: u32,
+    pub images: Vec<Image>,
+}
+
+/// Decodes every frame of a graphics file or composition. The canvas size of
+/// a composition is the size in its own header; a plain file is its own
+/// canvas.
+pub fn decode_all(data: &[u8]) -> Result<Frames> {
+    let mut images = Vec::new();
+    for at in frames(data)? {
+        images.push(decode_at(data, at)?);
+    }
+    let (width, height) = if data.starts_with(COMPOSITION) {
+        (
+            u16_at(data, 0x16, "canvas width")? as u32,
+            u16_at(data, 0x18, "canvas height")? as u32,
+        )
+    } else {
+        images.first().map_or((0, 0), |i| (i.width, i.height))
+    };
+    Ok(Frames {
+        width,
+        height,
+        images,
+    })
+}
+
 /// Decodes the graphics header at `base` and its pixels.
 pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
     let h = Header::parse_at(data, base)?;
@@ -346,6 +379,25 @@ mod tests {
         out[0x36..0x3A].copy_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(data);
         out
+    }
+
+    #[test]
+    fn composition_all_frames() {
+        let a = header(1, 1, 0, 0, 4, &[1, 2, 3, 4]);
+        let b = header(2, 1, 0, 0, 8, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut data = vec![0u8; 0x20];
+        data[..COMPOSITION.len()].copy_from_slice(COMPOSITION);
+        data[0x11] = 2;
+        data[0x16..0x18].copy_from_slice(&640u16.to_le_bytes());
+        data[0x18..0x1A].copy_from_slice(&480u16.to_le_bytes());
+        data.extend_from_slice(&a);
+        data.extend_from_slice(&b);
+        let all = decode_all(&data).unwrap();
+        assert_eq!((all.width, all.height), (640, 480));
+        assert_eq!(all.images.len(), 2);
+        assert_eq!(all.images[1].width, 2);
+        let plain = decode_all(&b).unwrap();
+        assert_eq!((plain.width, plain.height, plain.images.len()), (2, 1, 1));
     }
 
     #[test]

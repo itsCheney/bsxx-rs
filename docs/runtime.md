@@ -24,17 +24,23 @@ Layers are slots in a list, numbered from the head; a negative number counts fro
 
 Loading by kind follows the original:
 
-- kind 1 and 0x81 finish all running actions, then take a new slot;
+- kind 1 and 0x81 finish all running actions and empty the list: the picture becomes layer 0;
 - kind 2 (and, as a Guess, 0xB, 0xF, 0x10 to 0x12) reuses a slot of the same name and moves it to the tail;
 - kind 3 reuses the slot whose name starts with the same four characters, in place;
 - kind 0xE puts the picture at the bottom, centred, and creates the missing layers before it (a black picture first, then empty placeholders);
 - kind 0 deletes by name; the other kinds get a new slot and are reported.
 
-Names `black`, `white`, `transparent` and `*` plus eight hex digits make a screen-sized solid. The order of the colour digits is a Guess. `reserved` is an empty placeholder. Pictures are looked up by file name without extension, ignoring case, in the game's `.bsa` archives; the first frame is used.
+Names `black`, `white`, `transparent` and `*` plus eight hex digits make a screen-sized solid. The order of the colour digits is a Guess. `reserved` is an empty placeholder. Pictures are looked up by stem (the entry name without folders, cut at the first dot) in the game's graphics archives (`graphics*.bsa`, names compared ignoring case, scanned in name order); when a stem repeats, the last one wins (Read). A `.link` entry holds the stem of its target and becomes an alias of it; chains are followed until nothing more resolves (Read). A name that is not found exactly is tried ignoring ASCII case (Guess).
+
+A picture is a canvas size plus a list of parts, each with its own offset, size and mode. A plain file has one part; a composition has one per frame.
+
+Character pictures (kind 3) are made of parts picked from the name, for example `bu01f0011a11`: the first ten characters name the body, the last two the face, and character 5 is the outfit stage digit. The hair picture is the body stem plus the hair suffix. The face is tried as the name itself, then with pose digit 1, then with outfit 00, then with stage 0 (Read). The engine uses the character's own current outfit stage; that is not modelled, so the name's digit is tried first, then the stages above it up to the last, then the ones below (Guess).
 
 ## Drawing
 
-Slots are drawn onto a transparent canvas in list order at layer position plus the picture's own offset. The default mode of a loaded picture is alpha (a Guess). With layer alpha 255 the weight is `255 * 255 >> 8`, so a fully opaque pixel is not quite fully opaque (Read). The copy and colour-key modes exist; other modes draw like alpha and are reported. Screen-effect slots (0x24) take a place in the list but draw nothing.
+Slots are drawn onto a transparent canvas in list order at layer position plus the picture's own offset. Every part of a picture is drawn in file order, each at the layer position plus its own offset (Read). The default mode of a loaded part is alpha (a Guess). With layer alpha 255 the weight is `255 * 255 >> 8`, so a fully opaque pixel is not quite fully opaque (Read). The copy and colour-key modes exist; other modes draw like alpha and are reported. Screen-effect slots (0x24) take a place in the list but draw nothing.
+
+A character picture is first drawn onto a surface of its own: body copied, then hair with the colour key (only when hair mode is on, the default; `Config::hair`), then the face parts in their own mode (Read). The surface is then drawn at the layer position like any other picture. Of the face's second part, a vertical strip of eye frames, only the first frame is drawn; the strip is cut into `Config::eye_frames` equal pieces (6 by default, a Guess until `bsxx.cfg` is read) and the top piece is the open one in the data checked. The hair suffix and the number of stages also come from `bsxx.cfg` and are plain config values for now. A plain body keeps its own offset, so the surface is made large enough to hold the face too (a Guess).
 
 ## Layer actions
 
@@ -63,7 +69,9 @@ The runtime does not play sounds or show text. It hands them to the caller as ev
 - Windows and text drawing. `window_show` only keeps its state; the window layout comes from `bsxx.cfg`, which is not read yet, so the screen size is an option.
 - Named layer actions and the curves of action types 1, 2, 3 and 1999.
 - Screen effects (0x24), flash (0x2B), view anchors and view modes 3 to 5, `attach` (0x3F).
-- Composite picture names starting with `|`, multi-frame pictures.
+- Composite picture names starting with `|`; animation frames of a picture (the eye blink, frame numbers); other blend modes of parts (the mode in a file's header is not read).
+- Character pictures: the engine's own outfit stage, the position database offsets, tall pictures' view shift, and the extra face variants.
+- Loose picture folders and archives other than the graphics archives are not searched.
 - Transitions other than the ones listed above.
 - Choices that store a value; named `system` commands (a caller can supply a host).
 - Saves, Lua, sound.

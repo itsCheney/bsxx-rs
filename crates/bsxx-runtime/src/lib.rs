@@ -12,6 +12,7 @@
 //! `docs/runtime.md`.
 
 pub mod actions;
+pub mod bustup;
 pub mod clock;
 pub mod compose;
 pub mod layers;

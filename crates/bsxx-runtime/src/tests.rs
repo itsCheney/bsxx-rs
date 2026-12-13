@@ -214,7 +214,7 @@ fn full_alpha_copies_rgb() {
     // check the branch through mode 0 instead.
     let mut c = Canvas::new(1, 1);
     let mut p = solid(1, 1, [9, 8, 7, 255]);
-    p.blend = BLEND_COPY;
+    p.parts[0].blend = BLEND_COPY;
     blit(&mut c, &p, 0, 0, 255);
     assert_eq!(px(&c, 0, 0), [9, 8, 7, 255]);
     // Mode 0 with a lower layer alpha blends like mode 2.
@@ -227,8 +227,8 @@ fn full_alpha_copies_rgb() {
 fn colour_key_keeps_dest_alpha() {
     let mut c = canvas_of([1, 2, 3, 77]);
     let mut p = Picture::solid(2, 1, [200, 0, 0, 255]);
-    p.rgba[7] = 0; // second pixel is keyed out
-    p.blend = BLEND_KEY;
+    p.parts[0].rgba[7] = 0; // second pixel is keyed out
+    p.parts[0].blend = BLEND_KEY;
     blit(&mut c, &p, 0, 0, 255);
     assert_eq!(px(&c, 0, 0), [200, 0, 0, 77]);
     assert_eq!(px(&c, 1, 0), [1, 2, 3, 77]);
@@ -239,9 +239,9 @@ fn clipping_and_offsets() {
     let mut layers = Layers::new();
     let p = layers.push(1, "a");
     let mut pic = solid(4, 4, [255, 0, 0, 255]);
-    pic.blend = BLEND_COPY;
-    pic.offset_x = -1;
-    pic.offset_y = 2;
+    pic.parts[0].blend = BLEND_COPY;
+    pic.parts[0].x = -1;
+    pic.parts[0].y = 2;
     layers.slots[p].picture = Some(std::rc::Rc::new(pic));
     layers.slots[p].x = W as i32 - 2;
     layers.slots[p].y = 1;
@@ -259,7 +259,7 @@ fn hidden_failed_and_effect_slots_are_not_drawn() {
     for (i, kind) in [(0, 1), (1, 1), (2, 0xE1)] {
         let p = layers.push(kind, "x");
         let mut pic = solid(W, H, [255, 255, 255, 255]);
-        pic.blend = BLEND_COPY;
+        pic.parts[0].blend = BLEND_COPY;
         layers.slots[p].picture = Some(std::rc::Rc::new(pic));
         if i == 0 {
             layers.slots[p].state = crate::layers::State::Hidden;
@@ -386,10 +386,10 @@ fn additive_and_subtractive() {
 fn white_assets() -> MemAssets {
     let mut m = MemAssets::new();
     let mut p = solid(4, 4, [255, 0, 0, 255]);
-    p.blend = BLEND_COPY;
+    p.parts[0].blend = BLEND_COPY;
     m.add("red", p);
     let mut p = solid(4, 4, [0, 255, 0, 255]);
-    p.blend = BLEND_COPY;
+    p.parts[0].blend = BLEND_COPY;
     m.add("green", p);
     m
 }
@@ -768,10 +768,10 @@ fn special_picture_names() {
     use crate::picture::load_picture;
     let mut m = MemAssets::new();
     let p = load_picture(&mut m, "*11223344", 2, 2).unwrap();
-    assert_eq!(p.rgba[..4], [0x11, 0x22, 0x33, 0x44]);
-    assert_eq!(p.blend, BLEND_ALPHA);
+    assert_eq!(p.parts[0].rgba[..4], [0x11, 0x22, 0x33, 0x44]);
+    assert_eq!(p.parts[0].blend, BLEND_ALPHA);
     assert_eq!(
-        load_picture(&mut m, "transparent", 1, 1).unwrap().rgba,
+        load_picture(&mut m, "transparent", 1, 1).unwrap().parts[0].rgba,
         [0; 4]
     );
     assert!(load_picture(&mut m, "reserved", 1, 1).is_none());
@@ -785,4 +785,156 @@ fn rng_is_seeded() {
     let (mut a, mut b) = (SplitMix64::new(5), SplitMix64::new(5));
     assert_eq!(a.next_u32(), b.next_u32());
     assert_ne!(SplitMix64::new(5).next_u32(), SplitMix64::new(6).next_u32());
+}
+
+// ---- picture index, compositions, character pictures ----
+
+#[test]
+fn stem_index_last_wins_and_links_chain() {
+    use crate::picture::StemIndex;
+    let mut ix = StemIndex::new();
+    ix.add("a.bsa", "x/y/Pic01.bsg");
+    ix.add("b.bsa", "z/pic01.bsg");
+    ix.add("a.bsa", "t/target.v2.bsg");
+    // A chain of links, listed before their target is resolvable.
+    ix.add_link("l/one.link", "two \r\n");
+    ix.add_link("l/two.link", "target\t");
+    ix.add_link("l/loop.link", "loop");
+    ix.add_link("l/gone.link", "missing");
+    ix.resolve_links();
+    let at = |n: &str| ix.find(n).map(|(p, g)| (p.1.clone(), g));
+    assert_eq!(at("pic01"), Some(("z/pic01.bsg".to_string(), false)));
+    // Stem is cut at the first dot.
+    assert_eq!(at("target"), Some(("t/target.v2.bsg".to_string(), false)));
+    assert_eq!(at("two"), at("target"));
+    assert_eq!(at("one"), at("target"));
+    assert_eq!(at("loop"), None);
+    assert_eq!(at("gone"), None);
+    // Case-insensitive match is flagged as a guess.
+    assert_eq!(at("PIC01"), Some(("z/pic01.bsg".to_string(), true)));
+}
+
+fn part(x: i32, y: i32, w: u32, h: u32, c: [u8; 4], blend: u8) -> crate::picture::Part {
+    crate::picture::Part {
+        x,
+        y,
+        width: w,
+        height: h,
+        rgba: c.repeat((w * h) as usize),
+        blend,
+    }
+}
+
+#[test]
+fn composition_draws_all_parts_at_offsets() {
+    let pic = Picture {
+        width: 8,
+        height: 8,
+        parts: vec![
+            part(1, 1, 3, 3, [255, 0, 0, 255], BLEND_COPY),
+            part(3, 3, 3, 3, [0, 0, 255, 255], BLEND_COPY),
+        ],
+    };
+    let mut layers = Layers::new();
+    let p = layers.push(2, "c");
+    layers.slots[p].picture = Some(std::rc::Rc::new(pic));
+    layers.slots[p].x = 2;
+    layers.slots[p].y = 0;
+    let c = compose(&layers, W, H);
+    assert_eq!(px(&c, 3, 1), [255, 0, 0, 255]);
+    assert_eq!(px(&c, 5, 3), [0, 0, 255, 255]); // second part wins where both cover
+    assert_eq!(px(&c, 6, 4), [0, 0, 255, 255]);
+    assert_eq!(px(&c, 2, 0), [0; 4]);
+}
+
+#[test]
+fn bustup_stems_and_fallbacks() {
+    use crate::bustup::{body_stems, face_stems};
+    let b = body_stems("bu01f0011a11", 4);
+    assert_eq!(b, ["bu01f0011a", "bu01f1011a", "bu01f2011a", "bu01f3011a"]);
+    let b = body_stems("bu01f2011a11", 4);
+    assert_eq!(b, ["bu01f2011a", "bu01f3011a", "bu01f0011a", "bu01f1011a"]);
+    assert!(body_stems("bu01f001", 7).is_empty());
+    let f = face_stems("bu01f0022a11", "bu01f3011a");
+    assert_eq!(
+        f,
+        [
+            "bu01f3022a11",
+            "bu01f3021a11",
+            "bu01f3001a11",
+            "bu01f0001a11"
+        ]
+    );
+}
+
+#[test]
+fn bustup_is_built_from_body_hair_and_face() {
+    use crate::bustup::{load_bustup, Options};
+    let mut m = MemAssets::new();
+    let canvas = |parts| Picture {
+        width: 6,
+        height: 6,
+        parts,
+    };
+    // Only stage 1 exists for the body; the name asks for stage 0.
+    m.add(
+        "bu01f1011a",
+        canvas(vec![part(0, 0, 6, 6, [10, 10, 10, 255], BLEND_ALPHA)]),
+    );
+    let mut hair = part(1, 0, 2, 1, [200, 0, 0, 255], BLEND_ALPHA);
+    hair.rgba[7] = 0; // second hair pixel is clear
+    m.add("bu01f1011a_hair", canvas(vec![hair]));
+    // The face is found at outfit 00; its second child is a strip of 2
+    // frames, 2 rows each, of which the first is drawn.
+    let mut strip = part(2, 2, 1, 4, [0, 0, 250, 255], BLEND_COPY);
+    strip.rgba[8..].copy_from_slice(&[0, 250, 0, 255].repeat(2));
+    m.add(
+        "bu01f0001a11",
+        canvas(vec![part(4, 4, 1, 1, [0, 99, 0, 255], BLEND_COPY), strip]),
+    );
+    let opts = Options {
+        eye_frames: 2,
+        outfit_stages: 3,
+        ..Options::default()
+    };
+    let p = load_bustup(&mut m, "bu01f0011a11", &opts).unwrap();
+    // The surface itself, not what it looks like on the screen.
+    let mut c = Canvas::new(6, 6);
+    c.rgba = p.parts[0].rgba.clone();
+    assert_eq!(px(&c, 0, 0), [10, 10, 10, 255]);
+    assert_eq!(px(&c, 1, 0), [200, 0, 0, 255]); // hair
+    assert_eq!(px(&c, 2, 0), [10, 10, 10, 255]); // keyed out
+    assert_eq!(px(&c, 4, 4), [0, 99, 0, 255]); // face child 0
+    assert_eq!(px(&c, 2, 2), [0, 0, 250, 255]); // strip frame 0
+    assert_eq!(px(&c, 2, 3), [0, 0, 250, 255]);
+    assert_eq!(px(&c, 2, 4), [10, 10, 10, 255]); // frame 1 not drawn
+                                                 // Hair off.
+    let opts = Options {
+        hair: false,
+        ..opts
+    };
+    let p = load_bustup(&mut m, "bu01f0011a11", &opts).unwrap();
+    // The surface itself, not what it looks like on the screen.
+    let mut c = Canvas::new(6, 6);
+    c.rgba = p.parts[0].rgba.clone();
+    assert_eq!(px(&c, 1, 0), [10, 10, 10, 255]);
+    // No body at all.
+    assert!(load_bustup(&mut m, "bu02f0011a11", &opts).is_none());
+}
+
+#[test]
+fn background_load_empties_the_layer_list() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("red"), I(2)]);
+    a.engine(0x1E, &[S("green"), I(2)]);
+    a.engine(0x1E, &[S("white"), I(1)]);
+    let mut s = session(&a, white_assets());
+    for _ in 0..2 {
+        s.frame().unwrap();
+    }
+    assert_eq!(s.layers.len(), 2);
+    s.frame().unwrap();
+    assert_eq!(s.layers.len(), 1);
+    assert_eq!(s.layers.slots[0].kind, 1);
+    assert_eq!(s.layers.slots[0].name, "white");
 }
