@@ -1,5 +1,6 @@
 //! `bsxx-tool`: inspect and extract BSXX game files.
 
+use bsxx_audio::{Class, GameSounds, Group, Mixer, SoundFiles};
 use bsxx_format::game::{self, GameFile, GameFiles};
 use bsxx_format::{bsa, bsg, script};
 use bsxx_trace::{Arg, Call, Producer, Trace};
@@ -38,6 +39,10 @@ usage: bsxx-tool <command> ...
                                      every image and script in them
   files <dir|iso>                    list every file of the game with its size
   cat <dir|iso> <file>               write one file of the game to stdout
+  sounds <dir|iso> [class]           list the sound names of each class
+                                     (bgm, bgs, voice, se) and where they come from
+  sound <dir|iso> <class> <name> <out.wav> [seconds]
+                                     mix one sound to a 16-bit stereo 44100 Hz WAV
   run <file> [max] [--trace FILE]    run a script headless from its boot label,
                                      logging engine opcodes; stops at the first
                                      choice, a quit, or after max engine opcodes;
@@ -78,6 +83,14 @@ fn main() -> ExitCode {
         ["check", dir] => check(Path::new(dir)),
         ["files", dir] => files(Path::new(dir)),
         ["cat", dir, file] => cat(Path::new(dir), file),
+        ["sounds", dir] => sounds(Path::new(dir), None),
+        ["sounds", dir, class] => sounds(Path::new(dir), Some(class)),
+        ["sound", dir, class, name, out] => {
+            sound(Path::new(dir), class, name, Path::new(out), None)
+        }
+        ["sound", dir, class, name, out, secs] => {
+            sound(Path::new(dir), class, name, Path::new(out), Some(secs))
+        }
         ["run", file] => run(Path::new(file), 100_000, trace),
         ["run", file, max] => match max.parse() {
             Ok(m) => run(Path::new(file), m, trace),
@@ -420,6 +433,75 @@ fn cat(dir: &Path, file: &str) -> Res {
     let mut f = game.open_file(file)?;
     let mut stdout = std::io::stdout().lock();
     std::io::copy(&mut f, &mut stdout)?;
+    Ok(())
+}
+
+fn parse_class(s: &str) -> Result<Class, Box<dyn std::error::Error>> {
+    Class::from_prefix(s)
+        .ok_or_else(|| format!("unknown sound class {s} (bgm, bgs, voice, se)").into())
+}
+
+fn sounds(dir: &Path, class: Option<&str>) -> Res {
+    let game = GameFiles::open(dir)?;
+    let index = GameSounds::scan(&game)?;
+    let classes = match class {
+        Some(c) => vec![parse_class(c)?],
+        None => Class::ALL.to_vec(),
+    };
+    for class in classes {
+        let names: Vec<&str> = index.names(class).collect();
+        out!("{} ({} names)", class.prefix(), names.len());
+        for n in names {
+            out!("  {:<24} {}", n, index.source_of(class, n).unwrap_or(""));
+        }
+    }
+    Ok(())
+}
+
+/// Mixes one sound through the mixer, once, and writes it as a WAV file.
+fn sound(dir: &Path, class: &str, name: &str, out: &Path, secs: Option<&&str>) -> Res {
+    const RATE: u32 = 44100;
+    let class = parse_class(class)?;
+    let game = GameFiles::open(dir)?;
+    let index = GameSounds::scan(&game)?;
+    let data = index
+        .find(class, name)
+        .ok_or_else(|| format!("no {} sound named {name}", class.prefix()))?;
+    let secs = match secs {
+        Some(s) => s.parse::<f32>().map_err(|_| format!("bad seconds {s}"))?,
+        None => bsxx_audio::decode::duration_secs(&data).unwrap_or(1.0),
+    }
+    .clamp(0.0, 600.0);
+    let mut mixer = Mixer::new(RATE);
+    mixer.play(Group::Se, name, None, data, 0, 1.0, 0)?;
+    let frames = (secs * RATE as f32) as usize;
+    let mut pcm = Vec::with_capacity(frames * 4);
+    let mut buf = vec![0.0f32; 2 * 4096];
+    let mut left = frames;
+    while left > 0 {
+        let n = left.min(4096);
+        mixer.render(&mut buf[..n * 2]);
+        for s in &buf[..n * 2] {
+            pcm.extend_from_slice(&((s * 32767.0).round() as i16).to_le_bytes());
+        }
+        left -= n;
+    }
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    wav.extend_from_slice(&pcm);
+    fs::write(out, wav)?;
+    out!("{}: {frames} frames, {secs:.2} s", out.display());
     Ok(())
 }
 

@@ -1,0 +1,12 @@
+[package]
+name = "bsxx-audio"
+description = "Sound of BISHOP's BSXX engine: Ogg Vorbis decoding and a software mixer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bsxx-format = { path = "../bsxx-format" }
+lewton = "0.10"

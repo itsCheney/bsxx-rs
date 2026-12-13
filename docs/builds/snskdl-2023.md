@@ -37,3 +37,31 @@ wine python.exe probe.py --via 'Z:\game\boot.exe' --exe 'Z:\game\snskdl.exe' --c
 ```
 
 Attaching after start-up misses the first calls of `boot` (the logo); compare with `--from`.
+
+## Sound
+
+How these fit together is in [../sound.md](../sound.md).
+
+| What | Address |
+| --- | --- |
+| String lookup (string index to text) | 0x403F10 |
+| BGM play (crossfade, same-name check) | 0x463DD0 |
+| BGM selector play wrapper | 0x45AA50 |
+| BGM fade-out start (also `bgm_stop`) | 0x4035B0 |
+| Track start with fade-in | 0x463BB0 |
+| Fade-in thread, fade-out thread | 0x462480, 0x462610 |
+| BGM duck re-apply | 0x44CC80 |
+| SE track create and register (0x2E, 0x32) | 0x464180 |
+| SE stop by name, stop group | 0x464390, 0x464590 |
+| Voice play and register (kind 4 or 5) | 0x467000 |
+| Voice stop by name, stop by kind | 0x467250, 0x467450 |
+| Voice per-frame update and BGM ducking | 0x466620 |
+| Voice length for auto mode | 0x4684B0 |
+| Apply volumes from `default volume` | 0x44E2F0 |
+| Set track volume (decibel formula) | 0x44CB70 |
+| Streaming thread (decode, refill, loop restart) | 0x463140 |
+| Ogg header to wave format and length | 0x462EF0 |
+| Resource manager build (8 classes) | 0x47E6A0 |
+| Scan `X*.bsa`, `X*.mod`, `X*` folders | 0x469E70 |
+| Save, load (BGM, looping SEs, looping voices) | 0x414740, 0x415230 |
+| Scene reset (stops sounds) | 0x411B90 |

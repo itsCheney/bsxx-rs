@@ -29,6 +29,7 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 - [Games](docs/games.md): how far each game gets.
 - [File formats](docs/formats.md): archives, images and scripts, and how sure each part is.
 - [Script VM](docs/vm.md): opcodes, engine opcodes and their arguments.
+- [Sound](docs/sound.md): the sound opcodes, files, mixer, volumes and fades.
 - [Engine and games](docs/engine.md): what all games share, the engine generations, screens set up by data, Lua.
 - [Engine builds](docs/builds/): address tables of the programs read.
 - [Command line](docs/cli.md): `bsxx-tool`.
@@ -41,6 +42,7 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 | `bsxx-format` | File formats. No platform code. |
 | `bsxx-vm` | Script VM. Engine opcodes are handed back to the caller. No platform code. |
 | `bsxx-trace` | Trace files and the trace diff, for comparing runs with the original program ([docs/trace.md](docs/trace.md)). |
+| `bsxx-audio` | Sound: Ogg Vorbis decoding, a software mixer and the sound opcodes' behaviour. Headless, no sound device. |
 | `bsxx-tool` | Command line tool to inspect a game folder, run a script headless and compare traces. |
 
 The runtime and the desktop player come next, in their own crates.

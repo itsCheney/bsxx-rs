@@ -14,12 +14,14 @@ use std::sync::Arc;
 /// How deep the search for `bsxx.dat` and the file listing go on disk.
 const MAX_DEPTH: usize = 32;
 
+#[derive(Clone)]
 enum Backend {
     Dir(PathBuf),
     Iso { image: Arc<iso::Image>, root: usize },
 }
 
 /// Where a game's files live: a folder on disk or a folder inside an image.
+#[derive(Clone)]
 pub struct GameFiles {
     backend: Backend,
     /// Text for [`GameFiles::describe`].

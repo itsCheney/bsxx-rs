@@ -74,4 +74,4 @@ Package discs carry an ISO 9660 tree next to a UDF one, so the ISO 9660 tree is 
 
 ## Other files
 
-Seen in 館's archives, not read yet: Ogg Vorbis sound, `.link` text files naming another picture (`bu01f0001a`), `_layout` and `.db` files in a brace-delimited text format, and `bsxx.cfg` next to the script.
+Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads the bytes straight from the file at the entry's offset) or loose in a folder, and is looked up by name before the first dot. See [sound.md](sound.md). Seen in 館's archives, not read yet: `.link` text files naming another picture (`bu01f0001a`), `_layout` and `.db` files in a brace-delimited text format, and `bsxx.cfg` next to the script.

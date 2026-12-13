@@ -31,6 +31,7 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 - [Games](docs/games.md)：各游戏的进度。
 - [File formats](docs/formats.md)：封包、图像和脚本格式，以及各部分的确定程度。
 - [Script VM](docs/vm.md)：指令、引擎指令及其参数。
+- [Sound](docs/sound.md)：声音指令、文件、混音、音量和淡入淡出（英文）。
 - [Engine and games](docs/engine.md)：各游戏共用的部分、引擎的三代、由数据配置的画面、Lua。
 - [Engine builds](docs/builds/)：已分析程序的地址表。
 - [Command line](docs/cli.md)：`bsxx-tool`。
@@ -43,6 +44,7 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 | `bsxx-format` | 文件格式。不含平台相关代码。 |
 | `bsxx-vm` | 脚本虚拟机。引擎指令交还给调用方处理。不含平台相关代码。 |
 | `bsxx-trace` | trace 文件和 trace 比对，用于和原程序对拍（[docs/trace.md](docs/trace.md)）。 |
+| `bsxx-audio` | 声音：Ogg Vorbis 解码、软件混音器和声音指令的行为。无界面，不含声音设备。 |
 | `bsxx-tool` | 查看游戏目录、无界面运行脚本、比对 trace 的命令行工具。 |
 
 运行时和桌面播放器之后会放在各自的 crate 里。

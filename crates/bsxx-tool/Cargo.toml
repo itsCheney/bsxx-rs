@@ -8,6 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+bsxx-audio = { path = "../bsxx-audio" }
 bsxx-format = { path = "../bsxx-format" }
 bsxx-vm = { path = "../bsxx-vm" }
 png = "0.17"

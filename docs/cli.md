@@ -15,5 +15,7 @@ A game path may be a folder or a package disc image (`.iso`); images are read in
 | `check <dir\|iso>` | Opens every archive of the game, then decodes every image and script in them and every loose one. Prints counts and the first errors. |
 | `files <dir\|iso>` | Lists every file of the game with its size. |
 | `cat <dir\|iso> <file>` | Writes one file of the game to stdout, for example to hash it: `bsxx-tool cat kss.iso kss.exe \| sha256sum`. |
+| `sounds <dir\|iso> [class]` | Lists the sound names the engine would index for each class (`bgm`, `bgs`, `voice`, `se`), or one class, with the archive or loose file each comes from. |
+| `sound <dir\|iso> <class> <name> <out.wav> [seconds]` | Mixes one sound once through the mixer and writes a 16-bit stereo 44100 Hz WAV. The length is the file's by default, at most 600 s. |
 | `run <file> [max] [--trace FILE]` | Runs a script headless from its `boot` label and logs each engine opcode with its arguments. Stops at the first choice, a quit, or after `max` engine opcodes (100,000 by default). `--trace` also writes the calls as a [trace](trace.md). |
 | `diff <expected> <actual> [options]` | Compares two [traces](trace.md) call by call and exits with 1 when they differ. Options: `--ignore tick,script,pc,args,result`, `--only` and `--skip` (call names or kinds), `--from call[:arg]`, `--window N` (200), `--show N` (12), `--max N` (1), `--leftovers`, `--no-squash`. |
