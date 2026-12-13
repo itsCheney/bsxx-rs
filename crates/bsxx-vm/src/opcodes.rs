@@ -8,7 +8,7 @@ pub enum Arg {
     Int,
     /// String constant index.
     Str,
-    /// A string, or a negative number meaning "stop".
+    /// A string, or a negative number meaning "all".
     StrOrStop,
 }
 
@@ -34,10 +34,10 @@ pub fn engine_opcode(op: u8) -> Option<(&'static str, &'static [Arg])> {
         0x2B => ("flash", &[Int, Int, Int, Int]),
         0x2C => ("bgm_play", &[Int, Str]),
         0x2D => ("bgm_stop", &[Int]),
-        0x2E => ("se_play", &[Str]),
-        0x2F => ("se_loop", &[StrOrStop]),
-        0x30 => ("voice_play", &[Str]),
-        0x31 => ("voice_loop", &[StrOrStop]),
+        0x2E => ("loop_se_start", &[Str]),
+        0x2F => ("loop_se_stop", &[StrOrStop]),
+        0x30 => ("loop_voice_start", &[Str]),
+        0x31 => ("loop_voice_stop", &[StrOrStop]),
         0x32 => ("sound_play", &[Str, Int]),
         0x34 => ("select", &[]),
         0x35 => ("wait", &[Int, Int]),

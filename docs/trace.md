@@ -61,4 +61,4 @@ One JSON document with one call per line:
 | engine opcode | the opcode's name from [vm.md](vm.md) (`image_load`, `commit`, `wait`, ...), then its stack arguments in order; strings are shown as text |
 | `op.<n>` | an engine opcode without a name, `n` in decimal; no arguments |
 
-A string argument whose index is outside the string table is written as the number itself; so is a message or name index outside its table, and a negative `se_loop` or `voice_loop` argument (stop).
+A string argument whose index is outside the string table is written as the number itself; so is a message or name index outside its table, and a negative `loop_se_stop` or `loop_voice_stop` argument (all).

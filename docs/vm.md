@@ -93,25 +93,25 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 | 0x29 | action_stop | i layer | Stops a layer's actions (negative: all). |
 | 0x2A | view | i mode, i time, i, i | Moves the view. |
 | 0x2B | flash | i r, i g, i b, i count | Flashes the screen. |
-| 0x2C | bgm_play | i fade, s file | |
+| 0x2C | bgm_play | i fade, s file | Fade in 0.1 s units. A leading `*` on the name plays it once. |
 | 0x2D | bgm_stop | i fade | |
-| 0x2E | se_play | s | |
-| 0x2F | se_loop | s, or negative to stop | |
-| 0x30 | voice_play | s | |
-| 0x31 | voice_loop | s, or negative to stop | |
-| 0x32 | sound_play | s, i | |
+| 0x2E | loop_se_start | s | Loops a sound effect until stopped; nothing happens if it already loops. |
+| 0x2F | loop_se_stop | s, or negative for all | |
+| 0x30 | loop_voice_start | s | Loops a background voice until stopped. |
+| 0x31 | loop_voice_stop | s, or negative for all | |
+| 0x32 | sound_play | s, i repeat | The one-shot sound effect. Repeat 0 plays once, n plays n more times, negative loops. Skipped while skipping. |
 | 0x34 | select | inline u32 | Shows the registered choices and waits. |
 | 0x35 | wait | i mode, i time | Mode 0 and 1: time × 100 ms; 2: until effects end; 3 and up: until something else ends it. |
 | 0x36 | scene_mark | inline label | Marks a scene as seen in `scene.dat`. |
 | 0x37 | system | s command | Runs a named engine command: `title`, `staffroll`, `custom map`, `auto save` and others, some with arguments in the text. |
 | 0x38 | label | inline label | The code reached a label. |
 | 0x39 | image_change | i layer, s file, i kind, i, i | General layer setup (侵蝕 and later). |
-| 0x3E | preload_voice | inline list of strings | |
+| 0x3E | preload_voice | inline list of strings | Skipped while skipping. |
 | 0x3F | attach | i layer, s | |
 | 0x40 | system2 | s | Another named command; not read yet. |
 | 0x41 | lua | s | Runs the string as Lua code. |
 
-The sound opcodes' split between sound effects and voice is guessed from which sound object each one uses.
+Message voices start from the message opcode (0x1D), not from a sound opcode. No sound opcode waits or leaves a value on the stack.
 
 ## Choices
 
