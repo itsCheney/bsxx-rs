@@ -2,6 +2,7 @@
 
 use bsxx_format::game::{self, GameFile, GameFiles};
 use bsxx_format::{bsa, bsg, script};
+use bsxx_trace::{Arg, Call, Producer, Trace};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -37,13 +38,35 @@ usage: bsxx-tool <command> ...
                                      every image and script in them
   files <dir|iso>                    list every file of the game with its size
   cat <dir|iso> <file>               write one file of the game to stdout
-  run <file> [max]                   run a script headless from its boot label,
+  run <file> [max] [--trace FILE]    run a script headless from its boot label,
                                      logging engine opcodes; stops at the first
-                                     choice, a quit, or after max engine opcodes";
+                                     choice, a quit, or after max engine opcodes;
+                                     --trace writes the calls as a trace
+  diff <expected> <actual> [options] compare two traces call by call; exit 1 if
+                                     they differ. Options: --ignore F,.. (tick,
+                                     script,pc,args,result) --only C,.. --skip
+                                     C,.. --from call[:arg] --window N --show N
+                                     --max N --leftovers --no-squash";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut a: Vec<&str> = args.iter().map(String::as_str).collect();
+    if a.first() == Some(&"diff") {
+        return diff_command(&a[1..]);
+    }
+    let mut trace = None;
+    if a.first() == Some(&"run") {
+        if let Some(i) = a.iter().position(|x| *x == "--trace") {
+            match a.get(i + 1) {
+                Some(f) => trace = Some(Path::new(*f)),
+                None => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+            a.drain(i..i + 2);
+        }
+    }
     let res = match a.as_slice() {
         ["ls", arc] => ls(Path::new(arc)),
         ["extract", arc, dir] => extract(Path::new(arc), Path::new(dir), ""),
@@ -55,9 +78,9 @@ fn main() -> ExitCode {
         ["check", dir] => check(Path::new(dir)),
         ["files", dir] => files(Path::new(dir)),
         ["cat", dir, file] => cat(Path::new(dir), file),
-        ["run", file] => run(Path::new(file), 100_000),
+        ["run", file] => run(Path::new(file), 100_000, trace),
         ["run", file, max] => match max.parse() {
-            Ok(m) => run(Path::new(file), m),
+            Ok(m) => run(Path::new(file), m, trace),
             Err(_) => {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
@@ -418,19 +441,92 @@ fn engine_args(vm: &bsxx_vm::Vm, args: &[bsxx_vm::opcodes::Arg]) -> String {
     out.join(", ")
 }
 
-fn run(file: &Path, max: usize) -> Res {
+/// The arguments of an engine opcode as trace values.
+fn trace_args(vm: &bsxx_vm::Vm, args: &[bsxx_vm::opcodes::Arg]) -> Vec<Arg> {
+    use bsxx_vm::opcodes::Arg as K;
+    args.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let v = vm.arg(i + 1).unwrap_or(0);
+            match a {
+                K::Int => Arg::Int(v.into()),
+                K::StrOrStop if v < 0 => Arg::Int(v.into()),
+                K::Str | K::StrOrStop => match vm.string(v) {
+                    Some(s) => Arg::Str(s),
+                    None => Arg::Int(v.into()),
+                },
+            }
+        })
+        .collect()
+}
+
+/// The trace call for something the VM handed back, after the fetch.
+fn trace_call(vm: &bsxx_vm::Vm, f: &bsxx_vm::Fetched) -> Call {
+    use bsxx_vm::{opcodes, Fetched};
+    let mut c = match f {
+        Fetched::Reset => Call::new("reset", vec![]),
+        Fetched::Quit => Call::new("quit", vec![]),
+        Fetched::Close => Call::new("close", vec![]),
+        Fetched::Label(n) => Call::new("label", vec![Arg::Int((*n).into())]),
+        Fetched::Message(m) => {
+            let sc = vm.script();
+            let mut args = vec![match sc.message(m.message as usize) {
+                Ok(t) => Arg::Str(t),
+                Err(_) => Arg::Int(m.message.into()),
+            }];
+            if m.kind >= 1 {
+                args.push(match usize::try_from(m.name).ok().map(|n| sc.name(n)) {
+                    Some(Ok(n)) => Arg::Str(n),
+                    _ => Arg::Int(m.name.into()),
+                });
+            }
+            Call::new("message", args)
+        }
+        Fetched::Engine { opcode, .. } => match opcodes::engine_opcode(*opcode) {
+            Some((name, args)) => Call::new(name, trace_args(vm, args)),
+            None => Call::new(&format!("op.{opcode}"), vec![]),
+        },
+    };
+    c.pc = Some(vm.pc as u64);
+    c
+}
+
+fn run(file: &Path, max: usize, trace: Option<&Path>) -> Res {
+    let mut calls = Vec::new();
+    let res = run_script(file, max, trace.is_some().then_some(&mut calls));
+    if let Some(path) = trace {
+        let t = Trace {
+            producer: Producer {
+                kind: "runtime".into(),
+                name: "bsxx-tool run".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+            },
+            game: None,
+            notes: vec![format!("run <script> {max}")],
+            calls,
+        };
+        fs::write(path, t.to_json())?;
+    }
+    res
+}
+
+fn run_script(file: &Path, max: usize, mut trace: Option<&mut Vec<Call>>) -> Res {
     use bsxx_vm::{opcodes, Fetched, Vm};
     let s = load_script(file)?;
     let mut vm = Vm::new(s)?;
     let mut engine = 0;
     while engine < max {
         let pc = vm.pc;
-        match vm.fetch() {
-            Ok(Fetched::Label(n)) => {
+        let fetched = vm.fetch()?;
+        if let Some(t) = trace.as_mut() {
+            t.push(trace_call(&vm, &fetched));
+        }
+        match fetched {
+            Fetched::Label(n) => {
                 out!("{pc:08x} label {}", vm.script().label_name(n as usize)?);
                 continue;
             }
-            Ok(Fetched::Message(m)) => {
+            Fetched::Message(m) => {
                 let name = if m.name >= 0 {
                     vm.script().name(m.name as usize)?
                 } else {
@@ -440,12 +536,12 @@ fn run(file: &Path, max: usize) -> Res {
                 let short: String = text.chars().take(12).collect();
                 out!("{pc:08x} message {} [{}] {}...", m.message, name, short);
             }
-            Ok(Fetched::Engine { opcode: 0x34, .. }) => {
+            Fetched::Engine { opcode: 0x34, .. } => {
                 out!("{pc:08x} select: {:?}", vm.choices);
                 out!("stopped at the first choice");
                 return Ok(());
             }
-            Ok(Fetched::Engine { opcode, operands }) => {
+            Fetched::Engine { opcode, operands } => {
                 let (name, args) = opcodes::engine_opcode(opcode).unwrap_or(("?", &[]));
                 let mut line = format!("{pc:08x} {name}({})", engine_args(&vm, args));
                 if !operands.is_empty() {
@@ -453,15 +549,68 @@ fn run(file: &Path, max: usize) -> Res {
                 }
                 out!("{line}");
             }
-            Ok(Fetched::Reset) => out!("{pc:08x} reset"),
-            Ok(Fetched::Quit | Fetched::Close) => {
+            Fetched::Reset => out!("{pc:08x} reset"),
+            Fetched::Quit | Fetched::Close => {
                 out!("{pc:08x} quit");
                 return Ok(());
             }
-            Err(e) => return Err(e.into()),
         }
         engine += 1;
     }
     out!("stopped after {max} engine opcodes");
     Ok(())
+}
+
+fn diff_command(a: &[&str]) -> ExitCode {
+    match diff_run(a) {
+        Ok(same) => {
+            if same {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        Err(e) => {
+            eprintln!("bsxx-tool: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn diff_run(a: &[&str]) -> std::result::Result<bool, Box<dyn std::error::Error>> {
+    use bsxx_trace::diff::{diff, Fields, Projection, Walk};
+    let (mut files, mut p, mut walk) = (Vec::new(), Projection::default(), Walk::default());
+    p.squash = true;
+    let list = |v: &str| -> Vec<String> {
+        v.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    let mut it = a.iter();
+    while let Some(&arg) = it.next() {
+        let mut value = || it.next().copied().ok_or(format!("{arg} needs a value"));
+        match arg {
+            "--ignore" => p.ignore = Fields::parse(value()?)?,
+            "--only" => p.only = list(value()?),
+            "--skip" => p.skip = list(value()?),
+            "--from" => p.from = Some(value()?.to_string()),
+            "--window" => walk.window = value()?.parse()?,
+            "--show" => walk.show = value()?.parse()?,
+            "--max" => walk.max = value()?.parse()?,
+            "--leftovers" => p.leftovers = true,
+            "--no-squash" => p.squash = false,
+            f if f.starts_with("--") => return Err(format!("unknown option {f}").into()),
+            f => files.push(f),
+        }
+    }
+    let [expected, actual] = files[..] else {
+        return Err("diff needs two trace files: <expected> <actual>".into());
+    };
+    let read = |f: &str| -> std::result::Result<Trace, Box<dyn std::error::Error>> {
+        Trace::from_json(&fs::read_to_string(f)?).map_err(|e| format!("{f}: {e}").into())
+    };
+    let report = diff(&read(expected)?.calls, &read(actual)?.calls, &p, walk);
+    outp!("{report}");
+    Ok(report.same())
 }

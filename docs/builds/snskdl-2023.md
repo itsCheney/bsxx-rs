@@ -14,3 +14,26 @@
 | Named commands (0x37) | 0x40FA70 |
 | Message (0x1D) | 0x410FB0 |
 | Image layer manager vtable | 0x57AD3C |
+| Probe point: fetch has returned, opcode in `eax`, VM in `ebx` | 0x40E5F2 |
+
+The VM object at the probe point (`ebx`), as the probe spec reads it:
+
+| Field | Offset |
+| --- | --- |
+| pc (from the code start, already past the instruction) | +0x08 |
+| sp | +0x0C |
+| stack (array of i32; argument n at `stack[sp+n]`) | +0x18 |
+| String constants: offsets (u32 per entry, in UTF-16 units), text block, count | +0x6C, +0x70, +0x74 |
+| Character names: offsets, block, count | +0x9C, +0xA0, +0xA4 |
+| Messages: offsets, block, count | +0xA8, +0xAC, +0xB0 |
+
+Fetch's out parameter, at `[esp+0x20]` at the probe point, points to the byte after the opcode (a message's kind, then its message and name indices).
+
+The program only starts when its launcher `boot.exe` started it, and does not start under a debugger, so the probe starts `boot.exe` and attaches once the game runs:
+
+```sh
+wine python.exe probe.py --via 'Z:\game\boot.exe' --exe 'Z:\game\snskdl.exe' --cwd 'Z:\game' \
+    --attach-after 4 --spec snskdl-2023.json --out original.json
+```
+
+Attaching after start-up misses the first calls of `boot` (the logo); compare with `--from`.

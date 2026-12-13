@@ -40,9 +40,10 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 | --- | --- |
 | `bsxx-format` | File formats. No platform code. |
 | `bsxx-vm` | Script VM. Engine opcodes are handed back to the caller. No platform code. |
-| `bsxx-tool` | Command line tool to inspect a game folder and run a script headless. |
+| `bsxx-trace` | Trace files and the trace diff, for comparing runs with the original program ([docs/trace.md](docs/trace.md)). |
+| `bsxx-tool` | Command line tool to inspect a game folder, run a script headless and compare traces. |
 
-The runtime, traces and the desktop player come next, in their own crates.
+The runtime and the desktop player come next, in their own crates.
 
 ## Rules for this project
 

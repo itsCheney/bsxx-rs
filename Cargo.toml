@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bsxx-format", "crates/bsxx-vm", "crates/bsxx-tool"]
+members = ["crates/bsxx-format", "crates/bsxx-vm", "crates/bsxx-tool", "crates/bsxx-trace"]
 
 [workspace.package]
 version = "0.1.0"

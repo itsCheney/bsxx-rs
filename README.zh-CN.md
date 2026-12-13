@@ -42,9 +42,10 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 | --- | --- |
 | `bsxx-format` | 文件格式。不含平台相关代码。 |
 | `bsxx-vm` | 脚本虚拟机。引擎指令交还给调用方处理。不含平台相关代码。 |
-| `bsxx-tool` | 查看游戏目录、无界面运行脚本的命令行工具。 |
+| `bsxx-trace` | trace 文件和 trace 比对，用于和原程序对拍（[docs/trace.md](docs/trace.md)）。 |
+| `bsxx-tool` | 查看游戏目录、无界面运行脚本、比对 trace 的命令行工具。 |
 
-运行时、trace 和桌面播放器之后会放在各自的 crate 里。
+运行时和桌面播放器之后会放在各自的 crate 里。
 
 ## 项目规则
 

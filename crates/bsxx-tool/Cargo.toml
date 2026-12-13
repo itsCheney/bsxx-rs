@@ -11,3 +11,4 @@ repository.workspace = true
 bsxx-format = { path = "../bsxx-format" }
 bsxx-vm = { path = "../bsxx-vm" }
 png = "0.17"
+bsxx-trace = { path = "../bsxx-trace" }
