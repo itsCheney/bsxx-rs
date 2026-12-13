@@ -57,6 +57,11 @@ pub struct Header {
     pub data_size: u32,
     /// `None` for an 8-bit picture without a palette.
     pub palette_offset: Option<usize>,
+    /// Blend mode the picture asks for (header byte 0x3F): 0 copy, 2 alpha,
+    /// 3 to 11 the other modes of the compositor.
+    pub blend_mode: u8,
+    /// Opacity of the picture: 0xFF minus header byte 0x3E.
+    pub opacity: u8,
 }
 
 impl Header {
@@ -101,6 +106,8 @@ impl Header {
                 0 => None,
                 v => Some(base + v as usize),
             },
+            blend_mode: u8_at(data, base + 0x3F, "blend mode")?,
+            opacity: 0xFF - u8_at(data, base + 0x3E, "opacity")?,
         })
     }
 }
@@ -113,6 +120,10 @@ pub struct Image {
     pub offset_x: i32,
     pub offset_y: i32,
     pub rgba: Vec<u8>,
+    /// See [`Header::blend_mode`].
+    pub blend_mode: u8,
+    /// See [`Header::opacity`].
+    pub opacity: u8,
 }
 
 /// Whether `data` is a graphics file or a composition.
@@ -259,6 +270,8 @@ pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
         offset_x: h.offset_x as i32,
         offset_y: h.offset_y as i32,
         rgba,
+        blend_mode: h.blend_mode,
+        opacity: h.opacity,
     })
 }
 
@@ -398,6 +411,20 @@ mod tests {
         assert_eq!(all.images[1].width, 2);
         let plain = decode_all(&b).unwrap();
         assert_eq!((plain.width, plain.height, plain.images.len()), (2, 1, 1));
+    }
+
+    #[test]
+    fn blend_mode_and_opacity() {
+        let mut data = header(1, 1, 0, 0, 4, &[1, 2, 3, 4]);
+        // Plain header: copy mode, fully opaque.
+        let img = decode(&data).unwrap();
+        assert_eq!((img.blend_mode, img.opacity), (0, 255));
+        data[0x3E] = 0x40;
+        data[0x3F] = 5;
+        let h = Header::parse_at(&data, 0).unwrap();
+        assert_eq!((h.blend_mode, h.opacity), (5, 0xBF));
+        let img = decode(&data).unwrap();
+        assert_eq!((img.blend_mode, img.opacity), (5, 0xBF));
     }
 
     #[test]

@@ -1,0 +1,622 @@
+//! Message text: layout, glyph rasterising and the text bitmap.
+//!
+//! Layout follows the original's fixed grid: every character advances by the
+//! font's `width`, lines are `height` apart, a line holds `line length` cells
+//! plus at most one hanging character from the `prohibited` set. Glyphs are
+//! made the way the original makes them: a one-bit picture at four times the
+//! size, box-filtered down by 4 x 4 into 17 alpha levels.
+
+use ab_glyph::{point, Font, FontVec, PxScale};
+
+/// How text is laid out.
+#[derive(Debug, Clone)]
+pub struct Style {
+    pub width: i32,
+    pub height: i32,
+    pub line_length: i32,
+    pub prohibited: Vec<char>,
+}
+
+/// The characters of the `prohibited` setting; `$` and a digit stand for a
+/// private-use character.
+pub fn prohibited_set(s: &str) -> Vec<char> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cs.len() {
+        if cs[i] == '$' && i + 1 < cs.len() && cs[i + 1].is_ascii_digit() {
+            let d = cs[i + 1] as u32 - '0' as u32;
+            out.push(char::from_u32(0xE000 | d).unwrap_or('$'));
+            i += 2;
+        } else {
+            out.push(cs[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// One character with its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub ch: char,
+    /// Pen position in pixels, relative to the text origin.
+    pub x: i32,
+    pub y: i32,
+    pub scale: f32,
+    pub color: [u8; 3],
+}
+
+/// Laid-out text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    pub glyphs: Vec<Placed>,
+    /// Constructs that were parsed and ignored, once each.
+    pub reports: Vec<String>,
+}
+
+fn hex_pair(s: &[char], at: usize) -> u8 {
+    let d = |i: usize| s.get(i).and_then(|c| c.to_digit(16)).unwrap_or(0) as u8;
+    d(at) * 16 + d(at + 1)
+}
+
+/// Lays text out. `base` is the colour the text starts with.
+pub fn layout(text: &str, style: &Style, base: [u8; 3]) -> Layout {
+    let cs: Vec<char> = text.chars().collect();
+    let mut out = Layout::default();
+    let (mut pen_x, mut pen_y, mut col) = (0.0f64, 0.0f64, 0.0f64);
+    let mut scale = 1.0f64;
+    let mut color = base;
+    let mut stack: Vec<[u8; 3]> = Vec::new();
+    let line_break = |pen_x: &mut f64, pen_y: &mut f64, col: &mut f64, scale: f64| {
+        *pen_y += style.height as f64 * scale;
+        *pen_x = 0.0;
+        *col = 0.0;
+    };
+    let note = |out: &mut Layout, s: String| {
+        if !out.reports.contains(&s) {
+            out.reports.push(s);
+        }
+    };
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c == '\\' {
+            match cs.get(i + 1) {
+                Some('n') => line_break(&mut pen_x, &mut pen_y, &mut col, scale),
+                Some('b') => scale = 1.5,
+                Some('s') => scale = 0.75,
+                Some('m') => scale = 1.0,
+                Some('r') => color = base,
+                // Any other escape is consumed and ignored.
+                _ => {}
+            }
+            i += 2;
+            continue;
+        }
+        if c == '<' {
+            if let Some(len) = cs[i + 1..].iter().position(|&x| x == '>') {
+                let inner = &cs[i + 1..i + 1 + len];
+                i += len + 2;
+                let s: String = inner.iter().collect();
+                let s = s.trim_start_matches([' ', '\t']);
+                let closing = s.starts_with('/');
+                let s = s.trim_start_matches('/').trim_start_matches([' ', '\t']);
+                let mut toks = s.split([' ', '\t', ',']).filter(|t| !t.is_empty());
+                let name = toks.next().unwrap_or("");
+                match (name, closing) {
+                    ("color", true) => color = stack.pop().unwrap_or(base),
+                    ("color", false) => {
+                        stack.push(color);
+                        let hex: Vec<char> = toks.next().unwrap_or("").chars().collect();
+                        color = [hex_pair(&hex, 0), hex_pair(&hex, 2), hex_pair(&hex, 4)];
+                    }
+                    ("flash" | "img", _) => {
+                        note(&mut out, format!("text tag <{name}> is not done"))
+                    }
+                    _ => note(&mut out, format!("text tag <{name}> ignored")),
+                }
+                continue;
+            }
+        }
+        out.glyphs.push(Placed {
+            ch: c,
+            x: pen_x as i32,
+            y: pen_y as i32,
+            scale: scale as f32,
+            color,
+        });
+        pen_x += style.width as f64 * scale;
+        col += scale;
+        i += 1;
+        let cells = col as i32;
+        if cells >= style.line_length {
+            let hangs = cells < style.line_length + 1
+                && cs.get(i).is_some_and(|n| style.prohibited.contains(n));
+            if !hangs {
+                line_break(&mut pen_x, &mut pen_y, &mut col, scale);
+            }
+        }
+    }
+    out
+}
+
+/// Moves each line so that its anchor (x = 0) is at the left, centre or
+/// right of the line (0, 1, 2).
+pub fn align_lines(l: &mut Layout, style: &Style, align: i32) {
+    if align == 0 {
+        return;
+    }
+    let mut start = 0;
+    while start < l.glyphs.len() {
+        let y = l.glyphs[start].y;
+        let end = l.glyphs[start..]
+            .iter()
+            .position(|g| g.y != y)
+            .map_or(l.glyphs.len(), |p| start + p);
+        let last = &l.glyphs[end - 1];
+        let w = last.x + (style.width as f32 * last.scale) as i32 - l.glyphs[start].x;
+        let shift = if align == 1 { w / 2 } else { w };
+        for g in &mut l.glyphs[start..end] {
+            g.x -= shift;
+        }
+        start = end;
+    }
+}
+
+/// An RGBA bitmap with straight alpha, rows top-down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bitmap {
+    pub w: i32,
+    pub h: i32,
+    pub rgba: Vec<u8>,
+}
+
+impl Bitmap {
+    pub fn new(w: i32, h: i32) -> Bitmap {
+        let (w, h) = (w.max(0), h.max(0));
+        Bitmap {
+            w,
+            h,
+            rgba: vec![0; w as usize * h as usize * 4],
+        }
+    }
+
+    fn at(&self, x: i32, y: i32) -> Option<usize> {
+        ((0..self.w).contains(&x) && (0..self.h).contains(&y))
+            .then(|| (y as usize * self.w as usize + x as usize) * 4)
+    }
+
+    pub fn pixel(&self, x: i32, y: i32) -> [u8; 4] {
+        match self.at(x, y) {
+            Some(o) => [
+                self.rgba[o],
+                self.rgba[o + 1],
+                self.rgba[o + 2],
+                self.rgba[o + 3],
+            ],
+            None => [0; 4],
+        }
+    }
+
+    fn or_alpha(&mut self, x: i32, y: i32, a: u8) {
+        if let Some(o) = self.at(x, y) {
+            self.rgba[o + 3] |= a;
+        }
+    }
+
+    /// Multiplies the colour of every pixel by `tint`; alpha is kept.
+    pub fn tint(&mut self, tint: [u8; 3]) {
+        for p in self.rgba.chunks_exact_mut(4) {
+            for c in 0..3 {
+                p[c] = (p[c] as u32 * tint[c] as u32 / 255) as u8;
+            }
+        }
+    }
+}
+
+/// The alpha picture of one glyph and where it goes relative to the pen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlyphAlpha {
+    pub dx: i32,
+    pub dy: i32,
+    pub w: usize,
+    pub h: usize,
+    pub a: Vec<u8>,
+}
+
+/// Box filter from a one-bit picture at four times the size: each output
+/// pixel counts the set bits n of its 4 x 4 block and gets `n * 255 >> 4`.
+pub fn box_filter(mask: &[bool], w: usize, h: usize) -> (usize, usize, Vec<u8>) {
+    let (bw, bh) = (w.div_ceil(4), h.div_ceil(4));
+    let mut out = vec![0u8; bw * bh];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let mut n = 0u32;
+            for y in by * 4..(by * 4 + 4).min(h) {
+                for x in bx * 4..(bx * 4 + 4).min(w) {
+                    n += mask[y * w + x] as u32;
+                }
+            }
+            out[by * bw + bx] = ((n * 255) >> 4) as u8;
+        }
+    }
+    (bw, bh, out)
+}
+
+/// The fonts: the main face, if the caller has one, and the game's own font
+/// file with the private-use characters.
+#[derive(Default)]
+pub struct Fonts {
+    main: Option<FontVec>,
+    eudc: Option<FontVec>,
+}
+
+impl std::fmt::Debug for Fonts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Fonts {{ main: {}, eudc: {} }}",
+            self.main.is_some(),
+            self.eudc.is_some()
+        )
+    }
+}
+
+fn has(f: &FontVec, ch: char) -> bool {
+    f.glyph_id(ch).0 != 0
+}
+
+impl Fonts {
+    pub fn new(main: Option<Vec<u8>>, eudc: Option<Vec<u8>>) -> Fonts {
+        Fonts {
+            main: main.and_then(|d| FontVec::try_from_vec(d).ok()),
+            eudc: eudc.and_then(|d| FontVec::try_from_vec(d).ok()),
+        }
+    }
+
+    pub fn has_main(&self) -> bool {
+        self.main.is_some()
+    }
+
+    /// The font and character to draw for `ch`; none when it is not drawn.
+    fn pick(&self, ch: char) -> Option<(&FontVec, char)> {
+        let c = ch as u32;
+        let eudc = self.eudc.as_ref();
+        if (0xE040..=0xE0FF).contains(&c) {
+            let shifted = char::from_u32(c + 0x5000)?;
+            let f = eudc?;
+            // Guess: if the file has no glyph at the shifted code point, the
+            // private-use code point itself is tried.
+            return if has(f, shifted) {
+                Some((f, shifted))
+            } else if has(f, ch) {
+                Some((f, ch))
+            } else {
+                None
+            };
+        }
+        if (0xE000..=0xE004).contains(&c) {
+            // Guess: the engine maps these through a table of its own; the
+            // code point is looked up in the file directly.
+            return eudc.filter(|f| has(f, ch)).map(|f| (f, ch));
+        }
+        if (0xE000..=0xF8FF).contains(&c) {
+            return None;
+        }
+        self.main
+            .iter()
+            .chain(eudc)
+            .find(|f| has(f, ch))
+            .map(|f| (f, ch))
+    }
+
+    /// Rasterises one character for a font of `px` pixels at `scale`.
+    pub fn glyph(&self, ch: char, px: i32, scale: f32) -> Option<GlyphAlpha> {
+        let (font, ch) = self.pick(ch)?;
+        let upem = font.units_per_em().unwrap_or(1000.0);
+        let em = px as f32 * 4.0 * scale;
+        let s = PxScale::from(em * font.height_unscaled() / upem);
+        let g = font
+            .glyph_id(ch)
+            .with_scale_and_position(s, point(0.0, 0.0));
+        let og = font.outline_glyph(g)?;
+        let b = og.px_bounds();
+        let (bx, top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
+        let (mw, mh) = (
+            (b.max.x - b.min.x).ceil() as usize,
+            (b.max.y - b.min.y).ceil() as usize,
+        );
+        if mw == 0 || mh == 0 {
+            return None;
+        }
+        let mut mask = vec![false; mw * mh];
+        og.draw(|x, y, c| {
+            if c >= 0.5 && (x as usize) < mw && (y as usize) < mh {
+                mask[y as usize * mw + x as usize] = true;
+            }
+        });
+        let (w, h, a) = box_filter(&mask, mw, mh);
+        // Ascent of the font at its normal size; the grid is anchored at the
+        // top-left of the glyph's own bitmap.
+        let ascent = (font.ascent_unscaled() * px as f32 / upem).round();
+        let dx = 2 + bx.div_euclid(4);
+        let dy = 2 + (ascent * scale + top as f32 / 4.0).floor() as i32;
+        Some(GlyphAlpha { dx, dy, w, h, a })
+    }
+}
+
+/// Puts one glyph's alpha picture into the bitmap with its top-left at
+/// (x, y), with the outline and shadow of the original.
+///
+/// With `edge`, a glyph pixel becomes the colour darkened by its alpha with
+/// alpha 255, and the eight neighbours of each glyph pixel get its alpha ORed
+/// into theirs (colour untouched, so black unless a glyph pixel). The shadow
+/// ORs the alpha into the pixel `shadow` down and right. Without `edge` the
+/// pixel is the straight colour and alpha.
+pub fn put_glyph(
+    bmp: &mut Bitmap,
+    g: &GlyphAlpha,
+    x: i32,
+    y: i32,
+    color: [u8; 3],
+    edge: bool,
+    shadow: i32,
+) {
+    for j in 0..g.h as i32 {
+        for i in 0..g.w as i32 {
+            let a = g.a[j as usize * g.w + i as usize];
+            if a == 0 {
+                continue;
+            }
+            let (px, py) = (x + i, y + j);
+            if let Some(o) = bmp.at(px, py) {
+                if edge {
+                    for (d, &c) in bmp.rgba[o..o + 3].iter_mut().zip(&color) {
+                        *d = (c as u32 * a as u32 / 255) as u8;
+                    }
+                    bmp.rgba[o + 3] = 255;
+                } else {
+                    bmp.rgba[o..o + 3].copy_from_slice(&color);
+                    bmp.rgba[o + 3] = a;
+                }
+            }
+            if edge {
+                for (dx, dy) in [
+                    (-1, -1),
+                    (0, -1),
+                    (1, -1),
+                    (-1, 0),
+                    (1, 0),
+                    (-1, 1),
+                    (0, 1),
+                    (1, 1),
+                ] {
+                    bmp.or_alpha(px + dx, py + dy, a);
+                }
+            }
+            if shadow != 0 {
+                bmp.or_alpha(px + shadow, py + shadow, a);
+            }
+        }
+    }
+}
+
+/// Draws laid-out glyphs into a bitmap; `origin` is where the text starts.
+pub fn draw_glyphs(
+    bmp: &mut Bitmap,
+    fonts: &Fonts,
+    glyphs: &[Placed],
+    origin: (i32, i32),
+    px: i32,
+    edge: bool,
+    shadow: i32,
+) {
+    for p in glyphs {
+        if let Some(g) = fonts.glyph(p.ch, px, p.scale) {
+            put_glyph(
+                bmp,
+                &g,
+                origin.0 + p.x + g.dx,
+                origin.1 + p.y + g.dy,
+                p.color,
+                edge,
+                shadow,
+            );
+        }
+    }
+}
+
+/// Font height in pixels for a point size.
+pub fn pixel_size(points: i32) -> i32 {
+    // Rounded like a multiply-then-divide with rounding.
+    (points * 96 + 36) / 72
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn style(l: i32) -> Style {
+        Style {
+            width: 10,
+            height: 12,
+            line_length: l,
+            prohibited: prohibited_set("、。$1"),
+        }
+    }
+
+    fn lay(t: &str, l: i32) -> Layout {
+        layout(t, &style(l), [255; 3])
+    }
+
+    fn pos(l: &Layout) -> Vec<(char, i32, i32)> {
+        l.glyphs.iter().map(|g| (g.ch, g.x, g.y)).collect()
+    }
+
+    #[test]
+    fn wraps_at_line_length() {
+        let l = lay("abcde", 3);
+        assert_eq!(
+            pos(&l),
+            [
+                ('a', 0, 0),
+                ('b', 10, 0),
+                ('c', 20, 0),
+                ('d', 0, 12),
+                ('e', 10, 12)
+            ]
+        );
+    }
+
+    #[test]
+    fn one_prohibited_char_hangs() {
+        let l = lay("abc。d", 3);
+        assert_eq!(pos(&l)[3], ('。', 30, 0));
+        // The hanging char fills cell L+1, so the next one starts a line.
+        assert_eq!(pos(&l)[4], ('d', 0, 12));
+        // Two in a row: only the first hangs.
+        let l = lay("abc。。d", 3);
+        assert_eq!(pos(&l)[3], ('。', 30, 0));
+        assert_eq!(pos(&l)[4], ('。', 0, 12));
+    }
+
+    #[test]
+    fn private_use_digit_in_set() {
+        assert_eq!(prohibited_set("a$1"), ['a', '\u{E001}']);
+        let l = lay("abc\u{E001}d", 3);
+        assert_eq!(pos(&l)[3].1, 30);
+    }
+
+    #[test]
+    fn escapes_newline_scale_and_unknown() {
+        let l = lay("a\\nb\\xc", 25);
+        assert_eq!(pos(&l), [('a', 0, 0), ('b', 0, 12), ('c', 10, 12)]);
+        let l = lay("\\ba\\sb\\mc", 25);
+        let g = &l.glyphs;
+        assert_eq!((g[0].scale, g[1].scale, g[2].scale), (1.5, 0.75, 1.0));
+        // Advances follow the scale.
+        assert_eq!((g[1].x, g[2].x), (15, 22));
+        // A line break uses the current scale.
+        let l = lay("\\ba\\nb", 25);
+        assert_eq!(l.glyphs[1].y, 18);
+    }
+
+    #[test]
+    fn full_line_before_newline_escape_does_not_break_twice() {
+        // The backslash is not in a set made of the cfg text of the game, so
+        // add it as the game's `prohibited` value does.
+        let mut st = style(3);
+        st.prohibited.push('\\');
+        let l = layout("abc\\nd", &st, [255; 3]);
+        assert_eq!(pos(&l)[3], ('d', 0, 12));
+    }
+
+    #[test]
+    fn colour_tags_stack_and_reset() {
+        let l = lay("<color ff0000>a<color 00FF00>b</color>c</color>d\\r", 25);
+        let c: Vec<[u8; 3]> = l.glyphs.iter().map(|g| g.color).collect();
+        assert_eq!(c, [[255, 0, 0], [0, 255, 0], [255, 0, 0], [255, 255, 255]]);
+        let l = lay("<color 0000ff>a\\rb", 25);
+        assert_eq!(l.glyphs[1].color, [255; 3]);
+        // A close with nothing to pop goes back to the base colour.
+        let l = lay("</color>a", 25);
+        assert_eq!(l.glyphs[0].color, [255; 3]);
+    }
+
+    #[test]
+    fn other_tags_are_reported_and_take_no_space() {
+        let l = lay("a<flash ff0000 2>b<foo x>c<", 25);
+        assert_eq!(l.glyphs.iter().map(|g| g.ch).collect::<String>(), "abc<");
+        assert_eq!(l.glyphs[1].x, 10);
+        assert_eq!(l.reports.len(), 2);
+    }
+
+    #[test]
+    fn alignment_shifts_lines() {
+        let st = style(25);
+        let mut l = layout("ab\\ncde", &st, [255; 3]);
+        align_lines(&mut l, &st, 1);
+        assert_eq!(l.glyphs[0].x, -10);
+        assert_eq!(l.glyphs[2].x, -15);
+        let mut l = layout("ab", &st, [255; 3]);
+        align_lines(&mut l, &st, 2);
+        assert_eq!(l.glyphs[1].x, -10);
+    }
+
+    #[test]
+    fn box_filter_levels() {
+        // Full block, empty block, 4 of 16 bits, and a partial edge block.
+        let (w, h) = (8, 4);
+        let mut m = vec![false; w * h];
+        for y in 0..4 {
+            for x in 0..4 {
+                m[y * w + x] = true;
+            }
+        }
+        m[4] = true;
+        m[5] = true;
+        m[w + 4] = true;
+        m[w + 5] = true;
+        let (bw, bh, a) = box_filter(&m, w, h);
+        assert_eq!((bw, bh), (2, 1));
+        assert_eq!(a, [255, 63]);
+        let (bw, _, a) = box_filter(&[true; 5], 5, 1);
+        assert_eq!(bw, 2);
+        assert_eq!(a, [63, 15]);
+    }
+
+    #[test]
+    fn edge_ors_alpha_into_neighbours() {
+        let g = GlyphAlpha {
+            dx: 0,
+            dy: 0,
+            w: 1,
+            h: 1,
+            a: vec![128],
+        };
+        let mut b = Bitmap::new(5, 5);
+        put_glyph(&mut b, &g, 2, 2, [200, 100, 50], true, 0);
+        // The glyph pixel: colour scaled by alpha, alpha forced to 255.
+        assert_eq!(b.pixel(2, 2), [100, 50, 25, 255]);
+        // The ring: black, alpha of the glyph pixel.
+        assert_eq!(b.pixel(1, 1), [0, 0, 0, 128]);
+        assert_eq!(b.pixel(3, 2), [0, 0, 0, 128]);
+        assert_eq!(b.pixel(0, 0), [0; 4]);
+        assert_eq!(b.pixel(4, 4), [0; 4]);
+        // A second glyph beside it ORs into the ring.
+        put_glyph(&mut b, &g, 4, 2, [255, 255, 255], true, 0);
+        assert_eq!(b.pixel(3, 2)[3], 128);
+        assert_eq!(b.pixel(3, 1)[3], 128);
+    }
+
+    #[test]
+    fn shadow_goes_down_right_and_plain_mode_is_straight() {
+        let g = GlyphAlpha {
+            dx: 0,
+            dy: 0,
+            w: 1,
+            h: 1,
+            a: vec![100],
+        };
+        let mut b = Bitmap::new(6, 6);
+        put_glyph(&mut b, &g, 1, 1, [9, 8, 7], false, 2);
+        assert_eq!(b.pixel(1, 1), [9, 8, 7, 100]);
+        assert_eq!(b.pixel(3, 3), [0, 0, 0, 100]);
+        assert_eq!(b.pixel(2, 2), [0; 4]);
+    }
+
+    #[test]
+    fn tint_multiplies_colour() {
+        let mut b = Bitmap::new(1, 1);
+        b.rgba = vec![255, 128, 0, 77];
+        b.tint([255, 136, 34]);
+        assert_eq!(b.pixel(0, 0), [255, 68, 0, 77]);
+    }
+
+    #[test]
+    fn pixel_size_follows_96_over_72() {
+        assert_eq!(pixel_size(17), 23);
+        assert_eq!(pixel_size(12), 16);
+    }
+}

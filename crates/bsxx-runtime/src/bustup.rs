@@ -20,6 +20,7 @@
 
 use crate::compose::{blit_part, Canvas};
 use crate::picture::{Assets, Part, Picture, BLEND_COPY, BLEND_KEY};
+use std::rc::Rc;
 
 /// Settings that change how a character picture is built.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,23 +111,94 @@ fn first_found(assets: &mut dyn Assets, stems: &[String]) -> Option<(String, Pic
         .find_map(|s| assets.picture(s).map(|p| (s.clone(), p)))
 }
 
-/// The first row band of an eye strip: a part cut into `frames` equal
-/// pieces, keeping frame 0 (the top piece; in the game's data the top piece
-/// is the one with open eyes).
-fn first_eye_frame(part: &Part, frames: u32) -> Part {
+/// One row band of an eye strip: a part cut into `frames` equal pieces,
+/// keeping piece `frame` (0 is the top piece; in the game's data the top
+/// piece is the one with open eyes).
+fn eye_frame(part: &Part, frames: u32, frame: u32) -> Part {
     if frames < 2 || part.height < frames {
         return part.clone();
     }
     let h = part.height / frames;
+    let from = (frame.min(frames - 1) * h) as usize * part.width as usize * 4;
+    let len = h as usize * part.width as usize * 4;
     Part {
         height: h,
-        rgba: part.rgba[..(h as usize * part.width as usize * 4)].to_vec(),
+        rgba: part.rgba[from..from + len].to_vec(),
         ..part.clone()
     }
 }
 
-/// Builds the character picture of `name`; `None` when no body is found.
-pub fn load_bustup(assets: &mut dyn Assets, name: &str, opts: &Options) -> Option<Picture> {
+/// The pieces of a character picture, ready to be drawn with any frame of
+/// the eye strip.
+#[derive(Debug, Clone)]
+pub struct Bustup {
+    /// Pieces in drawing order, with the mode each is drawn in. The flag
+    /// marks the eye strip.
+    pieces: Vec<(Part, bool)>,
+    /// Pieces the eye strip is cut into.
+    eye_frames: u32,
+    /// Canvas of the body.
+    body_size: (u32, u32),
+}
+
+impl Bustup {
+    /// Frames of the eye strip; 1 when the face has none.
+    pub fn frames(&self) -> u32 {
+        if self.pieces.iter().any(|p| p.1) {
+            self.eye_frames
+        } else {
+            1
+        }
+    }
+
+    /// The picture with eye frame `frame`.
+    pub fn render(&self, frame: u32) -> Picture {
+        let pieces: Vec<Part> = self
+            .pieces
+            .iter()
+            .map(|(p, strip)| {
+                if *strip {
+                    eye_frame(p, self.eye_frames, frame)
+                } else {
+                    p.clone()
+                }
+            })
+            .collect();
+        // The surface covers the body's canvas and everything drawn outside
+        // it (Guess: a plain body keeps its own offset, so the face, placed
+        // against the layer origin, still fits).
+        let (mut x0, mut y0) = (0i32, 0i32);
+        let (mut x1, mut y1) = (self.body_size.0 as i32, self.body_size.1 as i32);
+        for p in &pieces {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x.saturating_add(p.width as i32));
+            y1 = y1.max(p.y.saturating_add(p.height as i32));
+        }
+        let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+        let mut canvas = Canvas::new(w, h);
+        for p in &pieces {
+            blit_part(&mut canvas, p, p.x - x0, p.y - y0, 255);
+        }
+        Picture {
+            width: w,
+            height: h,
+            parts: vec![Part {
+                x: x0,
+                y: y0,
+                width: w,
+                height: h,
+                rgba: canvas.rgba,
+                blend: crate::picture::BLEND_ALPHA,
+                opacity: 255,
+            }],
+        }
+    }
+}
+
+/// Collects the parts of the character picture `name`; `None` when no body
+/// is found.
+pub fn build_bustup(assets: &mut dyn Assets, name: &str, opts: &Options) -> Option<Bustup> {
     let (body_stem, body) = first_found(assets, &body_stems(name, opts.outfit_stages))?;
     let hair = if opts.hair && !opts.hair_suffix.is_empty() {
         assets.picture(&format!("{body_stem}{}", opts.hair_suffix))
@@ -135,54 +207,125 @@ pub fn load_bustup(assets: &mut dyn Assets, name: &str, opts: &Options) -> Optio
     };
     let face = first_found(assets, &face_stems(name, &body_stem)).map(|(_, p)| p);
 
-    // Pieces in drawing order with the mode each is drawn in. Body: copied.
-    // Hair: colour key. Face: each part in its own mode.
-    let mut pieces: Vec<Part> = Vec::new();
-    pieces.extend(body.parts.iter().map(|p| Part {
-        blend: BLEND_COPY,
-        ..p.clone()
+    // Body: copied. Hair: colour key. Face: each part in its own mode.
+    let mut pieces: Vec<(Part, bool)> = Vec::new();
+    pieces.extend(body.parts.iter().map(|p| {
+        (
+            Part {
+                blend: BLEND_COPY,
+                ..p.clone()
+            },
+            false,
+        )
     }));
     if let Some(hair) = hair {
-        pieces.extend(hair.parts.iter().map(|p| Part {
-            blend: BLEND_KEY,
-            ..p.clone()
+        pieces.extend(hair.parts.iter().map(|p| {
+            (
+                Part {
+                    blend: BLEND_KEY,
+                    ..p.clone()
+                },
+                false,
+            )
         }));
     }
     if let Some(face) = face {
         for (i, p) in face.parts.iter().enumerate() {
-            pieces.push(if i == 1 {
-                first_eye_frame(p, opts.eye_frames)
-            } else {
-                p.clone()
-            });
+            let strip = i == 1 && opts.eye_frames >= 2 && p.height >= opts.eye_frames;
+            pieces.push((p.clone(), strip));
         }
     }
-    // The surface covers the body's canvas and everything drawn outside it
-    // (Guess: a plain body keeps its own offset, so the face, placed
-    // against the layer origin, still fits).
-    let (mut x0, mut y0) = (0i32, 0i32);
-    let (mut x1, mut y1) = (body.width as i32, body.height as i32);
-    for p in &pieces {
-        x0 = x0.min(p.x);
-        y0 = y0.min(p.y);
-        x1 = x1.max(p.x.saturating_add(p.width as i32));
-        y1 = y1.max(p.y.saturating_add(p.height as i32));
-    }
-    let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
-    let mut canvas = Canvas::new(w, h);
-    for p in &pieces {
-        blit_part(&mut canvas, p, p.x - x0, p.y - y0, 255);
-    }
-    Some(Picture {
-        width: w,
-        height: h,
-        parts: vec![Part {
-            x: x0,
-            y: y0,
-            width: w,
-            height: h,
-            rgba: canvas.rgba,
-            blend: crate::picture::BLEND_ALPHA,
-        }],
+    Some(Bustup {
+        pieces,
+        eye_frames: opts.eye_frames,
+        body_size: (body.width, body.height),
     })
+}
+
+/// Builds the character picture of `name` with the first eye frame; `None`
+/// when no body is found.
+pub fn load_bustup(assets: &mut dyn Assets, name: &str, opts: &Options) -> Option<Picture> {
+    build_bustup(assets, name, opts).map(|b| b.render(0))
+}
+
+/// The C runtime's `rand()` of the original: a linear congruential generator
+/// with 15-bit results, started from seed 1.
+#[derive(Debug, Clone)]
+pub struct CrtRand {
+    state: u32,
+}
+
+impl Default for CrtRand {
+    fn default() -> CrtRand {
+        CrtRand { state: 1 }
+    }
+}
+
+impl CrtRand {
+    /// A value from 0 to 32767.
+    pub fn draw(&mut self) -> u32 {
+        self.state = self.state.wrapping_mul(214013).wrapping_add(2531011);
+        (self.state >> 16) & 0x7FFF
+    }
+
+    fn unit(&mut self) -> f64 {
+        self.draw() as f64 / 32767.0
+    }
+
+    /// How long the eyes stay open, in ms: two draws, the first picks the
+    /// range (mostly short, 200 to 1000; sometimes 4000 to 6000), the second
+    /// the point in it.
+    pub fn open_wait_ms(&mut self) -> f64 {
+        let (r1, r2) = (self.unit(), self.unit());
+        if r1 < 0.8 {
+            r2 * 800.0 + 200.0
+        } else {
+            r2 * 2000.0 + 4000.0
+        }
+    }
+}
+
+/// Time of one eye frame in ms (bsxx.cfg `eye anime interval`; 30 in the
+/// game checked).
+pub const EYE_STEP_MS: f64 = 30.0;
+
+/// The eye blink of one character picture. Runs on the virtual clock.
+#[derive(Debug, Clone)]
+pub struct Blink {
+    pub set: Rc<Bustup>,
+    /// Current eye frame.
+    pub frame: u32,
+    last_ms: f64,
+    interval_ms: f64,
+}
+
+impl Blink {
+    /// Starts with the eyes open. Guess: the first wait is drawn like any
+    /// other open-eye wait.
+    pub fn new(set: Rc<Bustup>, now_ms: u64, rng: &mut CrtRand) -> Blink {
+        Blink {
+            set,
+            frame: 0,
+            last_ms: now_ms as f64,
+            interval_ms: rng.open_wait_ms(),
+        }
+    }
+
+    /// Moves to `now_ms`; returns whether the eye frame changed. A step
+    /// happens when more than the interval has passed since the last one.
+    pub fn step(&mut self, now_ms: u64, rng: &mut CrtRand) -> bool {
+        let frames = self.set.frames();
+        let before = self.frame;
+        while now_ms as f64 - self.last_ms > self.interval_ms {
+            self.last_ms += self.interval_ms;
+            self.frame += 1;
+            if self.frame >= frames {
+                self.frame = 0;
+                self.interval_ms = rng.open_wait_ms();
+            } else {
+                self.interval_ms = EYE_STEP_MS;
+            }
+        }
+        self.frame != before
+    }
 }

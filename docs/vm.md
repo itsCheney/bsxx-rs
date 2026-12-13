@@ -28,6 +28,8 @@ The engine of 2022 and later builds also runs Lua 5.2: `boot.lua` from `embed.bs
 | Current label | | Set by every label mark. |
 | Choices | | Registered by 0x33, shown by 0x34. |
 
+The entries right after the header (count at header 0x28) are 8 bytes each: a u16 register id, a u16 kind (0x102 `@` variable, 0x103 `#` variable) and a u32 index. They map register ids to variables; the engine looks one up by id when it needs to write a value into the script (only register 1000, the choice value, so far). In 侵蝕 id 1000 is `#` variable 4. (Read)
+
 All values are 32-bit signed integers; arithmetic wraps, comparisons and division are signed. Strings are passed as indices into the string constants (table 1). (Read)
 
 Engine opcodes take their arguments from the stack slots just above the stack pointer: argument 1 is slot `sp + 1`, argument 2 is `sp + 2`, and so on. Scripts fill them with moves to kind 0x104 operands right before the opcode. No engine opcode returns a value. (Read, Scripts)
@@ -115,11 +117,9 @@ Message voices start from the message opcode (0x1D), not from a sound opcode. No
 
 ## Choices
 
-0x33 registers a choice: its number, a target, and the message index of its text (third operand). Argument 1 says what the target is: a label (0 and up), the value in argument 2 (-1), or the target as given (-2). 0x34 then shows the list. How the picked choice comes back into the VM is not read yet; the headless runner stops at the first choice. (Read, Scripts)
+0x33 registers a choice: its number, a target, and the message index of its text (third operand). Argument 1 says what the target is: a label (0 and up), the value in argument 2 (-1), or the target as given (-2). 0x34 then shows the list. A picked choice whose argument 1 is a label jumps there. Otherwise (argument 1 negative) its target value is written into the variable that the script's header table lists for register 1000, and the script goes on; a script without that entry drops the value. The pick is also counted in a byte per choice that stops at 255. (Read)
 
 ## Not known yet
 
 - What a few `system` commands do (`sync`, `color adjustment`, the scene table); see [engine.md](engine.md) for the list.
-- How a picked choice resumes the script.
-- The entries right after the script header (header 0x28).
 - Float variables and how they turn into integers.

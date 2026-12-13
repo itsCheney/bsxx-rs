@@ -48,12 +48,14 @@ usage: bsxx-tool <command> ...
                                      logging engine opcodes; stops at the first
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
-  snap <dir|iso> [options] -o out.png
+  snap <dir|iso> [options] [--font file] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
                                      milliseconds to run at the end, 0) --size WxH
-                                     (800x600) --trace FILE
+                                     (800x600) --trace FILE; --font FILE is the
+                                     font that draws the message text (a system
+                                     Japanese font is looked for otherwise)
   diff <expected> <actual> [options] compare two traces call by call; exit 1 if
                                      they differ. Options: --ignore F,.. (tick,
                                      script,pc,args,result) --only C,.. --skip
@@ -683,10 +685,24 @@ fn event_line(e: &bsxx_runtime::session::Event) -> String {
     }
 }
 
+/// A Japanese font of the system for the message text, if one is found.
+/// The game names a face of the system that is not part of its files.
+fn system_font() -> Option<Vec<u8>> {
+    const PATHS: [&str; 6] = [
+        "C:\\Windows\\Fonts\\msmincho.ttc",
+        "C:\\Windows\\Fonts\\msgothic.ttc",
+        "/usr/share/fonts/opentype/ipafont-mincho/ipam.ttf",
+        "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+        "/usr/share/fonts/truetype/fonts-japanese-mincho.ttf",
+        "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
+    ];
+    PATHS.iter().find_map(|p| fs::read(p).ok())
+}
+
 fn snap(a: &[&str]) -> Res {
     use bsxx_runtime::picture::GameAssets;
     use bsxx_runtime::session::{Config, Session, Stop};
-    let (mut dir, mut out, mut trace) = (None, None, None);
+    let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, (800u32, 600u32));
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
@@ -696,6 +712,7 @@ fn snap(a: &[&str]) -> Res {
             "--clicks" => clicks = value()?.parse()?,
             "--ms" => ms = value()?.parse()?,
             "--trace" => trace = Some(value()?),
+            "--font" => font = Some(value()?),
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
@@ -717,6 +734,10 @@ fn snap(a: &[&str]) -> Res {
     let config = Config {
         width: size.0,
         height: size.1,
+        font: match font {
+            Some(f) => Some(fs::read(f)?),
+            None => system_font(),
+        },
         ..Config::default()
     };
     let mut s = Session::new(vm, Box::new(GameAssets::new(game)), config);

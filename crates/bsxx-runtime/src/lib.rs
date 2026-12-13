@@ -15,11 +15,15 @@ pub mod actions;
 pub mod bustup;
 pub mod clock;
 pub mod compose;
+pub mod effects;
+pub mod kernels;
+pub mod keyframes;
 pub mod layers;
 pub mod picture;
 pub mod session;
 pub mod trace;
 pub mod transition;
+pub mod windows;
 
 #[cfg(test)]
 mod tests;

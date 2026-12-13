@@ -1,0 +1,266 @@
+//! Window tests: settings, pictures and sessions are built in code.
+
+use super::*;
+use crate::picture::MemAssets;
+
+const CFG: &str = "[default font]\nsize = 12\nwidth = 10\nheight = 12\nline length = 5\n\
+eudcfontface = none.ttf\nedge = 1\n\
+[message window]\nbase window = base\nbase pos = 2, 10\nspeed = 100\n\
+name = 3, 1, 20, 8\nname color = 0xff112233\ntext = 4, 4, 40, 30\n\
+unagashi icon = una\nunagashi pos = 30, 10\nunagashi info = 4, 4, 1, 3\nunagashi speed = 50\n\
+[game menu]\nbase = gbase\nbase pos = 0, 0\nautoex icon = lamp\nautoex pos = 5, 5\n\
+[select window]\nvertical datum line = 40\noption2 auto type = 1\n\
+design0 item = it\ndesign0 interval = 4\ndesign0 text pos = 0, 0\n\
+design1 item = it\ndesign1 interval = 6\ndesign1 text pos = 0, 0\n";
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+const WHITE: [u8; 4] = [255; 4];
+const YELLOW: [u8; 4] = [255, 255, 0, 255];
+const CYAN: [u8; 4] = [0, 255, 255, 255];
+
+/// A picture of frames stacked vertically, each `w` x `fh` in one colour.
+fn strip(w: u32, fh: u32, colours: &[[u8; 4]]) -> Picture {
+    let rgba: Vec<u8> = colours
+        .iter()
+        .flat_map(|c| c.repeat((w * fh) as usize))
+        .collect();
+    Picture {
+        width: w,
+        height: fh * colours.len() as u32,
+        parts: vec![Part {
+            x: 0,
+            y: 0,
+            width: w,
+            height: fh * colours.len() as u32,
+            rgba,
+            blend: BLEND_ALPHA,
+            opacity: 255,
+        }],
+    }
+}
+
+fn windows() -> Windows {
+    let mut a = MemAssets::new();
+    a.files.insert("bsxx.cfg".into(), CFG.as_bytes().to_vec());
+    a.add("base", Picture::solid(40, 20, RED));
+    a.add("una", strip(4, 4, &[GREEN, BLUE, WHITE]));
+    a.add("gbase", Picture::solid(6, 3, BLUE));
+    a.add("lamp", strip(3, 2, &[GREEN, YELLOW]));
+    a.add("it", strip(10, 4, &[YELLOW, CYAN]));
+    a.add("it_hit", Picture::solid(10, 4, WHITE));
+    let (w, notes) = Windows::load(&mut a, (64, 48), None).unwrap();
+    // The font file and the face are not there; the rest loads.
+    assert!(notes.iter().any(|n| n.contains("none.ttf")));
+    assert!(!notes.iter().any(|n| n.contains("picture not found")));
+    w
+}
+
+fn state(now: u64, waiting: bool, auto: bool, shown: [bool; 4]) -> DrawState {
+    DrawState {
+        now_ms: now,
+        waiting_click: waiting,
+        selecting: false,
+        auto,
+        shown,
+    }
+}
+
+fn px(c: &Canvas, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * c.width + x) * 4) as usize;
+    c.rgba[i..i + 4].try_into().unwrap()
+}
+
+/// Opaque pixels drawn by the layer blend come out a little under 255.
+fn is(p: [u8; 4], want: [u8; 4]) -> bool {
+    (0..3).all(|c| (p[c] as i32 - want[c] as i32).abs() <= 3) && p[3] >= 250
+}
+
+fn draw(w: &Windows, st: &DrawState) -> Canvas {
+    let mut c = Canvas::new(64, 48);
+    w.draw(&mut c, st);
+    c
+}
+
+#[test]
+fn no_cfg_means_no_windows() {
+    let mut a = MemAssets::new();
+    assert!(Windows::load(&mut a, (64, 48), None).is_none());
+}
+
+#[test]
+fn message_window_is_drawn_only_when_on() {
+    let w = windows();
+    let off = draw(&w, &state(0, false, false, [false; 4]));
+    assert_eq!(px(&off, 5, 12), [0; 4]);
+    let on = draw(&w, &state(0, false, false, [true, false, false, false]));
+    assert!(is(px(&on, 2, 10), RED));
+    assert!(is(px(&on, 41, 29), RED));
+    assert_eq!(px(&on, 1, 10), [0; 4]);
+    assert_eq!(px(&on, 42, 29), [0; 4]);
+}
+
+#[test]
+fn base_without_position_is_centred_on_the_bottom() {
+    let w = windows();
+    assert_eq!(w.base_pos(None, &Picture::solid(40, 20, RED)), (12, 28));
+    assert_eq!(
+        w.base_pos(Some((1, 2)), &Picture::solid(40, 20, RED)),
+        (1, 2)
+    );
+}
+
+#[test]
+fn click_glyph_cycles_frames_while_waiting_and_not_in_auto() {
+    let mut w = windows();
+    w.set_message(None, "a", 0, 0.0, false);
+    let shown = [true, false, false, false];
+    // Frame size 4 x 4 at the base position plus (30, 10).
+    let at = |c: &Canvas| px(c, 33, 21);
+    assert!(is(at(&draw(&w, &state(0, true, false, shown))), GREEN));
+    assert!(is(at(&draw(&w, &state(50, true, false, shown))), BLUE));
+    assert!(is(at(&draw(&w, &state(100, true, false, shown))), WHITE));
+    assert!(is(at(&draw(&w, &state(150, true, false, shown))), GREEN));
+    // Not waiting, or auto mode: only the base shows there.
+    assert!(is(at(&draw(&w, &state(0, false, false, shown))), RED));
+    assert!(is(at(&draw(&w, &state(0, true, true, shown))), RED));
+    // Outside the 4 x 4 frame the base stays.
+    assert!(is(
+        px(&draw(&w, &state(0, true, false, shown)), 36, 21),
+        RED
+    ));
+}
+
+#[test]
+fn click_glyph_waits_for_the_reveal() {
+    let mut w = windows();
+    w.set_message(None, "ab", 0, 1.0, false);
+    let shown = [true, false, false, false];
+    assert!(is(
+        px(&draw(&w, &state(0, true, false, shown)), 33, 21),
+        RED
+    ));
+    w.flush(10);
+    assert!(is(
+        px(&draw(&w, &state(10, true, false, shown)), 33, 21),
+        GREEN
+    ));
+}
+
+#[test]
+fn reveal_is_one_glyph_per_frame_once_the_interval_has_passed() {
+    let mut w = windows();
+    // 100 ms * 0.5 = 50 ms per glyph.
+    w.set_message(None, "abc", 0, 0.5, false);
+    assert!(w.revealing());
+    assert_eq!(w.next_reveal_ms(0.5), Some(50));
+    w.step(49, 0.5, false);
+    assert_eq!(w.message.as_ref().unwrap().revealed, 0);
+    w.step(50, 0.5, false);
+    assert_eq!(w.message.as_ref().unwrap().revealed, 1);
+    // A frame later the interval has not passed again.
+    w.step(51, 0.5, false);
+    assert_eq!(w.message.as_ref().unwrap().revealed, 1);
+    // A late frame still shows only one glyph.
+    w.step(500, 0.5, false);
+    assert_eq!(w.message.as_ref().unwrap().revealed, 2);
+    assert_eq!(w.revealed_at(), None);
+    w.step(550, 0.5, false);
+    assert!(!w.revealing());
+    assert_eq!(w.revealed_at(), Some(550));
+    assert_eq!(w.next_reveal_ms(0.5), None);
+}
+
+#[test]
+fn factor_zero_skip_and_click_show_everything_at_once() {
+    let mut w = windows();
+    w.set_message(None, "abc", 7, 0.0, false);
+    assert!(!w.revealing());
+    assert_eq!(w.revealed_at(), Some(7));
+    w.set_message(None, "abc", 7, 1.0, true);
+    assert!(!w.revealing());
+    w.set_message(None, "abc", 7, 1.0, false);
+    assert!(w.revealing());
+    w.step(8, 0.0, false);
+    assert!(!w.revealing());
+    w.set_message(None, "abc", 7, 1.0, false);
+    w.step(8, 1.0, true);
+    assert!(!w.revealing());
+    w.set_message(None, "abc", 7, 1.0, false);
+    w.flush(9);
+    assert!(!w.revealing());
+    assert_eq!(w.revealed_at(), Some(9));
+}
+
+#[test]
+fn hiding_clears_the_message() {
+    let mut w = windows();
+    w.set_message(Some("n"), "abc", 0, 1.0, false);
+    w.clear_message();
+    assert!(!w.revealing());
+    assert_eq!(w.revealed_at(), None);
+}
+
+#[test]
+fn text_tags_are_reported_by_set_message() {
+    let mut w = windows();
+    let n = w.set_message(None, "a<foo>b", 0, 0.0, false);
+    assert_eq!(n, ["text tag <foo> ignored"]);
+}
+
+#[test]
+fn game_window_draws_base_and_lamp_frame_by_auto_mode() {
+    let w = windows();
+    let shown = [false, true, false, false];
+    let c = draw(&w, &state(0, false, false, shown));
+    assert!(is(px(&c, 0, 0), BLUE));
+    assert!(is(px(&c, 5, 5), GREEN));
+    let c = draw(&w, &state(0, false, true, shown));
+    assert!(is(px(&c, 5, 5), YELLOW));
+    assert!(is(px(&c, 7, 6), YELLOW));
+    assert_eq!(px(&c, 8, 5), [0; 4]);
+}
+
+#[test]
+fn select_items_are_stacked_around_the_datum_line() {
+    let mut w = windows();
+    w.set_select(0, &["a".into(), "b".into()]);
+    let mut st = state(0, false, false, [false; 4]);
+    st.selecting = true;
+    let c = draw(&w, &st);
+    // Two items of 4 px and a gap of 4: total 12, top = 40 - 6 = 34,
+    // x = (64 - 10) / 2 = 27.
+    assert!(is(px(&c, 27, 34), YELLOW));
+    assert!(is(px(&c, 36, 37), YELLOW));
+    assert_eq!(px(&c, 27, 38), [0; 4]);
+    assert!(is(px(&c, 27, 42), YELLOW));
+    assert_eq!(px(&c, 26, 34), [0; 4]);
+    // Not drawn when not selecting.
+    st.selecting = false;
+    assert_eq!(px(&draw(&w, &st), 27, 34), [0; 4]);
+}
+
+#[test]
+fn select_design_follows_the_kind_of_the_first_choice() {
+    let w = windows();
+    assert_eq!(w.design_for(-2), 1);
+    assert_eq!(w.design_for(0), 0);
+    assert_eq!(w.design_for(7), 7);
+    assert_eq!(w.design_for(-103), 3);
+    assert_eq!(w.design_for(-1), 0);
+    assert_eq!(w.design_for(55), 0);
+}
+
+#[test]
+fn select_design_one_uses_its_own_gap() {
+    let mut w = windows();
+    w.set_select(1, &["a".into(), "b".into()]);
+    let mut st = state(0, false, false, [false; 4]);
+    st.selecting = true;
+    let c = draw(&w, &st);
+    // Total 4 + 6 + 4 = 14, top = 40 - 7 = 33; second item at 33 + 10.
+    assert!(is(px(&c, 27, 33), YELLOW));
+    assert!(is(px(&c, 27, 43), YELLOW));
+    assert_eq!(px(&c, 27, 40), [0; 4]);
+}

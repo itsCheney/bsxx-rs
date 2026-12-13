@@ -33,6 +33,15 @@ pub struct Slot {
     pub y: i32,
     pub alpha: u8,
     pub frame: u32,
+    /// Size factor from a keyframe script; 1.0 is normal.
+    pub scale: f64,
+    /// Extra draw offset, kept apart from the position.
+    pub delta: (i32, i32),
+    /// Only this part of a picture with several parts is drawn (set by the
+    /// `layer` track of a keyframe script).
+    pub part: Option<u32>,
+    /// Eye blink of a character picture.
+    pub blink: Option<crate::bustup::Blink>,
     pub picture: Option<Rc<Picture>>,
     /// Arguments of a screen-effect slot.
     pub effect: Option<(i32, i32, i32)>,
@@ -49,6 +58,10 @@ impl Slot {
             y: 0,
             alpha: 255,
             frame: 0,
+            scale: 1.0,
+            delta: (0, 0),
+            part: None,
+            blink: None,
             picture: None,
             effect: None,
         }

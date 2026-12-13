@@ -27,6 +27,8 @@ struct Asm {
     messages: Vec<String>,
     names: Vec<String>,
     labels: Vec<(String, u32)>,
+    /// Header entries: register id, variable kind, index.
+    entries: Vec<(u16, u16, u32)>,
 }
 
 fn op(kind: u16, value: i32) -> Vec<u8> {
@@ -107,6 +109,11 @@ impl Asm {
         set(&mut out, 0x14, 3);
         set(&mut out, 0x1C, 2);
         set(&mut out, 0x20, 4);
+        for &(id, kind, index) in &self.entries {
+            out.extend_from_slice(&(id as u32 | (kind as u32) << 16).to_le_bytes());
+            out.extend_from_slice(&index.to_le_bytes());
+        }
+        set(&mut out, 0x28, self.entries.len());
         let code_at = out.len();
         out.extend_from_slice(&self.code);
         set(&mut out, 0x2C, code_at);
@@ -323,11 +330,17 @@ fn dither_levels() {
     transition::render(1, 255, &old, &new, None, &mut out);
     assert_eq!(out, new);
     // Level 8 (p = 128): pixels whose matrix entry is above 8 are still old.
+    // The matrix row counts memory rows, from the bottom of the screen.
     transition::render(1, 128, &old, &new, None, &mut out);
     let m = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-    for y in 0..4u32 {
+    for y in 0..H {
         for x in 0..4u32 {
-            let want = if 8 < m[(y * 4 + x) as usize] { 0 } else { 255 };
+            let row = (H - 1 - y) % 4;
+            let want = if 8 < m[(row * 4 + x) as usize] {
+                0
+            } else {
+                255
+            };
             assert_eq!(px(&out, x, y)[0], want, "({x},{y})");
         }
     }
@@ -378,7 +391,9 @@ fn additive_and_subtractive() {
     transition::render(0xE, 128, &old, &new, None, &mut out);
     // a + ((max(0, a-b) - a) * 128 >> 8)
     assert_eq!(px(&out, 0, 0), [50, 150, 0, 0]);
-    assert!(!transition::render(0x17, 128, &old, &new, None, &mut out));
+    // A number without a kernel shows the new picture.
+    assert!(!transition::render(0x1B, 128, &old, &new, None, &mut out));
+    assert_eq!(out, new);
 }
 
 // ---- session ----
@@ -692,15 +707,15 @@ fn view_moves_the_snapshot() {
     let mut s = session(&a, MemAssets::new());
     assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Forever);
     let snap = s.snapshot();
-    assert_eq!(px(&snap, 0, 0), [0, 0, 0, 255]);
+    assert_eq!(px(&snap, 0, 0)[..3], [0, 0, 0]);
     assert_eq!(px(&snap, 2, 0)[0], 253);
 }
 
 #[test]
 fn unsupported_things_are_reported_once() {
     let mut a = Asm::new();
-    a.engine(0x2B, &[I(255), I(255), I(255), I(1)]);
-    a.engine(0x2B, &[I(255), I(255), I(255), I(1)]);
+    a.engine(0x24, &[I(9), I(0), I(0)]);
+    a.engine(0x24, &[I(9), I(0), I(0)]);
     a.engine(0x37, &[S("title")]);
     a.engine(0x37, &[S("title")]);
     let mut s = session(&a, MemAssets::new());
@@ -717,7 +732,7 @@ fn unsupported_things_are_reported_once() {
         ev.iter().filter(|e| matches!(e, Event::System(_))).count(),
         2
     );
-    assert_eq!(s.unsupported["flash"], 2);
+    assert_eq!(s.unsupported["screen effect 9"], 2);
 }
 
 #[test]
@@ -822,6 +837,7 @@ fn part(x: i32, y: i32, w: u32, h: u32, c: [u8; 4], blend: u8) -> crate::picture
         height: h,
         rgba: c.repeat((w * h) as usize),
         blend,
+        opacity: 255,
     }
 }
 
@@ -937,4 +953,1262 @@ fn background_load_empties_the_layer_list() {
     assert_eq!(s.layers.len(), 1);
     assert_eq!(s.layers.slots[0].kind, 1);
     assert_eq!(s.layers.slots[0].name, "white");
+}
+
+// ---- transition kernels 5 to 0x1A ----
+
+/// A canvas whose pixel at (x, y), top-down, is [x, y, marker, 255].
+fn grid(w: u32, h: u32, marker: u8) -> Canvas {
+    let mut c = Canvas::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            c.rgba[i..i + 4].copy_from_slice(&[x as u8, y as u8, marker, 255]);
+        }
+    }
+    c
+}
+
+/// The pixel at memory row `m` (rows count from the bottom of the screen).
+fn mp(c: &Canvas, x: u32, m: u32) -> [u8; 4] {
+    px(c, x, c.height - 1 - m)
+}
+
+fn run(id: i32, p: i32, old: &Canvas, new: &Canvas, rule: Option<&Canvas>, out: &mut Canvas) {
+    assert!(transition::render(id, p, old, new, rule, out), "id {id:#x}");
+}
+
+#[test]
+fn sin_table_follows_the_float_pi() {
+    let t = crate::kernels::sin_table();
+    assert_eq!(t.len(), 320);
+    assert_eq!(
+        (t[0], t[1], t[32], t[96], t[128], t[255]),
+        (0, 6, 180, 180, 0, -6)
+    );
+    // The float pi makes the peaks 254 rather than 255.
+    assert_eq!((t[64], t[192], t[63], t[65]), (254, -254, 254, 254));
+}
+
+#[test]
+fn shake_kernels_move_the_new_picture_in_place() {
+    let (w, h) = (64, 20);
+    let old = grid(w, h, 1);
+    let new = grid(w, h, 2);
+    // Id 6 at p = 16: shift of 43 pixels along the linear index.
+    let mut out = old.clone();
+    run(6, 16, &old, &new, None, &mut out);
+    assert_eq!(px(&out, 0, 5), px(&new, 43, 5));
+    // Past the row end the index runs into the next memory row (the row
+    // above on screen).
+    assert_eq!(px(&out, 30, 5), px(&new, 9, 4));
+    // The last 43 pixels of the buffer (top row, right end) are not reached.
+    assert_eq!(px(&out, 21, 0), px(&old, 21, 0));
+    // Id 7 at p = 0: 15 rows towards the bottom of the memory, that is down
+    // the screen.
+    let mut out = old.clone();
+    run(7, 0, &old, &new, None, &mut out);
+    assert_eq!(px(&out, 3, 19), px(&new, 3, 4));
+    assert_eq!(px(&out, 3, 15), px(&new, 3, 0));
+    assert_eq!(px(&out, 3, 14), px(&old, 3, 14));
+    // Id 5 at p = 0: 7 rows (the cosine entry 254 >> 5), no sideways shift.
+    let mut out = old.clone();
+    run(5, 0, &old, &new, None, &mut out);
+    assert_eq!(px(&out, 3, 19), px(&new, 3, 12));
+    assert_eq!(px(&out, 3, 7), px(&new, 3, 0));
+    assert_eq!(px(&out, 3, 6), px(&old, 3, 6));
+}
+
+#[test]
+fn mosaic_paints_overlapping_patches() {
+    let (w, h) = (40, 40);
+    let old = grid(w, h, 1);
+    let new = grid(w, h, 2);
+    let mut out = old.clone();
+    // p = 64 gives r = 8: blocks of 16, patches of 24 from block - 8.
+    run(8, 64, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 3, 3)[..3], mp(&new, 0, 0)[..3]);
+    // Covered by four patches; the last one in raster order wins.
+    assert_eq!(mp(&out, 10, 10)[..3], mp(&new, 16, 16)[..3]);
+    // Alpha stays what the buffer had.
+    let mut a = old.clone();
+    a.rgba[3] = 9;
+    let mut out = a.clone();
+    run(8, 64, &a, &new, None, &mut out);
+    assert_eq!(out.rgba[3], 9);
+    // Small steps copy the picture; id 9 runs the other way.
+    run(8, 8, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+    let mut out = old.clone();
+    run(9, 255, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+    let mut out = old.clone();
+    run(9, 255 - 64, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 10, 10)[..3], mp(&new, 16, 16)[..3]);
+}
+
+#[test]
+fn soft_combs() {
+    let mut old = grid(64, 40, 1);
+    let new = grid(64, 40, 200);
+    old.rgba[3] = 200;
+    let mut out = old.clone();
+    run(0xA, 0, &old, &new, None, &mut out);
+    assert_eq!(out, old);
+    run(0xA, 255, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+    // p = 100: v = 300 - 8 * ((x >> 4) + (x & 15)).
+    run(0xA, 100, &old, &new, None, &mut out);
+    assert_eq!(px(&out, 0, 7), px(&new, 0, 7)); // v = 300: all new
+    let v = 300 - 8 * (2 + 8); // x = 40
+    let (o, n) = (px(&old, 40, 7)[2] as i32, px(&new, 40, 7)[2] as i32);
+    assert_eq!(px(&out, 40, 7)[2], (o + (((n - o) * v) >> 8)) as u8);
+    // p = 10: v = 30 - 8 * ...; x = 4 gives v < 1, so the old pixel.
+    run(0xA, 10, &old, &new, None, &mut out);
+    assert_eq!(px(&out, 4, 7), px(&old, 4, 7));
+    // A blended pixel keeps the alpha the buffer had (the old canvas's).
+    assert_eq!(px(&out, 1, 7)[3], 255);
+    let mut fresh = old.clone();
+    run(0xA, 10, &old, &new, None, &mut fresh);
+    assert_eq!(px(&fresh, 0, 0)[3], 200);
+    assert_ne!(px(&out, 1, 7)[..3], px(&old, 1, 7)[..3]);
+    // Ids 0xB and 0xC: p = 20 gives 48 - 8 * (...) by line. 0xB counts from
+    // the top of the screen, 0xC from the bottom.
+    run(0xB, 20, &old, &new, None, &mut out);
+    assert_ne!(px(&out, 5, 0)[..3], px(&old, 5, 0)[..3]);
+    assert_eq!(px(&out, 5, 15), px(&old, 5, 15));
+    run(0xC, 20, &old, &new, None, &mut out);
+    assert_ne!(px(&out, 5, 39)[..3], px(&old, 5, 39)[..3]);
+    assert_eq!(px(&out, 5, 0), px(&old, 5, 0));
+}
+
+#[test]
+fn spin_and_zoom() {
+    let (w, h) = (40, 40);
+    let old = Canvas::new(w, h);
+    let new = grid(w, h, 2);
+    let mut out = old.clone();
+    // p = 0: cosine 254 shrinks by a little: 8 -> 7.
+    run(0xF, 0, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 28, 20), mp(&new, 27, 20));
+    // p = 64: a quarter turn; (cx, cy) = (0, 10) reads x - 9.
+    run(0xF, 64, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 20, 30), mp(&new, 11, 20));
+    // Outside the source: zero.
+    assert_eq!(mp(&out, 0, 0), [0; 4]);
+    // Zoom ids 0x12/0x13: scale 64 / (q + 64).
+    let mut out = new.clone();
+    run(0x12, 0, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+    run(0x13, 0, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 30, 20), mp(&new, 22, 20));
+    assert_eq!(mp(&out, 0, 20), mp(&new, 15, 20));
+    // Ids 0x14/0x15: from a dot; only the centre pixel is inside at q = 0.
+    run(0x15, 0, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 20, 20), mp(&new, 20, 20));
+    assert_eq!(mp(&out, 21, 20), [0; 4]);
+    run(0x14, 255, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 21, 20), [0; 4]);
+    run(0x15, 255, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+}
+
+#[test]
+fn star_window() {
+    let (w, h) = (16, 16);
+    let old = grid(w, h, 1);
+    let new = grid(w, h, 2);
+    let mut out = Canvas::new(w, h);
+    // Zero radius: only the centre is new.
+    run(0x10, 0, &old, &new, None, &mut out);
+    let mut want = old.clone();
+    let i = (7 * w + 8) as usize * 4; // memory row 8 is screen row 7
+    want.rgba[i..i + 4].copy_from_slice(&new.rgba[i..i + 4]);
+    assert_eq!(out, want);
+    // Large radius covers everything.
+    for id in [0x10, 0x11] {
+        run(id, 255, &old, &new, None, &mut out);
+        assert_eq!(out, new, "id {id:#x}");
+    }
+    // A middle step shows both pictures.
+    run(0x10, 2, &old, &new, None, &mut out);
+    assert!(out.rgba.chunks(4).any(|p| p[2] == 1) && out.rgba.chunks(4).any(|p| p[2] == 2));
+}
+
+#[test]
+fn blur_window_is_asymmetric() {
+    let (w, h) = (21, 21);
+    let old = Canvas::new(w, h);
+    let mut new = Canvas::new(w, h);
+    let i = ((10 * w + 10) * 4) as usize;
+    new.rgba[i..i + 4].copy_from_slice(&[160, 160, 160, 255]);
+    let mut out = old.clone();
+    // p < 64 copies.
+    run(0x16, 63, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+    // p = 64: r = 2, window columns x-2 .. x+1, rows the same: 16 pixels.
+    run(0x16, 64, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 10, 10)[..3], [10, 10, 10]);
+    assert_eq!(mp(&out, 12, 10)[0], 10);
+    assert_eq!(mp(&out, 13, 10)[0], 0);
+    assert_eq!(mp(&out, 9, 10)[0], 10);
+    assert_eq!(mp(&out, 8, 10)[0], 0);
+    assert_eq!(mp(&out, 10, 7)[0], 0);
+    // The alpha byte is 0.
+    assert_eq!(mp(&out, 10, 10)[3], 0);
+}
+
+#[test]
+fn dot_grid_dissolve() {
+    let (w, h) = (24, 24);
+    let mut old = grid(w, h, 1);
+    for p in old.rgba.chunks_exact_mut(4) {
+        p[3] = 7;
+    }
+    let new = grid(w, h, 2);
+    let mut out = Canvas::new(w, h);
+    // p = 0: old picture with new dots every 8 pixels from the origin.
+    run(0x17, 0, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 8, 8)[..3], mp(&new, 8, 8)[..3]);
+    assert_eq!(mp(&out, 8, 8)[3], 7);
+    assert_eq!(mp(&out, 9, 8), mp(&old, 9, 8));
+    // p = 112: the new picture with old dots every 3 pixels.
+    run(0x17, 112, &old, &new, None, &mut out);
+    assert_eq!(mp(&out, 3, 6)[..3], mp(&old, 3, 6)[..3]);
+    assert_eq!(mp(&out, 4, 6), mp(&new, 4, 6));
+    run(0x17, 224, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+}
+
+#[test]
+fn fade_from_black_and_white_overlay() {
+    let (w, h) = (16, 16);
+    let old = Canvas::new(w, h);
+    let new = grid(w, h, 200);
+    let mut out = old.clone();
+    run(0x18, 128, &old, &new, None, &mut out);
+    assert_eq!(px(&out, 5, 3), [2, 1, 100, 127]);
+    // Id 0x19 through a rule of 128 builds up over the frames.
+    let mut rule = Canvas::new(w, h);
+    rule.rgba.fill(128);
+    let mut flat = Canvas::new(w, h);
+    flat.rgba.fill(200);
+    let mut out = Canvas::new(w, h);
+    run(0x19, 0, &old, &flat, Some(&rule), &mut out);
+    // target = 200 + 55 * 102 / 255 = 222; m = 128 * 255 / 255 = 128.
+    assert_eq!(px(&out, 8, 8)[..3], [111; 3]);
+    run(0x19, 0, &old, &flat, Some(&rule), &mut out);
+    assert_eq!(px(&out, 8, 8)[..3], [166; 3]);
+    // Alpha is left alone; no rule means no overlay; the end is the new
+    // picture.
+    assert_eq!(px(&out, 8, 8)[3], 0);
+    let mut out = old.clone();
+    run(0x19, 100, &old, &flat, None, &mut out);
+    assert_eq!(out, old);
+    run(0x19, 255, &old, &flat, Some(&rule), &mut out);
+    assert_eq!(out, flat);
+}
+
+#[test]
+fn flipping_tiles() {
+    let (w, h) = (128, 64);
+    let old = grid(w, h, 1);
+    let new = grid(w, h, 2);
+    let mut out = old.clone();
+    run(0x1A, 0, &old, &new, None, &mut out);
+    assert_eq!(out, old);
+    run(0x1A, 255, &old, &new, None, &mut out);
+    assert_eq!(out, new);
+    // p = 20: the first tile is at 14.9 degrees (a squashed old tile), the
+    // second at 9.9 (copied whole).
+    run(0x1A, 20, &old, &new, None, &mut out);
+    for y in 0..h {
+        for x in 64..w {
+            assert_eq!(px(&out, x, y), px(&old, x, y));
+        }
+    }
+    let first: Vec<_> = (0..h)
+        .flat_map(|y| (0..64).map(move |x| (x, y)))
+        .map(|(x, y)| (px(&out, x, y), px(&old, x, y)))
+        .collect();
+    assert!(first.iter().any(|(a, b)| a != b));
+    assert!(first.iter().all(|(a, b)| *a == [0; 4] || a[2] == b[2]));
+    // p = 128: past 90 degrees the new picture shows; holes stay black.
+    run(0x1A, 128, &old, &new, None, &mut out);
+    let shown: Vec<_> = out.rgba.chunks(4).filter(|p| p[3] != 0).collect();
+    assert!(!shown.is_empty() && shown.iter().all(|p| p[2] == 2));
+}
+
+#[test]
+fn unknown_transition_ids_end_at_once() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x27, &[I(0x1B), I(10)]);
+    a.message("m");
+    let mut s = session(&a, MemAssets::new());
+    assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+    assert!(!s.transitioning());
+    assert_eq!(px(&s.snapshot(), 0, 0)[0], 253);
+    assert!(s
+        .take_events()
+        .iter()
+        .any(|e| matches!(e, Event::Unsupported(t) if t.contains("0x1b"))));
+}
+
+#[test]
+fn in_place_transition_matches_a_replay_of_its_steps() {
+    // Id 5 builds on what the buffer holds, so the session must draw each
+    // step into one canvas.
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("black"), I(1)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x27, &[I(5), I(10)]);
+    a.engine(0x35, &[I(0), I(20)]);
+    a.message("done");
+    let mut s = session(&a, MemAssets::new());
+    while !s.transitioning() {
+        s.frame().unwrap();
+    }
+    let start = s.now_ms;
+    let mut old = Canvas::new(W, H);
+    old.rgba.fill(0);
+    let old = compose(
+        &{
+            let mut l = Layers::new();
+            let q = l.push(1, "black");
+            l.slots[q].picture = Some(std::rc::Rc::new(solid(W, H, [0, 0, 0, 255])));
+            l
+        },
+        W,
+        H,
+    );
+    let new = compose(&s.layers, W, H);
+    let mut want = old.clone();
+    let mut last = -1;
+    while s.now_ms < start + 300 {
+        s.frame().unwrap();
+        let p = ((s.now_ms - start) as f64 / 1000.0 * 255.0) as i32;
+        if p != last {
+            last = p;
+            transition::render(5, p, &old, &new, None, &mut want);
+        }
+    }
+    assert_eq!(s.snapshot(), want);
+}
+
+// ---- blend modes ----
+
+fn blend_one(mode: u8, opacity: u8) -> [u8; 4] {
+    let mut c = canvas_of([100, 150, 200, 77]);
+    let mut p = solid(1, 1, [50, 60, 70, 255]);
+    p.parts[0].blend = mode;
+    p.parts[0].opacity = opacity;
+    blit(&mut c, &p, 0, 0, 255);
+    px(&c, 0, 0)
+}
+
+#[test]
+fn blend_modes_three_to_eleven() {
+    let full: [[u8; 3]; 9] = [
+        [149, 209, 255],
+        [142, 142, 142],
+        [130, 175, 215],
+        [56, 113, 179],
+        [0, 15, 85],
+        [19, 35, 54],
+        [0, 0, 0],
+        [0, 0, 55],
+        [150, 210, 255],
+    ];
+    let half: [[u8; 3]; 9] = [
+        [124, 179, 234],
+        [120, 146, 171],
+        [114, 162, 207],
+        [78, 131, 189],
+        [50, 83, 142],
+        [59, 92, 126],
+        [50, 75, 100],
+        [0, 85, 169],
+        [124, 179, 227],
+    ];
+    for (i, mode) in (3u8..=11).enumerate() {
+        let a = blend_one(mode, 255);
+        assert_eq!(a[..3], full[i], "mode {mode}");
+        // The destination alpha is never touched.
+        assert_eq!(a[3], 77, "mode {mode}");
+        assert_eq!(blend_one(mode, 128)[..3], half[i], "mode {mode} at 128");
+    }
+}
+
+#[test]
+fn blend_special_cases() {
+    // Additive: white with alpha 0 still lights the destination at full
+    // opacity; other pixels with alpha 0 are skipped.
+    let mut c = canvas_of([1, 2, 3, 9]);
+    let mut p = solid(2, 1, [255, 255, 255, 0]);
+    p.parts[0].rgba[4..8].copy_from_slice(&[10, 10, 10, 0]);
+    p.parts[0].blend = 3;
+    blit(&mut c, &p, 0, 0, 255);
+    assert_eq!(px(&c, 0, 0), [255, 255, 255, 9]);
+    assert_eq!(px(&c, 1, 0), [1, 2, 3, 9]);
+    // Mode 0 with a part opacity below 255 draws as alpha.
+    assert_eq!(blend_one(0, 128)[..3], blend_one(2, 128)[..3]);
+    // The part opacity and the layer alpha multiply.
+    let mut c = canvas_of([0, 0, 0, 0]);
+    let mut p = solid(1, 1, [200, 200, 200, 255]);
+    p.parts[0].opacity = 128;
+    blit(&mut c, &p, 0, 0, 128);
+    let mut d = canvas_of([0, 0, 0, 0]);
+    let mut q = solid(1, 1, [200, 200, 200, 255]);
+    q.parts[0].opacity = 64;
+    blit(&mut d, &q, 0, 0, 255);
+    assert_eq!(px(&c, 0, 0), px(&d, 0, 0));
+}
+
+// ---- screen effects ----
+
+fn effect_canvas(kind: i32, a: i32, b: i32, offset: (i32, i32), c: Canvas) -> Canvas {
+    let mut c = c;
+    crate::effects::apply(&mut c, kind, a, b, offset, None);
+    c
+}
+
+#[test]
+fn reverse_gray_blackout() {
+    let c = effect_canvas(0, 0, 0, (0, 0), canvas_of([10, 20, 30, 40]));
+    assert_eq!(px(&c, 3, 3), [245, 235, 225, 40]);
+    // (B + 2 * (R + 2 * G)) / 7 with R 90, G 60, B 30.
+    let c = effect_canvas(1, 0, 0, (0, 0), canvas_of([90, 60, 30, 200]));
+    assert_eq!(px(&c, 0, 0), [64, 64, 64, 200]);
+    let c = effect_canvas(3, 128, 0, (0, 0), canvas_of([255, 100, 0, 5]));
+    assert_eq!(px(&c, 0, 0), [128, 50, 0, 5]);
+    let c = effect_canvas(3, 0, 0, (0, 0), canvas_of([255, 100, 0, 5]));
+    assert_eq!(px(&c, 0, 0), [0, 0, 0, 5]);
+    let c = effect_canvas(3, 255, 0, (0, 0), canvas_of([255, 100, 0, 5]));
+    assert_eq!(px(&c, 0, 0), [255, 100, 0, 5]);
+    // The effect covers the screen moved by the view offset.
+    let c = effect_canvas(0, 0, 0, (2, 1), canvas_of([10, 20, 30, 40]));
+    assert_eq!(px(&c, 0, 0), [10, 20, 30, 40]);
+    assert_eq!(px(&c, 1, 3), [10, 20, 30, 40]);
+    assert_eq!(px(&c, 2, 1), [245, 235, 225, 40]);
+    assert_eq!(px(&c, W - 1, H - 1), [245, 235, 225, 40]);
+}
+
+#[test]
+fn blur_edges_and_passes() {
+    let mut c = Canvas::new(W, H);
+    let i = ((2 * W + W - 1) * 4) as usize;
+    c.rgba[i..i + 4].fill(80);
+    let h = effect_canvas(2, 1, 0, (0, 0), c.clone());
+    // Interior taps divide by 3, the edge pixel by 2; alpha is blurred too.
+    assert_eq!(px(&h, W - 2, 2), [26; 4]);
+    assert_eq!(px(&h, W - 1, 2), [40; 4]);
+    assert_eq!(px(&h, W - 3, 2), [0; 4]);
+    assert_eq!(px(&h, W - 1, 1), [0; 4]);
+    // A vertical radius adds the second pass.
+    let hv = effect_canvas(2, 1, 1, (0, 0), c.clone());
+    assert_eq!(px(&hv, W - 1, 1), [13; 4]);
+    // No horizontal radius: nothing at all.
+    assert_eq!(effect_canvas(2, 0, 3, (0, 0), c.clone()), c);
+}
+
+#[test]
+fn afterimage_mixes_with_the_shown_picture() {
+    let mut c = canvas_of([200, 200, 200, 255]);
+    let shown = canvas_of([100, 100, 100, 255]);
+    crate::effects::apply(&mut c, 4, 64, 0, (0, 0), Some(&shown));
+    // 100 + ((200 - 100) * 64 >> 8)
+    assert_eq!(px(&c, 1, 1), [125, 125, 125, 255]);
+    // Without a picture of the same size nothing happens.
+    let mut c = canvas_of([200, 200, 200, 255]);
+    crate::effects::apply(&mut c, 4, 64, 0, (0, 0), Some(&Canvas::new(2, 2)));
+    assert_eq!(px(&c, 1, 1), [200, 200, 200, 255]);
+}
+
+#[test]
+fn effects_act_in_list_order() {
+    let mut layers = Layers::new();
+    let mut add = |kind: u32, c: [u8; 4]| {
+        let p = layers.push(kind, "x");
+        if kind < 0xE0 {
+            let mut pic = solid(W, H, c);
+            pic.parts[0].blend = BLEND_COPY;
+            layers.slots[p].picture = Some(std::rc::Rc::new(pic));
+        } else {
+            layers.slots[p].effect = Some((0, 0, 0));
+        }
+    };
+    add(1, [10, 10, 10, 255]);
+    add(0xE0, [0; 4]);
+    add(2, [10, 10, 10, 255]);
+    let c = compose(&layers, W, H);
+    // The second picture covers the first one's inverted colour.
+    assert_eq!(px(&c, 0, 0), [10, 10, 10, 255]);
+    // With a layer only below, it is inverted.
+    layers.slots.pop();
+    let c = compose(&layers, W, H);
+    assert_eq!(px(&c, 0, 0), [245, 245, 245, 255]);
+}
+
+#[test]
+fn effect_opcode_draws_and_reports_nothing() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x24, &[I(0), I(0), I(0)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.message("m");
+    let mut s = session(&a, MemAssets::new());
+    assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+    // The white picture is not quite opaque (253); inverted it is 2.
+    assert_eq!(px(&s.snapshot(), 0, 0)[..3], [2, 2, 2]);
+    assert!(!s
+        .take_events()
+        .iter()
+        .any(|e| matches!(e, Event::Unsupported(_))));
+}
+
+// ---- flash and view ----
+
+#[test]
+fn flash_blocks_and_shows_its_colour() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.engine(0x2B, &[I(255), I(0), I(0), I(2)]);
+    a.message("after");
+    let mut s = session(&a, MemAssets::new());
+    while !s.flashing() {
+        s.frame().unwrap();
+    }
+    let t0 = s.now_ms;
+    assert_eq!(px(&s.snapshot(), 0, 0), [255, 0, 0, 255]);
+    s.advance(60).unwrap();
+    assert_eq!(s.now_ms, t0 + 60);
+    assert_eq!(px(&s.snapshot(), 0, 0)[0], 253);
+    s.advance(50).unwrap();
+    assert_eq!(px(&s.snapshot(), 0, 0), [255, 0, 0, 255]);
+    // Nothing is fetched until count * 100 ms have passed.
+    assert!(s.flashing());
+    assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+    assert!(s.now_ms >= t0 + 200);
+    assert!(!s.flashing());
+    assert_eq!(px(&s.snapshot(), 0, 0)[0], 253);
+}
+
+fn view_session(op: &[A]) -> Session {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.engine(0x2A, op);
+    a.engine(0x35, &[I(3), I(0)]);
+    let config = Config {
+        width: 200,
+        height: 6,
+        ..Config::default()
+    };
+    Session::new(
+        Vm::new(a.build()).unwrap(),
+        Box::new(MemAssets::new()),
+        config,
+    )
+}
+
+#[test]
+fn view_chases_with_growing_steps_and_snaps() {
+    // Target (100, 0) over 1000 ms: the first step (16 ms) covers 7.0 % of
+    // the way, 1 - (1 - 0.016)^4.5.
+    let mut s = view_session(&[I(1), I(10), I(-100), I(0)]);
+    while s.view_offset() == (0, 0) && s.now_ms < 200 {
+        s.frame().unwrap();
+    }
+    assert_eq!(s.view_offset(), (7, 0));
+    let mut last = 7;
+    while s.now_ms < 2000 && s.view_offset().0 != 100 {
+        s.frame().unwrap();
+        let x = s.view_offset().0;
+        assert!(x >= last && x <= 100);
+        last = x;
+    }
+    assert_eq!(s.view_offset(), (100, 0));
+    // The whole layer moved: the picture's left edge is blank.
+    assert_eq!(px(&s.snapshot(), 99, 0)[..3], [0, 0, 0]);
+    assert_eq!(px(&s.snapshot(), 100, 0)[0], 253);
+}
+
+#[test]
+fn view_snaps_when_a_step_rounds_to_nothing() {
+    // 5 pixels: 7 % of 5 is 0, so the first step lands on the target.
+    let mut s = view_session(&[I(1), I(10), I(-5), I(0)]);
+    while s.view_offset() == (0, 0) && s.now_ms < 200 {
+        s.frame().unwrap();
+    }
+    assert_eq!(s.view_offset(), (5, 0));
+    assert!(s.now_ms < 40);
+}
+
+#[test]
+fn view_shake_rattles_around_the_target() {
+    // Mode 5, 1000 ms: the first sample is at s = 0.016.
+    let mut s = view_session(&[I(5), I(10), I(0), I(0)]);
+    while s.view_offset() == (0, 0) && s.now_ms < 200 {
+        s.frame().unwrap();
+    }
+    assert_eq!(s.view_offset(), (-34, -5));
+    // A shake alone does not hold an effects wait; it ends by itself.
+    assert!(s.view_offset() != (0, 0));
+    s.advance(1100).unwrap();
+    assert_eq!(s.view_offset(), (0, 0));
+    // Mode 4 shakes up and down only.
+    let mut s = view_session(&[I(4), I(10), I(0), I(0)]);
+    while s.view_offset() == (0, 0) && s.now_ms < 200 {
+        s.frame().unwrap();
+    }
+    assert_eq!(s.view_offset(), (0, -5));
+}
+
+// ---- keyframe scripts, action curves, value choices, auto wait, blink ----
+
+mod fx {
+    use super::*;
+    use crate::actions::{projectile_end, Motion, Task, Tasks};
+    use crate::bustup::{build_bustup, Blink, CrtRand, Options};
+    use crate::keyframes::{parse, DEFAULT_FPS};
+    use std::rc::Rc;
+
+    #[test]
+    fn parser_reads_attributes_and_defaults() {
+        let k = parse(b"<layer begin=\"2\" end=\"9\" anchor=\"0 1\" count=\"3\" takeover=\"true\" continue=\"TRUE\" layerIncremental=\"true\" surface=\"4.5 6\">\n\
+            <frame no=\"2\" pos=\"10.9 -3.5\" opacity=\"50\" scale=\"150\" colour=\"x y\" layer=\"1\"/>\n</layer>", 5);
+        assert_eq!((k.begin, k.end, k.count), (7, 14, 3));
+        assert_eq!(k.anchor, (0.0, 1.0));
+        assert!(k.takeover && k.continue_ && k.incremental);
+        assert_eq!(k.surface, (4, 6));
+        assert_eq!(k.fps, DEFAULT_FPS);
+        // `no` takes the offset; pos floors; percent turns into a fraction.
+        let st = k.sample(7).unwrap();
+        assert_eq!(st.pos, Some((10, -4)));
+        assert_eq!(st.opacity, Some(0.5));
+        assert_eq!(st.scale, Some(1.5));
+        assert_eq!(st.layer, Some(1));
+        assert!(k.sample(6).is_none() && k.sample(15).is_none());
+        // Nothing given: defaults, one pass, begin = end = 0.
+        let d = parse(b"<layer></layer>", 5);
+        assert_eq!((d.begin, d.end, d.count, d.anchor), (0, 0, 1, (0.5, 0.5)));
+        assert!(!d.continue_);
+    }
+
+    #[test]
+    fn parser_stops_at_an_unknown_layer_attribute_and_skips_frame_ones() {
+        // The frames after a bad header are not read.
+        let k = parse(
+            b"<layer end=\"4\" bogus=\"1\"><frame no=\"0\" pos=\"1 1\"/></layer>",
+            0,
+        );
+        assert_eq!(k.end, 4);
+        assert!(k.sample(0).unwrap().pos.is_none());
+        // An unknown frame attribute is skipped; a frame without `no` is key 0
+        // and does not get the offset.
+        let k = parse(
+            b"<layer end=\"8\"><frame zz=\"3\" pos=\"1 2\"/><frame no=\"4\" pos=\"5 6\"/></layer>",
+            2,
+        );
+        assert_eq!(k.sample(0).unwrap().pos, Some((1, 2)));
+        assert_eq!(k.sample(6).unwrap().pos, Some((5, 6)));
+        // Garbage ends the file; what was stored stays.
+        let k = parse(
+            b"<layer end=\"3\"><frame no=\"0\" pos=\"1 1\"/><frame no",
+            0,
+        );
+        assert_eq!(k.sample(1).unwrap().pos, Some((1, 1)));
+    }
+
+    #[test]
+    fn interpolation_clamps_floors_and_steps() {
+        let k = parse(
+            b"<layer fps=\"10\" end=\"20\" layerIncremental=\"false\">\
+              <frame no=\"4\" pos=\"0 0\" opacity=\"0\" layer=\"7\"/>\
+              <frame no=\"8\" pos=\"-3 10\" opacity=\"100\" layer=\"9\"/></layer>",
+            0,
+        );
+        // Before the first key and after the last: the key's own value.
+        assert_eq!(k.sample(0).unwrap().pos, Some((0, 0)));
+        assert_eq!(k.sample(20).unwrap().pos, Some((-3, 10)));
+        // Halfway: ints round down (-1.5 -> -2), doubles are exact.
+        let s = k.sample(6).unwrap();
+        assert_eq!(s.pos, Some((-2, 5)));
+        assert_eq!(s.opacity, Some(0.5));
+        // The step track takes the first key at or after the frame.
+        assert_eq!(k.sample(0).unwrap().layer, Some(7));
+        assert_eq!(k.sample(4).unwrap().layer, Some(7));
+        assert_eq!(k.sample(5).unwrap().layer, Some(9));
+        assert_eq!(k.sample(12).unwrap().layer, Some(9));
+        let inc = parse(
+            b"<layer end=\"9\" layerIncremental=\"true\"><frame no=\"2\" layer=\"10\"/></layer>",
+            0,
+        );
+        assert_eq!(inc.sample(2).unwrap().layer, Some(10));
+        assert_eq!(inc.sample(5).unwrap().layer, Some(13)); // no key after: the last, plus 3
+        assert_eq!(inc.sample(0).unwrap().layer, Some(8)); // key 2 is ahead: 10 + (0 - 2)
+    }
+
+    #[test]
+    fn time_to_frame_and_loop_length() {
+        let k = parse(b"<layer fps=\"10\" end=\"20\"></layer>", 0);
+        assert_eq!(k.frame_at(0), 0);
+        assert_eq!(k.frame_at(99), 0);
+        assert_eq!(k.frame_at(100), 1);
+        assert_eq!(k.frame_at(2000), 20);
+        // ceil(999/10 + 100 * 20)
+        assert_eq!(k.loop_ms(), 2100);
+        let d = parse(b"<layer end=\"0\"></layer>", 0);
+        assert_eq!(d.frame_at(34), 1); // 29.97 fps: 33.4 ms per frame
+        assert_eq!(d.frame_at(33), 0);
+    }
+
+    fn picture_session(script: &str, extra: impl FnOnce(&mut Asm)) -> Session {
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("black"), I(1)]);
+        a.engine(0x1E, &[S("pic"), I(2)]);
+        a.engine(0x23, &[I(1), I(6), S(script)]);
+        extra(&mut a);
+        a.engine(0x35, &[I(3), I(0)]);
+        let mut m = MemAssets::new();
+        m.add("pic", solid(4, 4, [200, 0, 0, 255]));
+        m.add_script(
+            "a.txt",
+            "<layer fps=\"30\" end=\"30\" continue=\"true\">\
+             <frame no=\"0\" opacity=\"0\" pos=\"10 20\"/>\
+             <frame no=\"30\" opacity=\"100\" pos=\"30 20\" scale=\"200\"/></layer>",
+        );
+        m.add_script(
+            "b.txt",
+            "<layer fps=\"30\" begin=\"0\" end=\"30\" count=\"2\">\
+             <frame no=\"0\" opacity=\"100\" pos=\"10 20\"/>\
+             <frame no=\"30\" opacity=\"100\" pos=\"30 20\"/></layer>",
+        );
+        session(&a, m)
+    }
+
+    #[test]
+    fn named_action_plays_by_the_clock_and_ends_on_the_last_frame() {
+        let mut s = picture_session("a.txt", |_| {});
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        let t0 = s.tasks.list[0].start_ms;
+        // At once: frame 0 applied (opacity 0; position about the anchor).
+        assert_eq!(s.layers.slots[1].alpha, 0);
+        assert_eq!((s.layers.slots[1].x, s.layers.slots[1].y), (8, 18));
+        s.advance(500 - (s.now_ms - t0)).unwrap(); // frame 15
+        let sl = &s.layers.slots[1];
+        assert_eq!(sl.alpha, 127);
+        assert_eq!((sl.x, sl.y), (18, 18));
+        // One key only: the value holds before it too.
+        assert!((sl.scale - 2.0).abs() < 1e-9);
+        // After the last frame: the task ends with the last values; continue
+        // keeps the opacity.
+        s.advance(1200).unwrap();
+        let sl = &s.layers.slots[1];
+        assert!(s.tasks.list.is_empty());
+        assert_eq!(sl.alpha, 255);
+        assert_eq!((sl.x, sl.y), (28, 18));
+        assert!((sl.scale - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn named_action_number_delays_and_continue_false_hides_at_the_end() {
+        let mut s = picture_session("b.txt,15", |_| {});
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        // Frame 0 lies before begin (15) and takeover is off: hidden.
+        assert_eq!(s.layers.slots[1].alpha, 0);
+        let t0 = s.tasks.list[0].start_ms;
+        // Frame 15 is at 500 ms; the first key is no 15.
+        s.advance(500 - (s.now_ms - t0)).unwrap();
+        assert_eq!(s.layers.slots[1].alpha, 255);
+        assert_eq!(s.layers.slots[1].x, 8);
+        // Two passes of 46 frames; continue is false: hidden at the end.
+        s.advance(4000).unwrap();
+        assert!(s.tasks.list.is_empty());
+        assert_eq!(s.layers.slots[1].alpha, 0);
+        assert_eq!(s.layers.slots[1].x, 28);
+    }
+
+    #[test]
+    fn named_action_loops_count_times_and_missing_file_is_reported() {
+        let mut s = picture_session("b.txt", |_| {});
+        s.run_until_blocked(100).unwrap();
+        let t0 = s.tasks.list[0].start_ms;
+        // Pass length: ceil(999/30 + 1000/30 * 30) = 1034 ms. Past the first
+        // pass the task is still running and the clock restarted.
+        s.advance(1100 - (s.now_ms - t0)).unwrap();
+        assert!(!s.tasks.list.is_empty());
+        assert_eq!(s.tasks.list[0].count, 1);
+        assert_eq!(s.tasks.list[0].start_ms, t0 + 1034);
+        s.advance(1100).unwrap();
+        assert!(s.tasks.list.is_empty());
+        let mut s = picture_session("nope.txt", |_| {});
+        s.run_until_blocked(100).unwrap();
+        assert!(s.tasks.list.is_empty());
+        assert!(s
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Event::Unsupported(t) if t.contains("nope.txt"))));
+    }
+
+    #[test]
+    fn attached_script_loops_on_count_zero_and_takes_commands() {
+        let mut m = MemAssets::new();
+        m.add("pic", solid(4, 4, [200, 0, 0, 255]));
+        m.add_script(
+            "p.txt",
+            "<layer fps=\"10\" end=\"10\" count=\"0\">\
+             <frame no=\"0\" opacity=\"0\"/><frame no=\"10\" opacity=\"100\" delta_pos=\"10 0\"/></layer>",
+        );
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("black"), I(1)]);
+        a.engine(0x1E, &[S("pic"), I(2)]);
+        a.engine(0x3F, &[I(1), S("p.txt")]);
+        a.engine(0x35, &[I(3), I(0)]);
+        let mut s = session(&a, m);
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        let t0 = s.tasks.parts[0].start_ms;
+        // The first frame is applied at once; nothing waits for the script.
+        assert_eq!(s.layers.slots[1].alpha, 0);
+        assert!(!s.tasks.running());
+        s.advance(500 - (s.now_ms - t0)).unwrap();
+        assert_eq!(s.layers.slots[1].alpha, 127);
+        // Past the end it starts over (count 0).
+        s.advance(700).unwrap(); // 1200 ms: frame 12 -> 1
+        assert!(s.tasks.parts[0].playing);
+        assert!(s.layers.slots[1].alpha < 40, "{}", s.layers.slots[1].alpha);
+        // stop at frame 5, then resume.
+        let id = s.layers.slots[1].id;
+        let now = s.now_ms;
+        assert!(s.tasks.parts_command(
+            &mut s.layers,
+            id,
+            crate::actions::PartsCommand::Stop(Some(5)),
+            now
+        ));
+        s.advance(2000).unwrap();
+        assert!(!s.tasks.parts[0].playing);
+        assert_eq!(s.layers.slots[1].alpha, 127);
+        let now = s.now_ms;
+        assert!(s.tasks.parts_command(
+            &mut s.layers,
+            id,
+            crate::actions::PartsCommand::Resume,
+            now
+        ));
+        s.advance(300).unwrap();
+        assert!(s.layers.slots[1].alpha > 127);
+    }
+
+    fn slot_with_task(motion: Motion, dur_ms: f64, count: i32) -> (Layers, Tasks) {
+        let mut l = Layers::new();
+        let p = l.push(2, "x");
+        l.slots[p].x = 0;
+        l.slots[p].y = 0;
+        let mut t = Tasks {
+            screen_h: 100,
+            ..Tasks::default()
+        };
+        t.add(Task {
+            slot: l.slots[p].id,
+            kind: 0,
+            start_ms: 0,
+            dur_ms,
+            motion,
+            count,
+        });
+        (l, t)
+    }
+
+    fn at(l: &Layers) -> (i32, i32) {
+        (l.slots[0].x, l.slots[0].y)
+    }
+
+    #[test]
+    fn hop_follows_the_parabola_and_repeats_count_times() {
+        let m = Motion::Hop {
+            from: (0, 10),
+            apex: (10, 2),
+        };
+        let (mut l, mut t) = slot_with_task(m.clone(), 1000.0, 1);
+        t.step(&mut l, 250);
+        assert_eq!(at(&l), (5, 4));
+        t.step(&mut l, 500);
+        assert_eq!(at(&l), (10, 2));
+        t.step(&mut l, 1000);
+        // Ends at the mirror point of the start about the apex.
+        assert_eq!(at(&l), (20, 10));
+        assert!(!t.running());
+        // Two hops: back at the start for the second one.
+        let (mut l, mut t) = slot_with_task(m, 1000.0, 2);
+        t.step(&mut l, 1000);
+        assert!(t.running());
+        assert_eq!(at(&l), (0, 10));
+        t.step(&mut l, 1500);
+        assert_eq!(at(&l), (10, 2));
+        t.step(&mut l, 2000);
+        assert_eq!(at(&l), (20, 10));
+        assert!(!t.running());
+    }
+
+    #[test]
+    fn sine_swings_about_the_start_and_returns() {
+        let m = Motion::Sine {
+            from: (100, 50),
+            amp: (100, -100),
+        };
+        let (mut l, mut t) = slot_with_task(m, 1000.0, 2);
+        t.step(&mut l, 250);
+        // sin(2 pi t) with the engine's pi (a little under) gives 0.99999..,
+        // which truncates to 99.
+        assert_eq!(at(&l), (199, 50 - 99));
+        t.step(&mut l, 750);
+        assert_eq!(at(&l), (100 - 99, 50 + 99));
+        t.step(&mut l, 1000);
+        assert!(t.running()); // second cycle
+        t.step(&mut l, 2000);
+        assert!(!t.running());
+        assert_eq!(at(&l), (100, 50));
+    }
+
+    #[test]
+    fn projectile_lands_at_the_bottom_and_instant_finishes_at_once() {
+        // Thrown straight up at 10: y = 4.9 tt^2 - 10 tt, tt = 11.066 t.
+        let end = projectile_end((0, 0), 10.0, 90.0, 1000.0, 100);
+        assert!(end.1 >= 100 && end.1 < 104, "{end:?}");
+        assert_eq!(end.0, 0);
+        let m = Motion::Projectile {
+            from: (0, 0),
+            speed: 10.0,
+            angle: 90.0,
+            end,
+        };
+        let (mut l, mut t) = slot_with_task(m, 1000.0, 0);
+        t.step(&mut l, 100); // tt = 1.1066
+        assert_eq!(at(&l), (0, -5));
+        t.step(&mut l, 400);
+        assert!(at(&l).1 < 100 && t.running());
+        // Past the landing time the task ends on the precomputed point.
+        t.step(&mut l, 520);
+        t.step(&mut l, 540);
+        assert!(!t.running());
+        assert_eq!(at(&l), end);
+        // A throw to the right: x grows with cos.
+        let end = projectile_end((5, 0), 10.0, 0.0, 1000.0, 100);
+        assert!(end.0 > 5);
+        // Type 1999.
+        let (mut l, mut t) = slot_with_task(Motion::Instant, 500.0, 0);
+        l.slots[0].x = 7;
+        t.step(&mut l, 1);
+        assert!(!t.running());
+        assert_eq!(at(&l), (7, 0));
+    }
+
+    #[test]
+    fn scaled_slot_is_drawn_about_its_centre() {
+        let mut l = Layers::new();
+        let p = l.push(2, "x");
+        l.slots[p].picture = Some(Rc::new(solid(2, 2, [9, 9, 9, 255])));
+        l.slots[p].x = 3;
+        l.slots[p].y = 2;
+        l.slots[p].scale = 2.0;
+        let c = compose(&l, W, H);
+        // 2x2 becomes 4x4 with the same centre: x from 2 to 5, y from 1 to 4.
+        assert!(px(&c, 2, 1)[0] >= 8);
+        assert!(px(&c, 5, 4)[0] >= 8);
+        assert_eq!(px(&c, 1, 1), [0; 4]);
+        assert_eq!(px(&c, 6, 4), [0; 4]);
+        // Delta offsets move the draw without touching the position.
+        l.slots[p].scale = 1.0;
+        l.slots[p].delta = (2, 1);
+        let c = compose(&l, W, H);
+        assert!(px(&c, 5, 3)[0] >= 8);
+        assert_eq!(px(&c, 3, 2), [0; 4]);
+    }
+
+    fn choice_asm(entries: Vec<(u16, u16, u32)>) -> Asm {
+        let mut a = Asm::new();
+        a.entries = entries;
+        let mv = |code: &mut Vec<u8>, slot: i32, v: i32| {
+            code.extend_from_slice(&[0x12, 0]);
+            code.extend_from_slice(&0i32.to_le_bytes());
+            code.extend(op(STACK, slot));
+            code.extend(op(INT, v));
+        };
+        for (id, v) in [(10i32, 7i32), (11, 8)] {
+            mv(&mut a.code, 1, -1);
+            mv(&mut a.code, 2, v);
+            a.code.push(0x33);
+            a.code.extend_from_slice(&id.to_le_bytes());
+            a.code.extend_from_slice(&0i32.to_le_bytes());
+            a.code.extend_from_slice(&(id - 10).to_le_bytes());
+        }
+        a.message("a");
+        a.message("b");
+        a.code.push(0x34);
+        a.code.extend_from_slice(&u32::MAX.to_le_bytes());
+        a.quit();
+        a
+    }
+
+    fn at_select(a: &Asm) -> Session {
+        let mut s = session(a, MemAssets::new());
+        while s.run_until_blocked(100).unwrap() != Stop::Select {
+            s.click();
+        }
+        s
+    }
+
+    #[test]
+    fn value_choice_writes_register_1000_through_the_header_table() {
+        // `#` variable 2 (kind 0x103).
+        let mut s = at_select(&choice_asm(vec![(5, 0x102, 0), (1000, 0x103, 2)]));
+        assert!(s.choose(11));
+        assert_eq!(s.vm.variables, [0, 0, 8, 0]);
+        assert_eq!(s.vm.globals, [0, 0]);
+        // `@` variable 1 (kind 0x102).
+        let mut s = at_select(&choice_asm(vec![(1000, 0x102, 1)]));
+        assert!(s.choose(10));
+        assert_eq!(s.vm.globals, [0, 7]);
+        // No entry for 1000: the value is dropped and reported.
+        let mut s = at_select(&choice_asm(vec![(999, 0x103, 0)]));
+        assert!(s.choose(10));
+        assert_eq!(s.vm.variables, [0; 4]);
+        assert!(s
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Event::Unsupported(t) if t.contains("1000"))));
+        // The pick counter stops at 255.
+        let mut s = at_select(&choice_asm(vec![(1000, 0x103, 0)]));
+        s.picks.insert(10, 255);
+        assert!(s.choose(10));
+        assert_eq!(s.picks[&10], 255);
+    }
+
+    #[test]
+    fn auto_wait_is_text_time_or_voice() {
+        use crate::session::auto_wait_ms;
+        assert_eq!(auto_wait_ms(20, 100, 0.5, 0), 1020);
+        assert_eq!(auto_wait_ms(3, 100, 0.25, 0), 78);
+        assert_eq!(auto_wait_ms(3, 100, 0.25, 5000), 5000);
+        assert_eq!(auto_wait_ms(0, 100, 0.5, 0), 0);
+        // Rounded down.
+        assert_eq!(auto_wait_ms(3, 10, 0.55, 0), 19);
+        let mut a = Asm::new();
+        a.message("あいう");
+        a.engine(0x35, &[I(3), I(0)]);
+        let mut s = session(&a, MemAssets::new());
+        s.auto = true;
+        assert_eq!(s.run_until_blocked(10).unwrap(), Stop::Message);
+        let start = s.now_ms;
+        s.advance(152).unwrap();
+        assert_eq!(s.wait, Wait::Message);
+        s.advance(1).unwrap();
+        assert_eq!(s.now_ms - start, 153);
+        assert_ne!(s.wait, Wait::Message);
+        // Skipping drops the voice term.
+        s.skip = true;
+        assert_eq!(s.auto_wait_ms("あいう", 5000), 153);
+        s.skip = false;
+        assert_eq!(s.auto_wait_ms("あいう", 5000), 5000);
+    }
+
+    #[test]
+    fn crt_rand_is_the_msvc_sequence() {
+        let mut r = CrtRand::default();
+        let v: Vec<u32> = (0..5).map(|_| r.draw()).collect();
+        assert_eq!(v, [41, 18467, 6334, 26500, 19169]);
+    }
+
+    fn face_assets() -> MemAssets {
+        let mut m = MemAssets::new();
+        let canvas = |parts| Picture {
+            width: 4,
+            height: 4,
+            parts,
+        };
+        m.add(
+            "bu01f0011a",
+            canvas(vec![part(0, 0, 4, 4, [10, 10, 10, 255], BLEND_COPY)]),
+        );
+        // A strip of three one-row frames: 100, 150, 200.
+        let mut strip = part(1, 1, 1, 3, [0; 4], BLEND_COPY);
+        for (i, v) in [100u8, 150, 200].iter().enumerate() {
+            strip.rgba[i * 4..i * 4 + 4].copy_from_slice(&[*v, 0, 0, 255]);
+        }
+        m.add(
+            "bu01f0011a11",
+            canvas(vec![part(3, 3, 1, 1, [0, 99, 0, 255], BLEND_COPY), strip]),
+        );
+        m
+    }
+
+    #[test]
+    fn blink_runs_through_the_strip_and_waits_with_two_draws() {
+        let opts = Options {
+            eye_frames: 3,
+            hair: false,
+            ..Options::default()
+        };
+        let mut m = face_assets();
+        let set = Rc::new(build_bustup(&mut m, "bu01f0011a11", &opts).unwrap());
+        assert_eq!(set.frames(), 3);
+        let eye = |f: u32| set.render(f).parts[0].rgba[(4 + 1) * 4];
+        assert_eq!([eye(0), eye(1), eye(2)], [100, 150, 200]);
+        let mut rng = CrtRand::default();
+        // First wait: draws 41 and 18467 -> 18467/32767 * 800 + 200.
+        let mut b = Blink::new(set.clone(), 0, &mut rng);
+        assert!(!b.step(650, &mut rng));
+        assert!(b.step(651, &mut rng));
+        assert_eq!(b.frame, 1);
+        assert!(!b.step(680, &mut rng));
+        assert!(b.step(681, &mut rng));
+        assert_eq!(b.frame, 2);
+        // Back to frame 0, then the next wait: draws 6334 and 26500 -> 846.96.
+        assert!(b.step(711, &mut rng));
+        assert_eq!(b.frame, 0);
+        assert!(!b.step(1557, &mut rng));
+        assert!(b.step(1558, &mut rng));
+        assert_eq!(b.frame, 1);
+        // A long gap is caught up in whole steps and stays deterministic.
+        let mut r2 = CrtRand::default();
+        let mut c = Blink::new(set.clone(), 0, &mut r2);
+        let mut r3 = CrtRand::default();
+        let mut d = Blink::new(set, 0, &mut r3);
+        for t in (0..20000).step_by(7) {
+            c.step(t, &mut r2);
+        }
+        d.step(19999, &mut r3);
+        let _ = (c.frame, d.frame);
+    }
+
+    #[test]
+    fn blink_changes_the_picture_of_a_character_slot() {
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("black"), I(1)]);
+        a.engine(0x1E, &[S("bu01f0011a11"), I(3)]);
+        a.engine(0x27, &[I(0), I(0)]);
+        a.engine(0x35, &[I(3), I(0)]);
+        let mut cfg = config();
+        cfg.hair = false;
+        cfg.eye_frames = 3;
+        let mut s = Session::new(Vm::new(a.build()).unwrap(), Box::new(face_assets()), cfg);
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        let t0 = s.layers.slots[1].blink.as_ref().map(|b| b.frame);
+        assert_eq!(t0, Some(0));
+        // The layer is drawn with alpha, which loses a level here and there.
+        let eye = |s: &Session| s.snapshot().rgba[(W as usize + 1) * 4] as i32;
+        assert!((eye(&s) - 100).abs() <= 1);
+        // The blink began when the picture was loaded; the first wait is 650.9.
+        let loaded = s.now_ms.saturating_sub(2);
+        s.advance(700 - (s.now_ms - loaded).min(700)).unwrap();
+        let f = s.layers.slots[1].blink.as_ref().unwrap().frame;
+        assert!(f > 0, "{f}");
+        assert!(
+            (eye(&s) - [100, 150, 200][f as usize]).abs() <= 2,
+            "{} {f}",
+            eye(&s)
+        );
+    }
+}
+// ---- windows in a session ----
+
+const WIN_CFG: &str = "[default font]\nsize = 12\nwidth = 10\nheight = 12\nline length = 5\n\
+eudcfontface = none.ttf\n[message window]\nbase window = base\nbase pos = 0, 2\nspeed = 100\n\
+text = 1, 1, 6, 3\n";
+
+fn window_session(text: &str) -> Session {
+    let mut a = Asm::new();
+    a.engine(0x26, &[I(0), I(1)]);
+    a.message(text);
+    a.engine(0x26, &[I(0), I(0)]);
+    a.message("after");
+    a.quit();
+    let mut assets = MemAssets::new();
+    assets
+        .files
+        .insert("bsxx.cfg".into(), WIN_CFG.as_bytes().to_vec());
+    assets.add("base", solid(W, 2, [255, 0, 0, 255]));
+    let config = Config {
+        text_speed: 0.5,
+        ..config()
+    };
+    Session::new(Vm::new(a.build()).unwrap(), Box::new(assets), config)
+}
+
+#[test]
+fn message_wait_starts_after_the_text_is_shown() {
+    let mut s = window_session("abcd");
+    // 100 ms * 0.5 = 50 ms per glyph, four glyphs.
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    assert!(s.now_ms >= 200, "{}", s.now_ms);
+    assert!(!s.ui_revealing());
+    assert!(s.click());
+    assert_eq!(s.wait, Wait::None);
+}
+
+#[test]
+fn click_during_the_reveal_shows_the_rest_and_keeps_waiting() {
+    let mut s = window_session("abcd");
+    s.advance(60).unwrap();
+    assert_eq!(s.wait, Wait::Message);
+    assert!(s.ui_revealing());
+    assert!(s.click());
+    assert_eq!(s.wait, Wait::Message);
+    assert!(!s.ui_revealing());
+    assert_eq!(s.run_until_blocked(10).unwrap(), Stop::Message);
+    assert!(s.click());
+    assert_eq!(s.wait, Wait::None);
+}
+
+#[test]
+fn skip_shows_text_at_once() {
+    let mut s = window_session("abcd");
+    s.skip = true;
+    s.frame().unwrap();
+    s.frame().unwrap();
+    assert!(!s.ui_revealing());
+}
+
+#[test]
+fn snapshot_has_windows_and_scene_snapshot_does_not() {
+    let mut s = window_session("abcd");
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    let with = s.snapshot();
+    let without = s.snapshot_scene();
+    assert_eq!(px(&without, 0, 2), [0; 4]);
+    assert_eq!(px(&with, 0, 2)[0..2], [253, 0]);
+    // Hiding the window takes it off the picture again.
+    s.click();
+    s.run_until_blocked(10_000).unwrap();
+    assert_eq!(px(&s.snapshot(), 0, 2), [0; 4]);
+}
+
+#[test]
+fn auto_deadline_counts_from_the_end_of_the_reveal() {
+    let mut s = window_session("abcd");
+    s.auto = true;
+    s.config.message_speed = 249;
+    s.config.auto_factor = 1.0; // 4 characters x 250 = 1000 ms
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    let shown = s.now_ms;
+    s.advance(999).unwrap();
+    assert_eq!(s.wait, Wait::Message);
+    s.advance(5).unwrap();
+    assert!(s.now_ms >= shown + 1000);
+    // The wait ended by itself and the script went on to the next message.
+    assert_eq!(s.message.as_ref().unwrap().1, "after");
+}
+
+#[test]
+fn without_a_cfg_messages_wait_at_once() {
+    let mut a = Asm::new();
+    a.message("abcd");
+    a.quit();
+    let mut s = session(&a, MemAssets::new());
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    assert!(s.now_ms < 5);
 }

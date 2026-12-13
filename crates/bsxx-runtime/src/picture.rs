@@ -10,6 +10,22 @@ pub const BLEND_COPY: u8 = 0;
 pub const BLEND_KEY: u8 = 1;
 /// Alpha blend.
 pub const BLEND_ALPHA: u8 = 2;
+/// Additive.
+pub const BLEND_ADD: u8 = 3;
+/// Grey tint: the destination moves towards its own grey value.
+pub const BLEND_GREY: u8 = 4;
+pub const BLEND_SCREEN: u8 = 5;
+/// Soft light, gamma form.
+pub const BLEND_SOFT: u8 = 6;
+pub const BLEND_LINEAR_LIGHT: u8 = 7;
+pub const BLEND_MULTIPLY: u8 = 8;
+/// Darkens by the source alpha; the source colour is ignored.
+pub const BLEND_DARKEN: u8 = 9;
+pub const BLEND_BURN: u8 = 10;
+/// Linear dodge.
+pub const BLEND_DODGE: u8 = 11;
+/// The highest mode the compositor knows.
+pub const BLEND_MAX: u8 = 11;
 
 /// One drawn piece of a picture: straight-alpha RGBA, rows top-down, placed
 /// by its own offset inside the picture's canvas.
@@ -21,6 +37,9 @@ pub struct Part {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub blend: u8,
+    /// Opacity of the part itself, 255 when opaque; it is combined with the
+    /// layer's alpha when drawn.
+    pub opacity: u8,
 }
 
 /// A decoded picture: a canvas size and the parts drawn onto it in order
@@ -47,12 +66,14 @@ impl Picture {
                 height,
                 rgba: rgba.repeat(width as usize * height as usize),
                 blend: BLEND_ALPHA,
+                opacity: 255,
             }],
         }
     }
 
-    /// Guess: parts loaded from a file are alpha-blended. The mode a loaded
-    /// image gets in the original was not read.
+    /// Parts loaded from a file take the mode and opacity of their header
+    /// (Read). The data checked has mode 2 in every picture with an alpha
+    /// plane and mode 0 in the others.
     pub fn from_frames(f: bsg::Frames) -> Picture {
         let single = f.images.len() == 1;
         let parts = f
@@ -64,7 +85,8 @@ impl Picture {
                 width: img.width,
                 height: img.height,
                 rgba: img.rgba,
-                blend: BLEND_ALPHA,
+                blend: img.blend_mode,
+                opacity: img.opacity,
             })
             .collect::<Vec<_>>();
         // A plain file is its own canvas; a composition has the size of its
@@ -90,12 +112,27 @@ impl Picture {
 pub trait Assets {
     /// The picture of a file, by name without folder or extension.
     fn picture(&mut self, name: &str) -> Option<Picture>;
+
+    /// The bytes of a keyframe script, by its file name with extension
+    /// (the engine adds nothing to the name a script gives).
+    fn script(&mut self, name: &str) -> Option<Vec<u8>> {
+        let _ = name;
+        None
+    }
+
+    /// A loose file of the game folder by name (`bsxx.cfg`, a font file).
+    fn file(&mut self, name: &str) -> Option<Vec<u8>> {
+        let _ = name;
+        None
+    }
 }
 
 /// Pictures held in memory, for tests.
 #[derive(Debug, Default)]
 pub struct MemAssets {
     pub pictures: HashMap<String, Picture>,
+    pub scripts: HashMap<String, Vec<u8>>,
+    pub files: HashMap<String, Vec<u8>>,
 }
 
 impl MemAssets {
@@ -106,11 +143,25 @@ impl MemAssets {
     pub fn add(&mut self, name: &str, picture: Picture) {
         self.pictures.insert(name.to_string(), picture);
     }
+
+    /// Adds a keyframe script.
+    pub fn add_script(&mut self, name: &str, text: &str) {
+        self.scripts
+            .insert(name.to_string(), text.as_bytes().to_vec());
+    }
 }
 
 impl Assets for MemAssets {
     fn picture(&mut self, name: &str) -> Option<Picture> {
         self.pictures.get(name).cloned()
+    }
+
+    fn script(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.scripts.get(name).cloned()
+    }
+
+    fn file(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.files.get(name).cloned()
     }
 }
 
@@ -213,11 +264,29 @@ pub struct GameAssets {
     game: GameFiles,
     /// Built on first use.
     index: Option<StemIndex>,
+    /// Keyframe scripts by lower-case file name; built on first use.
+    scripts: Option<HashMap<String, Place>>,
+}
+
+/// Whether a file name is an archive of keyframe scripts: `anm*` or
+/// `define*` with the extension `.bsa` or `.mod`, ignoring case.
+fn is_script_archive(path: &str) -> bool {
+    let file = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    (file.starts_with("anm") || file.starts_with("define"))
+        && (file.ends_with(".bsa") || file.ends_with(".mod"))
 }
 
 impl GameAssets {
     pub fn new(game: GameFiles) -> GameAssets {
-        GameAssets { game, index: None }
+        GameAssets {
+            game,
+            index: None,
+            scripts: None,
+        }
     }
 
     /// Stems of all graphics archives in the order the original scans them
@@ -255,7 +324,49 @@ impl GameAssets {
     }
 }
 
+impl GameAssets {
+    /// File names and stems of the script archives; a name seen again later
+    /// replaces the earlier one. Loose folders are not searched.
+    fn build_scripts(&self) -> HashMap<String, Place> {
+        let mut map = HashMap::new();
+        let Ok(files) = self.game.files() else {
+            return map;
+        };
+        let mut paths: Vec<String> = files
+            .into_iter()
+            .map(|f| f.path)
+            .filter(|p| is_script_archive(p))
+            .collect();
+        paths.sort_by_key(|p| p.to_ascii_lowercase());
+        for path in paths {
+            let Ok(archive) = self.game.archive(&path) else {
+                continue;
+            };
+            for e in archive.entries() {
+                let file = e.path.rsplit(['/', '\\']).next().unwrap_or(&e.path);
+                let place = (path.clone(), e.path.clone());
+                // Scripts name their file without the extension (the game's
+                // data has `.txt`), like pictures: the stem is a key too.
+                map.insert(entry_stem(file).to_ascii_lowercase(), place.clone());
+                map.insert(file.to_ascii_lowercase(), place);
+            }
+        }
+        map
+    }
+}
+
 impl Assets for GameAssets {
+    fn script(&mut self, name: &str) -> Option<Vec<u8>> {
+        if self.scripts.is_none() {
+            self.scripts = Some(self.build_scripts());
+        }
+        // Guess: names are compared ignoring case.
+        let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let (arc, path) = self.scripts.as_ref()?.get(&file.to_ascii_lowercase())?;
+        let mut archive = self.game.archive(arc).ok()?;
+        archive.read_path(path).ok()?
+    }
+
     fn picture(&mut self, name: &str) -> Option<Picture> {
         if self.index.is_none() {
             self.index = Some(self.build_index());
@@ -267,6 +378,10 @@ impl Assets for GameAssets {
             return None;
         }
         bsg::decode_all(&data).ok().map(Picture::from_frames)
+    }
+
+    fn file(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.game.read(name).ok()
     }
 }
 

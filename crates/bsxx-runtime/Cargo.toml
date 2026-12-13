@@ -12,3 +12,5 @@ bsxx-format = { path = "../bsxx-format" }
 bsxx-vm = { path = "../bsxx-vm" }
 bsxx-trace = { path = "../bsxx-trace" }
 png = "0.17"
+ab_glyph = "0.2.33"
+encoding_rs = "0.8.35"

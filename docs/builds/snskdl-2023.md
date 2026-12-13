@@ -23,6 +23,15 @@
 | Clear skip, clear auto | 0x411CC0, 0x411DB0 |
 | Transition dispatcher | 0x461530 |
 | Transition kernels | 0x439480 to 0x43B5D0 |
+| Effect object constructor (sine table), box blur 0x16, dot grid 0x17 | 0x4394A0, 0x439AA0, 0x439E50 |
+| Kernels 5 to 7, 8 and 9, 0xA to 0xC, 0xF | 0x43A430 to 0x43A5C0, 0x43A960, 0x43AB10 to 0x43AE80, 0x43A660 |
+| Kernels 0x10 and 0x11 (star), 0x12 to 0x15 (zoom), 0x18, 0x19, 0x1A | 0x43A0B0 and 0x43A250, 0x43A780 and 0x43A870, 0x4399B0, 0x43B200, 0x43B5D0 |
+| Ordered dither (id 1) | 0x43B020 |
+| Picture blitter and its mode table, mode helpers 3 to 11 | 0x494330, 0x494DA8, 0x490FD0 to 0x4919F0 |
+| Picture header read (blend mode at header byte 0x3F, opacity from 0x3E) | 0x492640, 0x5498C0 |
+| Screen effects: compose walk, effect dispatcher | 0x497990, 0x4935C0 |
+| Screen effect bodies: reverse, grey, blur, blackout, afterimage | 0x4938C0, 0x493900, 0x493990 and 0x493C50, 0x493F50, 0x494100 |
+| Flash (0x2B) | 0x4614B0 |
 | Layer manager singleton accessor | 0x4618E0 |
 | Layer load by kind, per-kind handlers | 0x42A270, 0x42CA00 to 0x42D400 |
 | Layer: image change (0x39), replace (0x21), show (0x22) | 0x42AE10, 0x42AC60, 0x42BBF0 |
@@ -31,6 +40,14 @@
 | Slot by number, slot by name, take a free slot, move to tail | 0x4980B0, 0x498130, 0x497B90, 0x498040 |
 | Screen effect slot (0x24) | 0x454950 |
 | Task start, task update | 0x455F40, 0x4560A0 |
+| Keyframe script: load and parse, `<layer>`, `<frame>`, tokenizer | 0x456B30, 0x458A30, 0x458510, 0x458430 |
+| Keyframe script: task init, sample, apply | 0x455FA0, 0x456D30, 0x456880 |
+| Keyframe script: frame from time, loop length | 0x455F10, 0x455EE0 |
+| Script resource table, script archive scan (`anm`, `define`) | 0x47E6A0, 0x469E70 |
+| Attach (0x3F), parts object attach and commands, per-frame update | 0x42BD60, 0x501380, 0x5014C0, 0x500E40 |
+| Choice value register lookup (header entries) | 0x44B830 |
+| Message text time (auto wait) | 0x5066D0 |
+| Character picture update (eye blink) | 0x4FA010 |
 | View object, per-frame view update | 0x45BFE0, 0x45BC80 |
 | Picture loader by name (solid colours, placeholder, composite) | 0x444C40 |
 | Picture decoder | 0x5498C0 |
@@ -85,3 +102,13 @@ How these fit together is in [../sound.md](../sound.md).
 | Scan `X*.bsa`, `X*.mod`, `X*` folders | 0x469E70 |
 | Save, load (BGM, looping SEs, looping voices) | 0x414740, 0x415230 |
 | Scene reset (stops sounds) | 0x411B90 |
+| Message window: cfg loader, position, draw (base), draw (parts) | 0x504D20, 0x5063E0, 0x505AC0, 0x506020 |
+| Message window: per-frame reveal and click glyph, show/hide, set message, flush, clear | 0x505780, 0x505BB0, 0x5066D0, 0x506920, 0x506BC0 |
+| Text object: constructor, init, render at position, next glyph, measure | 0x498AC0, 0x498CD0, 0x498D80, 0x499660, 0x4998E0 |
+| Text: prohibited table, escape and tag reader, glyph rasteriser | 0x499B30, 0x499C40, 0x49AB40 |
+| Font creation from the font settings | 0x443040 |
+| Generic blit (mode, tint); strip frame select and init | 0x494330, 0x404400, 0x404430 |
+| Select window: loader, item init, hit test, item draw, design number | 0x406000, 0x405E80, 0x405F90, 0x406050, 0x403DD0 |
+| Game menu: load, draw | 0x5043C0, 0x5046D0 |
+| Information window: load, draw | 0x5049E0, 0x504B10 |
+| Extra window: load | 0x503D80 |

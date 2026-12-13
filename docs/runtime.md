@@ -38,27 +38,82 @@ Character pictures (kind 3) are made of parts picked from the name, for example 
 
 ## Drawing
 
-Slots are drawn onto a transparent canvas in list order at layer position plus the picture's own offset. Every part of a picture is drawn in file order, each at the layer position plus its own offset (Read). The default mode of a loaded part is alpha (a Guess). With layer alpha 255 the weight is `255 * 255 >> 8`, so a fully opaque pixel is not quite fully opaque (Read). The copy and colour-key modes exist; other modes draw like alpha and are reported. Screen-effect slots (0x24) take a place in the list but draw nothing.
+Slots are drawn onto a transparent canvas in list order at layer position plus the picture's own offset. Every part of a picture is drawn in file order, each at the layer position plus its own offset (Read). A loaded part takes its blend mode from the picture header and its opacity from the header too (Read). In the game's files pictures with an alpha plane carry mode 2 and the others mode 0; solid special pictures are drawn in mode 2. With layer alpha 255 the alpha weight is `255 * 255 >> 8`, so a fully opaque pixel is not quite fully opaque (Read). Mode 0 at an opacity below 255 draws as mode 2 (Read). The part's opacity and the layer alpha are multiplied (Guess). Modes 0 to 11 are done: copy, colour key, alpha, additive, grey tint, screen, soft light, linear light, multiply, darken, colour burn and linear dodge (Read). The destination alpha is left alone by modes 3 to 11. Screen and multiply use the integer form of the build's SIMD loops (Read). A mode above 11 draws as alpha and is reported.
 
-A character picture is first drawn onto a surface of its own: body copied, then hair with the colour key (only when hair mode is on, the default; `Config::hair`), then the face parts in their own mode (Read). The surface is then drawn at the layer position like any other picture. Of the face's second part, a vertical strip of eye frames, only the first frame is drawn; the strip is cut into `Config::eye_frames` equal pieces (6 by default, a Guess until `bsxx.cfg` is read) and the top piece is the open one in the data checked. The hair suffix and the number of stages also come from `bsxx.cfg` and are plain config values for now. A plain body keeps its own offset, so the surface is made large enough to hold the face too (a Guess).
+Every layer is drawn at its position plus the view offset. Screen-effect slots (0x24) act in place on what is drawn below them in the list, over the screen rectangle moved by the view offset and cut to the screen (Read): reverse flips the colour, grey sets all three channels to (B + 2 (R + 2 G)) / 7, blur is a box filter over all four bytes (horizontal radius, then vertical; a radius under 1 skips that pass, over 127 is cut to 127, the window shrinks at the edge), blackout scales the colour by level / 255 (level 0 or less is black, 255 or more does nothing), afterimage mixes the new picture with the one shown now by `argument / 256` (Read). Effects have no timer; they stay until their slot is hidden or deleted. The afterimage is only computed when the screen is drawn (a commit or a view step); the original draws every frame, so its trail keeps building (Guess).
+
+A character picture is first drawn onto a surface of its own: body copied, then hair with the colour key (only when hair mode is on, the default; `Config::hair`), then the face parts in their own mode (Read). The surface is then drawn at the layer position like any other picture. Of the face's second part, a vertical strip of eye frames, only the first frame is drawn; the strip is cut into `Config::eye_frames` equal pieces (6 by default, a Guess until `bsxx.cfg` is read) and the top piece is the open one in the data checked. The hair suffix and the number of stages also come from `bsxx.cfg` and are plain config values for now. The eye strip is cut into `eye pattern` (6 in 侵蝕) frames.
+
+Each character slot blinks on the virtual clock (Read): frames 1 to 5 follow each other every 30 ms (`eye anime interval`), then the eyes are open (frame 0) for a wait that two draws of the C library `rand()` give (LCG seed 1, shared by all slots): if the first draw over 32767 is under 0.8 the wait is the second draw times 800 plus 200 ms, otherwise it is the second times 2000 plus 4000 ms. A step happens when more than the interval has passed. The first wait after a picture appears is drawn the same way (a Guess). A plain body keeps its own offset, so the surface is made large enough to hold the face too (a Guess).
 
 ## Layer actions
 
-Type 0 moves a layer in a line over `time` x 100 ms (Read; rounding toward zero is a Guess). Types 1, 2, 3 and 1999 run for their time and only apply an end position (a Guess); they are reported. Type 6 (named keyframe actions) is not done. Type 7 sets the frame number, which is stored but not drawn. Every end of a wait runs all actions to their end (Read).
+Type 0 moves a layer in a line over `time` x 100 ms (Read; rounding toward zero is a Guess). Types 1 to 3 and 1999 follow the engine's curves (Read), with `time` x 100 ms as the length of a cycle:
+
+- 1 hops: the argument point is the apex; the slot ends at the mirror of its start about the apex's x; `count` hops, a count of 0 or 1 being one.
+- 2 swings by the argument amplitude about its start with one sine period per cycle, `count` cycles.
+- 3 throws: speed and angle in degrees, gravity 9.8, time scaled by 11.066; it ends when the bottom of the picture reaches the screen bottom, at a point worked out beforehand (the step used for that is a Guess).
+- 1999 finishes at once.
+
+Type 7 sets the frame number, which is stored but not drawn. Every end of a wait runs all actions to their end (Read).
+
+Type 6 plays a named keyframe script (`name,number`). The script is a text file (`eyecatch_bg1_sc.txt` in `define.bsa`; scripts name it without the extension, so the archive scan registers stems, as for pictures). `anm*` and `define*` archives are scanned (Read for the roots). The parser follows the engine's: `<layer fps begin end anchor takeover continue surface count layerIncremental>` and `<frame no pos delta_pos opacity scale x_angle y_angle z_angle view layer/>`, an unknown `<layer>` attribute ends the parse, unknown frame attributes are skipped. Playback:
+
+- the frame is `floor(elapsed * fps / 1000)` (fps 29.97 by default); values between keys are linear, before the first and after the last key they hold; integers round down; `layer` is a step track;
+- `number` is added to `no`, `begin` and `end` (so it delays the script); a `begin` or `end` the file does not give stays 0;
+- `count` passes; past `end` the start moves by the pass length (`ceil(999/fps + 1000/fps * end)` ms);
+- position is the anchor point (default centre), opacity is percent, scale draws the picture larger or smaller about its centre (nearest neighbour is a Guess);
+- at the end the slot gets the last key's position and opacity; with `continue` false the opacity becomes 0 (Read); when a script has no opacity key the opacity from before is kept;
+- if frame 0 is before `begin` and `takeover` is false the slot is hidden (opacity 0) until the first key;
+- while skipping, a named action that is the only task is finished at once (Guess for the exact condition).
+
+Not applied: rotation (the units and the quad maths were not read), the `view` rectangle (a crop), and `layer` for pictures that are one strip rather than several parts (a picture with several parts shows only the chosen one).
+
+Opcode 0x3F attaches a script to a layer (Guess: any slot, the engine wants a parts object) and starts it on the clock. Only opacity, `delta_pos` and `layer` are applied (a parts object has no position or scale of its own). It is not a task; nothing waits for it. It plays `count` passes (0 loops for ever) and holds the last frame. `*set<N>`, `*stop[<N>]` and `*resume` are commands on the attached script; what they exactly do is a Guess, in the engine they set a frame, a stop frame and the restart.
+
+An animation that changes a slot of the last commit shows on the screen at once: the screen is drawn again from the layer list for the slots that commit drew, with the same drawing as a commit (position and draw offset, chosen part, scale, part opacity and blend modes, the view offset and the screen effects in list order). That is a Guess; the original's staging was not fully read.
 
 ## Commit and transitions
 
-A commit draws the layer list into a new picture and starts a transition from what is shown now. It never blocks; a wait does. Progress is `elapsed / duration * 255`, truncated; above 255 the transition is over (Read). Implemented: cut (0), ordered dither (1; the matrix axis order is a Guess), cross-fade (2), hard and soft rule wipes (3, 4), additive (0xD) and subtractive (0xE). The cross-fade uses the original's unsigned wrapping arithmetic. Other numbers draw as a cross-fade and are reported. A rule picture of another size than the screen is stretched by repeating its edge pixels (a Guess).
+A commit draws the layer list into a new picture and starts a transition from what is shown now. It never blocks; a wait does. Progress is `elapsed / duration * 255`, truncated; above 255 the transition is over (Read). Implemented: cut (0), ordered dither (1), cross-fade (2), hard and soft rule wipes (3, 4), shake with skew, sideways and up and down (5, 6, 7), mosaic in and out (8, 9), three soft comb wipes (0xA, 0xB, 0xC), additive (0xD), subtractive (0xE), spin (0xF), star window (0x10, 0x11), zoom (0x12, 0x13), zoom from a dot (0x14, 0x15), box blur (0x16), dot grid dissolve (0x17), fade from black (0x18), zoomed white overlay through a rule picture (0x19) and flipping tiles (0x1A). All of them are read from the engine; the sine table is built with the float value of pi, so its peaks are 254. The cross-fade uses the original's unsigned wrapping arithmetic. A number above 0x1A ends the transition at once, as the engine does, and is reported.
+
+The original's pictures are bottom-up in memory and the kernels work on rows in that order, so the runtime flips the canvases for kernels 1 and 5 to 0x1A. Row 0 of the dither matrix is the bottom screen row, the comb 0xB runs from the top and 0xC from the bottom, and the dot grids start at the bottom left. That every picture in the engine is bottom-up is a Guess. The shake kernels 5 to 7 write only the pixels they reach, and 0x19 and the alpha bytes of the combs build on what the buffer holds, so a transition owns one output canvas: it starts as the old picture and each step is drawn into it in place (the original does the same on its display buffer; Guess for the start state). Transition 0x19 reads the auxiliary buffer: the rule picture of the last 0x28 commit, or the colour of the last flash; with neither it overlays nothing. A rule picture of another size than the screen is stretched by repeating its edge pixels (a Guess).
 
 ## Waits, input, choices
 
-- Message: ends on a click, or by itself in auto mode after a fixed time (a Guess; the original works it out from the text and voice). While skipping, a message does not wait.
+- Message: ends on a click, or by itself in auto mode after `max(floor(len * (speed * f + 1)), voice)` ms (Read). `len` counts UTF-16 units of the text as scripted, `speed` is `[message window] speed` of bsxx.cfg (100 in 侵蝕; `Config::message_speed`) and `f` is 0.5 (`Config::auto_factor`; the original sets it from a user option). The voice length is not known to the runtime yet, so the voice term is 0; skipping drops it, and while skipping a message does not wait.
 - Timer (`wait` modes 0 and 1): only time ends it; a click does nothing (Read). Mode 1 also turns skip and auto off.
 - Effects (mode 2): ends when no action runs and the view has arrived. A running transition does not hold it (Read).
 - Mode 3 and up: waits for a click (a Guess).
-- Choices: picking one whose target is a label jumps to it (Read). A choice that stores a value into a variable is reported and the script goes on; which variable is not known. The picks are counted by choice number.
+- Choices: picking one whose target is a label jumps to it (Read). A choice that stores a value writes it into the variable that the script header lists for register 1000, then the script goes on (Read; see [vm.md](vm.md)); with no such entry the value is dropped and reported. The picks are counted by choice number and stop at 255.
 
-The view (`view` modes 1 and 2) moves the whole picture; the sign and the straight-line movement are Guesses (the original eases the movement).
+## View, shake and flash
+
+The view offset is added to every layer position (and to the screen-effect rectangle) when the scene is drawn (Read). Modes 1 and 2 set the target to the negative of the arguments (mode 2 moves the old target, so repeated calls add up). The view is stepped once per frame in the original, by the chase: with `r` the share of the duration that has passed, it moves `1 - (1 - r)^4.5` of the distance left, truncated; when both axes move 0 it snaps to the target, and it does so at `r >= 1` (Read). The runtime steps it every `Config::view_step_ms` (16 ms, a Guess for the original's frame time), counted from the call, so the path depends on that step as it does in the original. A short move therefore often lands in one step. Modes 3, 4 and 5 shake sideways, up and down, or both for `time` x 100 ms: each step adds `(256 - u) sin(u) / 16` sideways and `8 cos(u)` vertically to the current offset, with `u = 1024 (1 - s)` and `s` the share of the shake time that has passed (Read); the next step snaps the offset back to the target first, so the shake is a rattle around it. An effects wait does not wait for a shake. The original only shakes (and flashes) when a user option is set; the runtime treats the option as set (Guess).
+
+Flash (0x2B) fills the screen with the colour for 50 ms and shows the scene for 50 ms, `count` times; the original sleeps, so nothing else runs (Read). The session fetches nothing from the VM for `count` x 100 ms and `snapshot` shows the colour in the first half of each 100 ms. A count of 0 or less only fills the auxiliary buffer.
+
+## Windows and text
+
+Windows are not part of the scene. `Session::snapshot()` draws the ones that are on over the scene at the time it is called; `snapshot_scene()` gives the scene alone. Order: message, game, information, extra (a Guess: the order of their numbers), then the select window while a choice is waited for. A game folder without `bsxx.cfg` has no windows, and messages then wait at once as before.
+
+Message window (Read unless marked):
+
+- The base picture sits at `base pos`, or centred on the bottom edge when the key is missing. The text is drawn into a bitmap of the base picture's size at the `text` position; the name into its own bitmap of the `name` size at the `name` position, in white and then tinted with `name color` (multiply, keeping alpha; Guess, as is ignoring the colour's alpha byte). A name colour of 0 means no tint. Order: base, text, name, click glyph.
+- The click glyph (unagashi) is drawn only while a message waits for a click, auto mode is off and all text is shown. Its frame goes to the next one every `unagashi speed` ms and wraps. `unagashi info` has four numbers in the data checked (frame width, frame height, frames per row, frames); one number means that many frames stacked at the picture's width.
+- Hiding the window (`window_show` off) erases name and text. Showing it again does not bring them back. A message does not show the window by itself.
+- The text appears one glyph per frame: a glyph is added once the time since the last one is at least `(int)(speed * factor)` ms, so one glyph per frame at most. `Config::text_speed` is the factor; 0, or skipping, shows all text at once. The factor's default (0.5) is a Guess. A message wait is not offered to the caller (`run_until_blocked`) until all text is shown; a click during the reveal shows the rest and keeps waiting (Guess). In auto mode the deadline counts from the end of the reveal (Guess).
+
+Text layout and glyphs (Read):
+
+- Every character advances by the font's `width`; lines are `height` apart; a line has `line length` cells, and one character of the `prohibited` set may hang after a full line. No other look-ahead. The `prohibited` string is kept as written in the file, so its trailing backslash keeps a full line from breaking just before a `\n` (Guess: the engine may handle the `\n` in the file differently).
+- Escapes `\n`, `\b` (scale 1.5), `\s` (0.75), `\m` (1), `\r` (base colour); other escapes are dropped. Tags `<color RRGGBB>` and `</color>`; `<flash>`, `<img>` and unknown tags take no space and are reported once.
+- A glyph is a one-bit picture at four times the size, filtered by 4 x 4 blocks to alpha `n * 255 >> 4`. The font height is `size * 96 / 72` pixels. The glyph is placed at the pen plus 2 pixels plus the bearing. With `edge`, a glyph pixel becomes its colour darkened by its alpha with alpha 255 and the eight neighbours take the pixel's alpha by OR; `shadow` ORs the alpha into the pixel that many pixels down and right. The engine's one-bit glyph comes from the system's rasteriser; here a pure-Rust rasteriser (`ab_glyph`) is thresholded at half coverage instead, so shapes differ a little.
+- The game names a face of the system (`fontface`) that is not among its files. `Config::font` holds the bytes of a font to use for it; `bsxx-tool snap` looks for a Japanese system font or takes `--font`. `eudcfontface` is a font file in the game folder with the private-use characters; it is used for U+E040 to U+E0FF (moved by 0x5000) and as a fallback for characters the main font lacks.
+
+Select window: the design comes from the first choice's `kind` (-2 is `option2 auto type`, 0 to 9 itself, -101 and below is -100 minus it, anything else 0). Items are stacked around `vertical datum line`, centred, spaced by `interval` plus the hit picture's height; each shows frame 0 of the item picture (which items use frame 1 is not known), then its text at `text pos` with the alignment, tinted with `default color`, then the icon. Nothing is hovered in a headless run. No script of the game that was run through 20000 clicks reached a choice, so this part is only tested with pictures built in code.
+
+Game window: base, then the three lamp icons. The auto lamp shows frame 1 in auto mode; the others stay on frame 0 because the settings they follow are not modelled (Guess). Information and extra windows: base, then the hold icon.
 
 ## Events
 
@@ -66,12 +121,13 @@ The runtime does not play sounds or show text. It hands them to the caller as ev
 
 ## Not done
 
-- Windows and text drawing. `window_show` only keeps its state; the window layout comes from `bsxx.cfg`, which is not read yet, so the screen size is an option.
-- Named layer actions and the curves of action types 1, 2, 3 and 1999.
-- Screen effects (0x24), flash (0x2B), view anchors and view modes 3 to 5, `attach` (0x3F).
-- Composite picture names starting with `|`; animation frames of a picture (the eye blink, frame numbers); other blend modes of parts (the mode in a file's header is not read).
+- Windows: the face picture of the message window (where the face name comes from is not known), the multi-message slots, the cut-in and counter overlays, window opacity, the hover state and item frame of the select window, the date and number displays of the information window, and sliding in `show area`.
+- Text: the bold weight of the font, the vertical writing of a face starting with `@`, and the private-use characters U+E000 to U+E004 (their table is not read).
+- The real `bsxx.cfg` reader; the window settings come from a small stand-in (`windows/cfg.rs`), and the screen size is still an option.
+- Keyframe scripts: rotation, the `view` crop, strip pictures for the `layer` track; the auto start of a parts object's script when its picture loads.
+- View mode 0 (look at an anchor): the anchor numbers and the database file are not read, so it is reported.
+- Composite picture names starting with `|`; frame numbers of a picture; blend modes above 11 (a mask blit). The `is animeted` system command is not answered, so scripts that wait on it with a host-less runner take their no-animation branch.
 - Character pictures: the engine's own outfit stage, the position database offsets, tall pictures' view shift, and the extra face variants.
 - Loose picture folders and archives other than the graphics archives are not searched.
-- Transitions other than the ones listed above.
-- Choices that store a value; named `system` commands (a caller can supply a host).
+- Named `system` commands (a caller can supply a host); the voice length for auto mode.
 - Saves, Lua, sound.

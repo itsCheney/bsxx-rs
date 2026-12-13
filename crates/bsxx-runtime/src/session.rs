@@ -1,16 +1,18 @@
 //! The engine: runs the VM's engine opcodes against the layer list, the
 //! clock and the waits.
 
-use crate::actions::{Motion, Task, Tasks};
+use crate::actions::{projectile_end, Motion, Named, PartsAnim, PartsCommand, Task, Tasks};
+use crate::bustup::{Blink, CrtRand};
 use crate::clock::{Rng, SplitMix64};
-use crate::compose::{compose, Canvas};
-use crate::layers::{Layers, State};
+use crate::compose::{compose_slots, compose_slots_where, Canvas};
+use crate::layers::{is_effect_kind, Layers, Slot, State};
 use crate::picture::{load_picture, Assets, Picture};
 use crate::trace::{trace_args, trace_call};
 use crate::transition;
+use crate::windows::{DrawState, Windows};
 use bsxx_trace::{Arg, Call};
 use bsxx_vm::{opcodes, Choice, Error, Fetched, Vm};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -28,9 +30,12 @@ pub struct Config {
     pub seed: u64,
     /// Virtual milliseconds one frame takes.
     pub frame_ms: u32,
-    /// How long an auto-advanced message waits. Guess: the original works
-    /// this out from the text and the voice.
-    pub auto_ms: u32,
+    /// bsxx.cfg [message window] `speed`: the slowest wait per character in
+    /// ms. 100 in the game checked.
+    pub message_speed: i32,
+    /// The auto-advance factor `f` (the user's "click wait" option turned
+    /// around; 0.5 by default).
+    pub auto_factor: f64,
     /// Hair mode: the hair picture of a character is drawn (default on in
     /// the game; the player can switch it).
     pub hair: bool,
@@ -43,6 +48,18 @@ pub struct Config {
     /// Number of outfit stages (0 to this minus 1). Comes from bsxx.cfg
     /// ([bustup setting] `max strip`); Guess until the cfg reader lands.
     pub outfit_stages: u32,
+    /// Virtual milliseconds between two steps of the view. The original
+    /// steps the view once per drawn frame, so its movement depends on the
+    /// frame rate. Guess: about 60 frames a second.
+    pub view_step_ms: u32,
+    /// Bytes of the font file that draws the text (the game names a face of
+    /// the system, which the runtime does not have). Without it only the
+    /// game's own font file draws, which holds private-use characters.
+    pub font: Option<Vec<u8>>,
+    /// The user's message speed factor: a glyph is shown every
+    /// `(int)(speed * factor)` ms; 0 shows all text at once. Guess: the
+    /// default is not known.
+    pub text_speed: f32,
 }
 
 impl Default for Config {
@@ -52,11 +69,15 @@ impl Default for Config {
             height: 600,
             seed: 0,
             frame_ms: 1,
-            auto_ms: 2000,
+            message_speed: 100,
+            auto_factor: 0.5,
             hair: true,
             hair_suffix: "_hair".to_string(),
             eye_frames: 6,
             outfit_stages: 7,
+            view_step_ms: 16,
+            font: None,
+            text_speed: 0.5,
         }
     }
 }
@@ -130,16 +151,58 @@ struct Transition {
     old: Canvas,
     new: Canvas,
     rule: Option<Canvas>,
+    /// What the transition shows now. It lives for the whole transition:
+    /// it starts as the old picture and each step is drawn into it, as the
+    /// original draws into the display buffer (some kernels build on what
+    /// is already there).
+    out: Canvas,
+    /// The step still has to be drawn.
+    dirty: bool,
 }
 
-/// The view offset, which moves the whole picture.
+/// The view offset, which moves every layer when the screen is drawn.
 #[derive(Debug, Clone, Copy, Default)]
 struct View {
     cur: (i32, i32),
     target: (i32, i32),
-    start: (i32, i32),
     start_ms: u64,
     dur_ms: f64,
+    /// Shake: 0 none, 1 sideways, 2 up and down, 3 both.
+    shake: u8,
+    shake_start_ms: u64,
+    shake_dur_ms: f64,
+    /// What the last step of the shake added to `cur`.
+    shake_added: (i32, i32),
+    /// The clock value of the next step.
+    next_step_ms: u64,
+}
+
+impl View {
+    /// The view has arrived (a running shake does not count).
+    fn settled(&self) -> bool {
+        (
+            self.cur.0.wrapping_sub(self.shake_added.0),
+            self.cur.1.wrapping_sub(self.shake_added.1),
+        ) == self.target
+    }
+
+    fn busy(&self) -> bool {
+        !self.settled() || self.shake != 0
+    }
+}
+
+/// A flash (opcode 0x2B): the screen is a plain colour for 50 ms, then the
+/// scene for 50 ms, `count` times, and the engine does nothing else.
+struct Flash {
+    start_ms: u64,
+    count: u32,
+    rgb: [u8; 3],
+}
+
+impl Flash {
+    fn end_ms(&self) -> u64 {
+        self.start_ms + self.count as u64 * 100
+    }
 }
 
 pub struct Session {
@@ -166,12 +229,36 @@ pub struct Session {
     rng: Box<dyn Rng>,
     host: Option<Box<dyn Host>>,
     display: Canvas,
+    /// The layer list as of the last commit; the view redraws from it.
+    committed: Vec<Slot>,
+    /// Ids of the slots of the last commit (drawn ones and screen effects);
+    /// they are the ones an animation shows.
+    committed_ids: BTreeSet<u64>,
+    /// An animation changed a committed slot since the last commit: the
+    /// screen is composed from the live layer list, not the snapshot.
+    live: bool,
+    /// The auxiliary buffer of the original: the last rule picture, or the
+    /// colour of the last flash. Transition 0x19 reads it.
+    aux: Option<Canvas>,
+    flash: Option<Flash>,
     transition: Option<Transition>,
     view: View,
+    ui: Option<Windows>,
     choices: Vec<Choice>,
+    crt: CrtRand,
     auto_deadline: Option<u64>,
+    /// How long the current message waits in auto mode, in ms.
+    auto_wait: u64,
     calls: Vec<Call>,
     quit: bool,
+}
+
+/// The auto-advance wait in ms for a text of `len` UTF-16 units.
+pub fn auto_wait_ms(len: usize, speed: i32, factor: f64, voice_ms: u64) -> u64 {
+    let text = (len as f64 * (speed as f64 * factor + 1.0))
+        .floor()
+        .max(0.0) as u64;
+    text.max(voice_ms)
 }
 
 fn vm_error(what: impl std::fmt::Display) -> Error {
@@ -179,11 +266,24 @@ fn vm_error(what: impl std::fmt::Display) -> Error {
 }
 
 impl Session {
-    pub fn new(vm: Vm, assets: Box<dyn Assets>, config: Config) -> Session {
-        Session {
+    pub fn new(vm: Vm, mut assets: Box<dyn Assets>, mut config: Config) -> Session {
+        let tasks = Tasks {
+            screen_h: config.height as i32,
+            ..Tasks::default()
+        };
+        let loaded = Windows::load(
+            assets.as_mut(),
+            (config.width, config.height),
+            config.font.take(),
+        );
+        let (ui, notes) = match loaded {
+            Some((w, n)) => (Some(w), n),
+            None => (None, Vec::new()),
+        };
+        let mut s = Session {
             vm,
             layers: Layers::new(),
-            tasks: Tasks::default(),
+            tasks,
             now_ms: 0,
             wait: Wait::None,
             windows: [false; 4],
@@ -198,14 +298,26 @@ impl Session {
             rng: Box::new(SplitMix64::new(config.seed)),
             host: None,
             display: Canvas::new(config.width, config.height),
+            committed: Vec::new(),
+            committed_ids: BTreeSet::new(),
+            live: false,
+            aux: None,
+            flash: None,
             transition: None,
             view: View::default(),
+            ui,
             choices: Vec::new(),
+            crt: CrtRand::default(),
             auto_deadline: None,
+            auto_wait: 0,
             calls: Vec::new(),
             quit: false,
             config,
+        };
+        for n in notes {
+            s.report(n);
         }
+        s
     }
 
     pub fn set_host(&mut self, host: Box<dyn Host>) {
@@ -229,6 +341,16 @@ impl Session {
         std::mem::take(&mut self.calls)
     }
 
+    /// The view offset now (what is added to every layer position).
+    pub fn view_offset(&self) -> (i32, i32) {
+        self.view.cur
+    }
+
+    /// Whether a flash is running.
+    pub fn flashing(&self) -> bool {
+        self.flash.is_some()
+    }
+
     /// Whether a transition is running.
     pub fn transitioning(&self) -> bool {
         self.transition.is_some()
@@ -245,28 +367,64 @@ impl Session {
 
     // ---- the screen ----
 
-    /// What is shown now, without the view offset.
+    /// What is shown now (the display, or the step of a running
+    /// transition), without a flash.
     fn current_display(&self) -> Canvas {
         match &self.transition {
+            None if self.live => self.compose_committed(Some(&self.display)),
             None => self.display.clone(),
-            Some(t) => {
-                let mut out = Canvas::new(self.config.width, self.config.height);
-                transition::render(t.id, t.p, &t.old, &t.new, t.rule.as_ref(), &mut out);
-                out
-            }
+            Some(t) => t.out.clone(),
         }
     }
 
-    /// The screen as it looks now: the display (finished, or in the middle
-    /// of a transition) moved by the view offset.
+    /// The screen as it looks now: the scene with the windows that are on
+    /// drawn over it. A flash replaces everything with its colour during
+    /// the "on" halves.
     pub fn snapshot(&self) -> Canvas {
-        let shown = self.current_display();
-        let (dx, dy) = self.view.cur;
-        // Guess: the picture moves by the view offset itself, not its negative.
-        if (dx, dy) == (0, 0) {
-            shown
-        } else {
-            shown.shifted(dx, dy)
+        if let Some(f) = &self.flash {
+            if (self.now_ms.saturating_sub(f.start_ms)) % 100 < 50 {
+                let mut c = Canvas::new(self.config.width, self.config.height);
+                for px in c.rgba.chunks_exact_mut(4) {
+                    px.copy_from_slice(&[f.rgb[0], f.rgb[1], f.rgb[2], 255]);
+                }
+                return c;
+            }
+        }
+        let mut c = self.snapshot_scene();
+        if let Some(ui) = &self.ui {
+            let revealing = self.ui_revealing();
+            let st = DrawState {
+                now_ms: self.now_ms,
+                waiting_click: self.wait == Wait::Message && !revealing,
+                selecting: self.wait == Wait::Select,
+                auto: self.auto,
+                shown: self.windows,
+            };
+            ui.draw(&mut c, &st);
+        }
+        c
+    }
+
+    /// Whether message text is still being shown glyph by glyph.
+    pub fn ui_revealing(&self) -> bool {
+        self.ui.as_ref().is_some_and(|u| u.revealing())
+    }
+
+    /// The scene without windows (the view offset is already in it).
+    pub fn snapshot_scene(&self) -> Canvas {
+        self.current_display()
+    }
+
+    /// Draws the step of the transition into its canvas when the progress
+    /// or the new picture changed.
+    fn draw_transition(&mut self) {
+        let Some(t) = &mut self.transition else {
+            return;
+        };
+        if t.dirty {
+            t.dirty = false;
+            let rule = t.rule.as_ref().or(self.aux.as_ref());
+            transition::render(t.id, t.p, &t.old, &t.new, rule, &mut t.out);
         }
     }
 
@@ -279,34 +437,140 @@ impl Session {
         if p > 255 {
             let t = self.transition.take().expect("transition");
             self.display = t.new;
-        } else {
+        } else if p != t.p {
             t.p = p;
+            t.dirty = true;
+            self.draw_transition();
         }
     }
 
+    /// The layers of the last commit drawn with the current view offset
+    /// and the screen effects. After an animation (`live`) the slots come
+    /// from the layer list as it is now, so animated position, part, scale
+    /// and eye frame show without a new commit; otherwise from the list as
+    /// it was at the commit.
+    fn compose_committed(&self, shown: Option<&Canvas>) -> Canvas {
+        let (w, h) = (self.config.width, self.config.height);
+        if self.live {
+            compose_slots_where(&self.layers.slots, w, h, self.view.cur, shown, |s| {
+                self.committed_ids.contains(&s.id)
+            })
+        } else {
+            compose_slots(&self.committed, w, h, self.view.cur, shown)
+        }
+    }
+
+    /// Draws the committed layers again with the current view offset.
+    fn recompose(&mut self) {
+        match &self.transition {
+            Some(t) => {
+                let new = self.compose_committed(Some(&t.old));
+                if let Some(t) = &mut self.transition {
+                    t.new = new;
+                    t.dirty = true;
+                }
+                self.draw_transition();
+            }
+            None => {
+                self.display = self.compose_committed(Some(&self.display));
+            }
+        }
+    }
+
+    /// One step of the view, at most once in `view_step_ms`: the chase
+    /// towards the target, then the shake.
     fn step_view(&mut self) {
         let v = &mut self.view;
-        if v.cur == v.target {
+        if self.now_ms < v.next_step_ms || (!v.busy()) {
             return;
         }
-        let elapsed = self.now_ms.saturating_sub(v.start_ms) as f64;
-        if v.dur_ms <= 0.0 || elapsed >= v.dur_ms {
-            v.cur = v.target;
-        } else {
-            let t = elapsed / v.dur_ms;
-            let l = |a: i32, b: i32| a + ((b - a) as f64 * t) as i32;
-            v.cur = (l(v.start.0, v.target.0), l(v.start.1, v.target.1));
+        v.next_step_ms = self.now_ms + self.config.view_step_ms.max(1) as u64;
+        let before = v.cur;
+        v.shake_added = (0, 0);
+        let (dx, dy) = (
+            v.target.0.wrapping_sub(v.cur.0),
+            v.target.1.wrapping_sub(v.cur.1),
+        );
+        if (dx, dy) != (0, 0) {
+            let elapsed = self.now_ms.saturating_sub(v.start_ms) as f64;
+            let r = if v.dur_ms > 0.0 {
+                elapsed / v.dur_ms
+            } else {
+                f64::INFINITY
+            };
+            if r >= 1.0 {
+                v.cur = v.target;
+            } else {
+                // Each step covers a growing share of what is left.
+                let q = 1.0 - (1.0 - r).powf(4.5);
+                let (sx, sy) = ((q * dx as f64) as i32, (q * dy as f64) as i32);
+                if (sx, sy) == (0, 0) {
+                    v.cur = v.target;
+                } else {
+                    v.cur = (v.cur.0.wrapping_add(sx), v.cur.1.wrapping_add(sy));
+                }
+            }
+        }
+        if v.shake != 0 {
+            let elapsed = self.now_ms.saturating_sub(v.shake_start_ms) as f64;
+            let s = if v.shake_dur_ms > 0.0 {
+                elapsed / v.shake_dur_ms
+            } else {
+                f64::INFINITY
+            };
+            if s >= 1.0 {
+                v.shake = 0;
+            } else {
+                let u = 1024.0 * (1.0 - s);
+                if v.shake & 1 != 0 {
+                    v.shake_added.0 = ((256.0 - u) * u.sin() / 16.0) as i32;
+                }
+                if v.shake & 2 != 0 {
+                    v.shake_added.1 = (8.0 * u.cos()) as i32;
+                }
+                v.cur = (
+                    v.cur.0.wrapping_add(v.shake_added.0),
+                    v.cur.1.wrapping_add(v.shake_added.1),
+                );
+            }
+        }
+        if v.cur != before {
+            self.recompose();
         }
     }
 
     fn move_view(&mut self, target: (i32, i32), dur_ms: f64) {
         let v = &mut self.view;
-        v.start = v.cur;
         v.start_ms = self.now_ms;
         v.dur_ms = dur_ms;
         v.target = target;
+        v.next_step_ms = self.now_ms + self.config.view_step_ms.max(1) as u64;
         if dur_ms < 0.001 {
             v.cur = target;
+            v.shake_added = (0, 0);
+            self.recompose();
+        }
+    }
+
+    /// Opcode 0x2B. Guess: the original only flashes when a user option
+    /// allows it; here the option counts as set.
+    fn start_flash(&mut self, r: i32, g: i32, b: i32, count: i32) {
+        let colour = 0xFF00_0000u32
+            | ((r as u32 & 0xFF) << 16)
+            | ((g as u32 & 0xFFFF) << 8)
+            | (b as u32 & 0xFF);
+        let rgb = [(colour >> 16) as u8, (colour >> 8) as u8, colour as u8];
+        let mut aux = Canvas::new(self.config.width, self.config.height);
+        for px in aux.rgba.chunks_exact_mut(4) {
+            px.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        }
+        self.aux = Some(aux);
+        if count > 0 {
+            self.flash = Some(Flash {
+                start_ms: self.now_ms,
+                count: count as u32,
+                rgb,
+            });
         }
     }
 
@@ -320,32 +584,60 @@ impl Session {
             .filter(|s| s.is_drawn())
             .filter_map(|s| s.picture.as_ref())
             .flat_map(|p| p.parts.iter().map(|q| q.blend))
-            .filter(|&b| b > crate::picture::BLEND_ALPHA)
+            .filter(|&b| b > crate::picture::BLEND_MAX)
             .collect();
         for m in odd {
             self.report(format!("picture blend mode {m}: drawn as alpha"));
         }
+        if rule.is_some() {
+            self.aux = rule.clone();
+        }
         let old = self.current_display();
-        let new = compose(&self.layers, self.config.width, self.config.height);
-        if id == 0 || dur < 0.001 {
+        self.committed = self.layers.slots.clone();
+        self.committed_ids = self
+            .committed
+            .iter()
+            .filter(|s| s.is_drawn() || (s.state == State::Visible && is_effect_kind(s.kind)))
+            .map(|s| s.id)
+            .collect();
+        self.live = false;
+        let new = compose_slots(
+            &self.committed,
+            self.config.width,
+            self.config.height,
+            self.view.cur,
+            Some(&old),
+        );
+        // A number without a kernel ends the transition at once, as the
+        // original does.
+        if !transition::is_supported(id) && !self.skip {
+            self.report(format!(
+                "transition {id:#x}: no such transition, shown at once"
+            ));
+        }
+        if !transition::is_supported(id) || id == 0 || dur < 0.001 {
             self.display = new;
             self.transition = None;
             return;
         }
-        if !transition::is_supported(id) {
-            self.report(format!("transition {id:#x}: drawn as a cross-fade"));
-        } else if transition::needs_rule(id) && rule.is_none() {
+        if transition::needs_rule(id) && rule.is_none() && self.aux.is_none() && id != 0x19 {
             self.report(format!("transition {id:#x} without a rule picture"));
         }
-        self.transition = Some(Transition {
+        let mut t = Transition {
             id,
             start_ms: self.now_ms,
             dur_ms: dur,
             p: 0,
+            out: old.clone(),
             old,
             new,
             rule,
-        });
+            dirty: true,
+        };
+        let rule = t.rule.as_ref().or(self.aux.as_ref());
+        transition::render(t.id, t.p, &t.old, &t.new, rule, &mut t.out);
+        t.dirty = false;
+        self.transition = Some(t);
     }
 
     /// A screen-sized canvas from a rule picture; Guess: a picture of another
@@ -384,16 +676,17 @@ impl Session {
         pic.map(Rc::new)
     }
 
-    /// A character picture (kind 3) built from its parts.
-    fn fetch_bustup(&mut self, name: &str) -> Option<Rc<Picture>> {
+    /// A character picture (kind 3): its parts, to be drawn with an eye
+    /// frame.
+    fn fetch_bustup(&mut self, name: &str) -> Option<Rc<crate::bustup::Bustup>> {
         let opts = crate::bustup::Options {
             hair: self.config.hair,
             hair_suffix: self.config.hair_suffix.clone(),
             eye_frames: self.config.eye_frames,
             outfit_stages: self.config.outfit_stages,
         };
-        match crate::bustup::load_bustup(self.assets.as_mut(), name, &opts) {
-            Some(p) => Some(Rc::new(p)),
+        match crate::bustup::build_bustup(self.assets.as_mut(), name, &opts) {
+            Some(b) => Some(Rc::new(b)),
             None => {
                 self.report(format!("picture not found: {name:?}"));
                 None
@@ -405,27 +698,64 @@ impl Session {
     /// visible, or failed when the picture is missing.
     fn set_picture(&mut self, pos: usize, name: &str) {
         let bustup = self.layers.slots[pos].kind == 3 && crate::bustup::is_bustup_name(name);
+        let mut set = None;
         let (pic, state) = if name == "reserved" {
             (None, State::Visible)
+        } else if bustup {
+            match self.fetch_bustup(name) {
+                Some(b) => {
+                    let frame = match &self.layers.slots[pos].blink {
+                        Some(bl) if bl.frame < b.frames() => bl.frame,
+                        _ => 0,
+                    };
+                    let pic = Rc::new(b.render(frame));
+                    set = Some(b);
+                    (Some(pic), State::Visible)
+                }
+                None => (None, State::Failed),
+            }
         } else {
-            let found = if bustup {
-                self.fetch_bustup(name)
-            } else {
-                self.fetch_picture(name)
-            };
-            match found {
+            match self.fetch_picture(name) {
                 Some(p) => (Some(p), State::Visible),
                 None => (None, State::Failed),
             }
         };
+        let now = self.now_ms;
+        let blink = match (set, self.layers.slots[pos].blink.take()) {
+            (Some(b), Some(mut old)) => {
+                if old.frame >= b.frames() {
+                    old.frame = 0;
+                }
+                old.set = b;
+                Some(old)
+            }
+            (Some(b), None) if b.frames() >= 2 => Some(Blink::new(b, now, &mut self.crt)),
+            _ => None,
+        };
         let s = &mut self.layers.slots[pos];
         s.picture = pic;
         s.state = state;
+        s.blink = blink;
+    }
+
+    /// Moves every eye blink to the current time; returns whether a picture
+    /// changed.
+    fn step_blinks(&mut self) -> bool {
+        let now = self.now_ms;
+        let mut changed = false;
+        for s in self.layers.slots.iter_mut() {
+            let Some(b) = s.blink.as_mut() else { continue };
+            if b.step(now, &mut self.crt) {
+                s.picture = Some(Rc::new(b.set.render(b.frame)));
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn free_slot(&mut self, pos: usize) {
         let id = self.layers.slots[pos].id;
-        self.tasks.list.retain(|t| t.slot != id);
+        self.tasks.drop_slot(id);
         self.layers.free(pos);
     }
 
@@ -492,7 +822,7 @@ impl Session {
                 // the layer list: it becomes layer 0 and the layers built
                 // on it start again.
                 self.tasks.finish_all(&mut self.layers);
-                self.tasks.list.clear();
+                self.tasks.clear();
                 self.layers.clear();
                 let p = self.layers.alloc(kind, name);
                 self.set_picture(p, name);
@@ -588,6 +918,37 @@ impl Session {
         Ok(())
     }
 
+    /// Splits `name,number` of a named action at the first comma; the
+    /// number is read like `wcstol` (0 when there is none).
+    fn split_action_name(text: &str) -> (String, i32) {
+        match text.split_once(',') {
+            None => (text.to_string(), 0),
+            Some((name, rest)) => {
+                let r = rest.trim_start();
+                let end = r
+                    .char_indices()
+                    .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+'))))
+                    .map_or(r.len(), |(i, _)| i);
+                (name.to_string(), r[..end].parse().unwrap_or(0))
+            }
+        }
+    }
+
+    /// Loads a keyframe script by file name; reports it when it is missing.
+    fn load_keyframes(
+        &mut self,
+        name: &str,
+        number: i32,
+    ) -> Option<Rc<crate::keyframes::Keyframes>> {
+        match self.assets.script(name) {
+            Some(data) => Some(Rc::new(crate::keyframes::parse(&data, number))),
+            None => {
+                self.report(format!("action script not found: {name:?}"));
+                None
+            }
+        }
+    }
+
     fn layer_action(&mut self) -> Result<()> {
         let layer = self.vm.arg(1)?;
         let kind = self.vm.arg(2)?;
@@ -597,8 +958,36 @@ impl Session {
         };
         match kind {
             6 => {
-                let name = self.vm.arg_str(3)?.unwrap_or_default();
-                self.report(format!("named layer action {name:?}"));
+                let text = self.vm.arg_str(3)?.unwrap_or_default();
+                let (name, number) = Self::split_action_name(&text);
+                if self.layers.slots[pos].is_free() {
+                    self.report(format!("layer_action on empty layer {layer}"));
+                    return Ok(());
+                }
+                let Some(script) = self.load_keyframes(&name, number) else {
+                    return Ok(());
+                };
+                let alone = !self.tasks.running();
+                let slot = &mut self.layers.slots[pos];
+                let named = Named {
+                    script: script.clone(),
+                    saved_alpha: slot.alpha,
+                };
+                named.init(slot, &mut self.tasks.notes);
+                let id = slot.id;
+                self.tasks.add(Task {
+                    slot: id,
+                    kind,
+                    start_ms: self.now_ms,
+                    dur_ms: 0.0,
+                    motion: Motion::Named(named),
+                    count: script.count,
+                });
+                // Guess: while skipping, an action that is the only one
+                // running is finished at once.
+                if self.skip && alone {
+                    self.tasks.finish_all(&mut self.layers);
+                }
             }
             7 => {
                 let n = self.vm.arg(3)?;
@@ -622,28 +1011,47 @@ impl Session {
                     slot.y = v2;
                     return Ok(());
                 }
-                let motion = if kind == 0 {
-                    Motion::Linear {
-                        from: (slot.x, slot.y),
-                        to: (v1, v2),
+                let from = (slot.x, slot.y);
+                let dur_ms = time as f64 * 100.0;
+                let motion = match kind {
+                    0 => Motion::Linear { from, to: (v1, v2) },
+                    1 => Motion::Hop {
+                        from,
+                        apex: (v1, v2),
+                    },
+                    2 => Motion::Sine {
+                        from,
+                        amp: (v1, v2),
+                    },
+                    3 => {
+                        if dur_ms <= 0.0 {
+                            // A zero duration cannot work out the landing.
+                            self.report("layer action type 3 with time 0");
+                            return Ok(());
+                        }
+                        let end = projectile_end(
+                            from,
+                            v1 as f64,
+                            v2 as f64,
+                            dur_ms,
+                            self.config.height as i32,
+                        );
+                        Motion::Projectile {
+                            from,
+                            speed: v1 as f64,
+                            angle: v2 as f64,
+                            end,
+                        }
                     }
-                } else {
-                    // Guess: type 2 ends at the given point; 1, 3 and 1999
-                    // leave the slot where it is.
-                    Motion::EndOnly {
-                        end: (kind == 2).then_some((v1, v2)),
-                    }
+                    _ => Motion::Instant,
                 };
                 let id = slot.id;
-                if kind != 0 {
-                    self.report(format!("layer action type {kind}: only its end is applied"));
-                }
                 let alone = !self.tasks.running();
                 self.tasks.add(Task {
                     slot: id,
                     kind,
                     start_ms: self.now_ms,
-                    dur_ms: time as f64 * 100.0,
+                    dur_ms,
                     motion,
                     count,
                 });
@@ -656,17 +1064,95 @@ impl Session {
         Ok(())
     }
 
+    /// Opcode 0x3F: attach a keyframe script to a parts object, or run a
+    /// command (a name starting with `*`) on the attached one.
+    fn attach(&mut self) -> Result<()> {
+        let layer = self.vm.arg(1)?;
+        let Some(name) = self.vm.arg_str(2)? else {
+            self.report("attach without a name");
+            return Ok(());
+        };
+        let Some(pos) = self
+            .layers
+            .index(layer)
+            .filter(|&p| !self.layers.slots[p].is_free())
+        else {
+            self.report(format!("attach on missing layer {layer}"));
+            return Ok(());
+        };
+        let id = self.layers.slots[pos].id;
+        if let Some(cmd) = name.strip_prefix('*') {
+            let number = |t: &str| {
+                let t = t.trim();
+                match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+                    Some(h) => i64::from_str_radix(h, 16).ok(),
+                    None => t.parse::<i64>().ok(),
+                }
+                .map(|v| v as i32)
+            };
+            let parsed = if let Some(n) = cmd.strip_prefix("set") {
+                Some(PartsCommand::Set(number(n).unwrap_or(0)))
+            } else if let Some(n) = cmd.strip_prefix("stop") {
+                Some(PartsCommand::Stop(number(n)))
+            } else if cmd == "resume" {
+                Some(PartsCommand::Resume)
+            } else {
+                None
+            };
+            let ok = match parsed {
+                Some(c) => self
+                    .tasks
+                    .parts_command(&mut self.layers, id, c, self.now_ms),
+                None => false,
+            };
+            if !ok {
+                self.report(format!("attach command {name:?}"));
+            }
+            return Ok(());
+        }
+        // Guess: any slot with a picture can take a script; which slots are
+        // parts objects in the original is not modelled.
+        let Some(script) = self.load_keyframes(&name, 0) else {
+            return Ok(());
+        };
+        let anim = PartsAnim::start(id, script, self.now_ms);
+        anim.show_first(&mut self.layers.slots[pos], &mut self.tasks.notes);
+        self.tasks.add_parts(anim);
+        Ok(())
+    }
+
     // ---- input ----
 
+    /// In auto mode a message wait ends by itself a fixed time after all
+    /// the text is shown.
+    fn set_auto_deadline(&mut self) {
+        if self.wait == Wait::Message && self.auto && self.auto_deadline.is_none() {
+            self.auto_deadline = Some(self.now_ms + self.auto_wait);
+        }
+    }
+
     fn end_wait(&mut self) {
+        if let Some(ui) = &mut self.ui {
+            ui.clear_select();
+        }
         self.tasks.finish_all(&mut self.layers);
         self.wait = Wait::None;
         self.auto_deadline = None;
     }
 
-    /// A click: ends a message wait or a plain click wait. Timer and effect
-    /// waits take no input. Returns whether it ended a wait.
+    /// A click: ends a message wait or a plain click wait, or shows the rest
+    /// of a message that is still being revealed. Timer and effect waits take
+    /// no input. Returns whether the click was used.
     pub fn click(&mut self) -> bool {
+        if self.wait == Wait::Message && self.ui_revealing() {
+            // Guess: a click while the text is being shown shows all of it
+            // and does not end the wait.
+            if let Some(ui) = &mut self.ui {
+                ui.flush(self.now_ms);
+            }
+            self.set_auto_deadline();
+            return true;
+        }
         match self.wait {
             Wait::Message | Wait::Forever => {
                 // Guess: scripts use wait modes of 3 and up as a click wait.
@@ -686,17 +1172,59 @@ impl Session {
         let Some(c) = self.choices.iter().find(|c| c.id == key).copied() else {
             return false;
         };
-        *self.picks.entry(key).or_insert(0) += 1;
+        // The pick counter is a byte in the original: it stops at 255.
+        let n = self.picks.entry(key).or_insert(0);
+        *n = (*n + 1).min(255);
         if c.kind >= 0 {
             self.vm.pc = c.target as usize;
         } else {
-            // Unknown: which variable receives the value is not read.
-            self.report("choice that stores a value");
+            self.store_choice_value(c.target);
         }
         self.vm.choices.clear();
         self.choices.clear();
         self.end_wait();
         true
+    }
+
+    /// How long an auto-advanced message waits: the longer of the text time
+    /// (its length in UTF-16 units times `speed * f + 1`, rounded down) and
+    /// the voice. Skipping drops the voice.
+    pub fn auto_wait_ms(&self, text: &str, voice_ms: u64) -> u64 {
+        auto_wait_ms(
+            text.encode_utf16().count(),
+            self.config.message_speed,
+            self.config.auto_factor,
+            if self.skip { 0 } else { voice_ms },
+        )
+    }
+
+    /// Register id that receives the value of a choice (Read: a constant,
+    /// not an operand of the choice).
+    pub const CHOICE_REGISTER: u16 = 1000;
+
+    /// Writes the value of a choice into the variable the script's header
+    /// table names for register 1000. A script without that entry loses the
+    /// value, which is reported.
+    fn store_choice_value(&mut self, value: i32) {
+        let found = self
+            .vm
+            .script()
+            .header_entries
+            .iter()
+            .map(|&(a, index)| ((a & 0xFFFF) as u16, (a >> 16) as u16, index as usize))
+            .find(|e| e.0 == Self::CHOICE_REGISTER);
+        let slot = match found {
+            Some((_, 0x102, i)) => self.vm.globals.get_mut(i),
+            Some((_, 0x103, i)) => self.vm.variables.get_mut(i),
+            _ => None,
+        };
+        match slot {
+            Some(v) => *v = value,
+            None => self.report(format!(
+                "choice value {value}: register {} is not in the script",
+                Self::CHOICE_REGISTER
+            )),
+        }
     }
 
     /// The numbers of the choices on offer.
@@ -714,18 +1242,41 @@ impl Session {
         self.now_ms += self.config.frame_ms.max(1) as u64;
         self.step_transition();
         self.tasks.step(&mut self.layers, self.now_ms);
+        let blinked = self.step_blinks();
+        if std::mem::take(&mut self.tasks.dirty) || blinked {
+            self.live = true;
+        }
+        for n in std::mem::take(&mut self.tasks.notes) {
+            self.report(n);
+        }
         self.step_view();
+        if self
+            .flash
+            .as_ref()
+            .is_some_and(|f| self.now_ms >= f.end_ms())
+        {
+            self.flash = None;
+        }
+        if self.wait == Wait::Message {
+            let (f, skip) = (self.config.text_speed, self.skip);
+            if let Some(ui) = &mut self.ui {
+                ui.step(self.now_ms, f, skip);
+            }
+            if !self.ui_revealing() {
+                self.set_auto_deadline();
+            }
+        }
         let ended = match self.wait {
             Wait::Timer(d) => self.now_ms >= d,
             // A running transition does not hold this wait.
-            Wait::Effects => !self.tasks.running() && self.view.cur == self.view.target,
+            Wait::Effects => !self.tasks.running() && self.view.settled(),
             Wait::Message => self.auto_deadline.is_some_and(|d| self.now_ms >= d),
             _ => false,
         };
         if ended {
             self.end_wait();
         }
-        if self.wait == Wait::None {
+        if self.wait == Wait::None && self.flash.is_none() {
             self.engine_step()?;
         }
         Ok(!self.quit)
@@ -733,13 +1284,32 @@ impl Session {
 
     /// Jumps the clock over a stretch where nothing can happen.
     fn idle_skip(&mut self, limit: u64, blocked_too: bool) {
-        let moving =
-            self.tasks.running() || self.transition.is_some() || self.view.cur != self.view.target;
+        let moving = self.tasks.running() || self.transition.is_some() || self.view.busy();
         if moving {
+            return;
+        }
+        if let Some(f) = &self.flash {
+            // Nothing else happens during a flash, but the "on" and "off"
+            // halves are visible; stop at the half boundaries.
+            let into = (self.now_ms - f.start_ms) % 100;
+            let next = self.now_ms + if into < 50 { 50 - into } else { 100 - into };
+            let target = next.min(f.end_ms()).min(limit);
+            let fm = self.config.frame_ms.max(1) as u64;
+            if target > self.now_ms + fm {
+                self.now_ms = target - fm;
+            }
             return;
         }
         let target = match self.wait {
             Wait::Timer(d) => d.min(limit),
+            Wait::Message if self.ui_revealing() => {
+                let t = self
+                    .ui
+                    .as_ref()
+                    .and_then(|u| u.next_reveal_ms(self.config.text_speed))
+                    .unwrap_or(limit);
+                t.min(limit)
+            }
             Wait::Message => match self.auto_deadline {
                 Some(d) => d.min(limit),
                 None if blocked_too => limit,
@@ -763,7 +1333,7 @@ impl Session {
                 return Ok(Stop::Quit);
             }
             match self.wait {
-                Wait::Message => return Ok(Stop::Message),
+                Wait::Message if !self.ui_revealing() => return Ok(Stop::Message),
                 Wait::Select => return Ok(Stop::Select),
                 Wait::Forever => return Ok(Stop::Forever),
                 _ => {}
@@ -810,8 +1380,12 @@ impl Session {
                 // Guess: a reset clears the layers, tasks and windows.
                 self.report("reset");
                 self.layers.clear();
-                self.tasks.list.clear();
+                self.tasks.clear();
                 self.windows = [false; 4];
+                if let Some(ui) = &mut self.ui {
+                    ui.clear_message();
+                    ui.clear_select();
+                }
                 self.events.push(Event::Reset);
             }
             Fetched::Quit | Fetched::Close => {
@@ -825,12 +1399,27 @@ impl Session {
                     Ok(n) if m.kind >= 1 => Some(sc.name(n).map_err(vm_error)?),
                     _ => None,
                 };
+                // The voice length is not known to the runtime: 0.
+                self.auto_wait = self.auto_wait_ms(&text, 0);
                 self.message = Some((name.clone(), text.clone()));
+                let notes = match &mut self.ui {
+                    Some(ui) => ui.set_message(
+                        name.as_deref(),
+                        &text,
+                        self.now_ms,
+                        self.config.text_speed,
+                        self.skip,
+                    ),
+                    None => Vec::new(),
+                };
+                for n in notes {
+                    self.report(n);
+                }
                 self.events.push(Event::Message { name, text });
                 if !self.skip {
                     self.wait = Wait::Message;
-                    if self.auto {
-                        self.auto_deadline = Some(self.now_ms + self.config.auto_ms as u64);
+                    if !self.ui_revealing() {
+                        self.set_auto_deadline();
                     }
                 }
             }
@@ -893,7 +1482,6 @@ impl Session {
             0x24 => {
                 let (kind, a, b) = (self.vm.arg(1)?, self.vm.arg(2)?, self.vm.arg(3)?);
                 if (0..=4).contains(&kind) {
-                    self.report(format!("screen effect {kind}"));
                     let p = self.layers.push(0xE0 + kind as u32, "");
                     self.layers.slots[p].effect = Some((kind, a, b));
                 } else {
@@ -908,7 +1496,15 @@ impl Session {
             0x26 => {
                 let (w, on) = (self.vm.arg(1)?, self.vm.arg(2)?);
                 match usize::try_from(w).ok().filter(|&w| w < 4) {
-                    Some(w) => self.windows[w] = on != 0,
+                    Some(w) => {
+                        self.windows[w] = on != 0;
+                        // Hiding the message window erases its text.
+                        if w == 0 && on == 0 {
+                            if let Some(ui) = &mut self.ui {
+                                ui.clear_message();
+                            }
+                        }
+                    }
                     None => self.report(format!("window_show({w}, {on})")),
                 }
             }
@@ -934,7 +1530,15 @@ impl Session {
                 }
             }
             0x2A => self.view_op()?,
-            0x2B => self.report("flash"),
+            0x2B => {
+                let (r, g, b, count) = (
+                    self.vm.arg(1)?,
+                    self.vm.arg(2)?,
+                    self.vm.arg(3)?,
+                    self.vm.arg(4)?,
+                );
+                self.start_flash(r, g, b, count);
+            }
             0x2C..=0x32 | 0x3E => {
                 let (name, args) = opcodes::engine_opcode(opcode).unwrap_or(("?", &[]));
                 let args = trace_args(&self.vm, args);
@@ -956,6 +1560,15 @@ impl Session {
                 if list.is_empty() {
                     self.report("select without choices");
                 } else {
+                    let kind = self.choices.first().map_or(0, |c| c.kind);
+                    let texts: Vec<String> = list.iter().map(|(_, t)| t.clone()).collect();
+                    let notes = match &mut self.ui {
+                        Some(ui) => ui.set_select(kind, &texts),
+                        None => Vec::new(),
+                    };
+                    for n in notes {
+                        self.report(n);
+                    }
                     self.events.push(Event::Select(list));
                     self.wait = Wait::Select;
                 }
@@ -1002,7 +1615,7 @@ impl Session {
                 None => self.report("system without a command"),
             },
             0x39 => self.image_change()?,
-            0x3F => self.report("attach"),
+            0x3F => self.attach()?,
             0x40 => {
                 if let Some(s) = self.arg_text(1)? {
                     self.events.push(Event::System2(s));
@@ -1028,6 +1641,15 @@ impl Session {
                 // Guess: the new target is the old one moved back by (a3, a4).
                 let t = self.view.target;
                 self.move_view((t.0.wrapping_sub(a3), t.1.wrapping_sub(a4)), dur);
+            }
+            3..=5 => {
+                // Guess: the original only shakes when a user option
+                // allows it; here the option counts as set.
+                let v = &mut self.view;
+                v.shake = (mode - 2) as u8;
+                v.shake_start_ms = self.now_ms;
+                v.shake_dur_ms = dur;
+                v.next_step_ms = self.now_ms + self.config.view_step_ms.max(1) as u64;
             }
             m => self.report(format!("view mode {m}")),
         }
