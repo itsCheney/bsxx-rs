@@ -47,7 +47,7 @@ pub fn engine_opcode(op: u8) -> Option<(&'static str, &'static [Arg])> {
         0x3E => ("preload_voice", &[]),
         0x3F => ("attach", &[Int, Str]),
         0x40 => ("system2", &[Str]),
-        0x41 => ("set_text", &[Str]),
+        0x41 => ("lua", &[Str]),
         _ => return None,
     })
 }

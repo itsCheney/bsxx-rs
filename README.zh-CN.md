@@ -31,6 +31,7 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 - [Games](docs/games.md)：各游戏的进度。
 - [File formats](docs/formats.md)：封包、图像和脚本格式，以及各部分的确定程度。
 - [Script VM](docs/vm.md)：指令、引擎指令及其参数。
+- [Engine and games](docs/engine.md)：各游戏共用的部分、引擎的三代、由数据配置的画面、Lua。
 - [Engine builds](docs/builds/)：已分析程序的地址表。
 - [Command line](docs/cli.md)：`bsxx-tool`。
 - [Third-party references](THIRD_PARTY.md)。

@@ -14,7 +14,7 @@ The engine splits the opcodes in two. The VM half (arithmetic, moves, jumps, cal
 
 There is no table of engine functions called by number: the engine opcodes are fixed, 0x1D to 0x41, and are the same set in every game read so far. Menus and other screens are not built in script; the script calls them by name through opcode 0x37 (`system`), for example `title` or `staffroll`. (Read, Scripts)
 
-The engine links Lua 5.2, but no opcode leads into it. (Read)
+The engine of 2022 and later builds also runs Lua 5.2: `boot.lua` from `embed.bsa` at start-up, Lua screens through the `state` command, and opcode 0x41. See [engine.md](engine.md). (Read)
 
 ## State
 
@@ -109,7 +109,7 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 | 0x3E | preload_voice | inline list of strings | |
 | 0x3F | attach | i layer, s | |
 | 0x40 | system2 | s | Another named command; not read yet. |
-| 0x41 | set_text | s | Stores a string in the engine. |
+| 0x41 | lua | s | Runs the string as Lua code. |
 
 The sound opcodes' split between sound effects and voice is guessed from which sound object each one uses.
 
@@ -119,7 +119,7 @@ The sound opcodes' split between sound effects and voice is guessed from which s
 
 ## Not known yet
 
-- What `system` commands there are and how they set `#` variables.
+- What a few `system` commands do (`sync`, `color adjustment`, the scene table); see [engine.md](engine.md) for the list.
 - How a picked choice resumes the script.
 - The entries right after the script header (header 0x28).
 - Float variables and how they turn into integers.

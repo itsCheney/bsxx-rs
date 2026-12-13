@@ -29,6 +29,7 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 - [Games](docs/games.md): how far each game gets.
 - [File formats](docs/formats.md): archives, images and scripts, and how sure each part is.
 - [Script VM](docs/vm.md): opcodes, engine opcodes and their arguments.
+- [Engine and games](docs/engine.md): what all games share, the engine generations, screens set up by data, Lua.
 - [Engine builds](docs/builds/): address tables of the programs read.
 - [Command line](docs/cli.md): `bsxx-tool`.
 - [Third-party references](THIRD_PARTY.md).
