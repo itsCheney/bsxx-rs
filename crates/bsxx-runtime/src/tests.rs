@@ -2212,3 +2212,125 @@ fn without_a_cfg_messages_wait_at_once() {
     assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
     assert!(s.now_ms < 5);
 }
+
+// ---- the optional sound side ----
+
+mod sound_side {
+    use super::*;
+    use bsxx_audio::{Class, Group, MemoryFiles, Sound};
+
+    const TONE: &[u8] = include_bytes!("../../bsxx-audio/tests/data/tone-mono.ogg");
+
+    fn sound() -> Sound {
+        let mut f = MemoryFiles::new();
+        f.insert(Class::Bgm, "bgm01", TONE);
+        f.insert(Class::Se, "se01", TONE);
+        f.insert(Class::Voice, "v01", TONE);
+        Sound::new(Box::new(f), 8000)
+    }
+
+    #[test]
+    fn opcodes_drive_the_mixer_and_still_emit_events() {
+        let mut a = Asm::new();
+        a.engine(0x2C, &[I(0), S("bgm01")]);
+        a.engine(0x2E, &[S("se01")]);
+        a.engine(0x32, &[S("se01"), I(0)]);
+        a.message("x");
+        let mut s = session(&a, MemAssets::new());
+        s.set_sound(sound());
+        assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+        let sd = s.sound().unwrap();
+        let groups: Vec<Group> = sd.playing().into_iter().map(|p| p.0).collect();
+        assert!(groups.contains(&Group::Bgm), "{groups:?}");
+        assert!(groups.contains(&Group::Bgs), "{groups:?}");
+        assert!(groups.contains(&Group::Se), "{groups:?}");
+        assert_eq!(sd.bgm_name(), Some("bgm01"));
+        let n = s
+            .take_events()
+            .iter()
+            .filter(|e| matches!(e, Event::Sound { .. }))
+            .count();
+        assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn skipping_drops_sound_play() {
+        let mut a = Asm::new();
+        a.engine(0x32, &[S("se01"), I(0)]);
+        a.quit();
+        let mut s = session(&a, MemAssets::new());
+        s.set_sound(sound());
+        s.skip = true;
+        s.run_until_blocked(100).unwrap();
+        assert!(s.sound().unwrap().playing().is_empty());
+    }
+
+    #[test]
+    fn mixer_clock_follows_the_virtual_clock() {
+        let mut a = Asm::new();
+        a.engine(0x35, &[I(0), I(50)]);
+        a.message("x");
+        let mut s = session(&a, MemAssets::new());
+        s.set_sound(sound());
+        s.capture_audio(true);
+        s.frame().unwrap();
+        s.frame().unwrap();
+        let sd = s.sound().unwrap();
+        assert_eq!(sd.time_ms(), s.now_ms);
+        // The idle skip jumps the clock; the mixer follows.
+        s.run_until_blocked(10_000).unwrap();
+        assert_eq!(s.sound().unwrap().time_ms(), s.now_ms);
+        let pcm = s.take_audio();
+        assert_eq!(pcm.len() as u64, 2 * 8000 * s.now_ms / 1000);
+    }
+
+    #[test]
+    fn without_sound_nothing_changes() {
+        let mut a = Asm::new();
+        a.engine(0x32, &[S("se01"), I(0)]);
+        a.quit();
+        let mut s = session(&a, MemAssets::new());
+        s.run_until_blocked(100).unwrap();
+        assert!(s.sound().is_none());
+        assert!(s.take_audio().is_empty());
+        assert!(s
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Event::Sound { opcode: 0x32, .. })));
+    }
+
+    #[test]
+    fn voice_length_holds_the_auto_wait() {
+        let mut a = Asm::new();
+        a.message("ab");
+        a.quit();
+        let mut s = session(&a, MemAssets::new());
+        let len = {
+            let snd = sound();
+            u64::from(snd.voice_length_ms("v01").unwrap())
+        };
+        assert!(len > 0);
+        s.set_sound(sound());
+        s.auto = true;
+        s.frame().unwrap();
+        let text_only = s.auto_wait_ms("ab", 0);
+        assert!(s.play_message_voice("v01", None));
+        assert!(s
+            .sound()
+            .unwrap()
+            .playing()
+            .iter()
+            .any(|p| p.0 == Group::Voice));
+        assert_eq!(s.auto_wait_ms("ab", len), text_only.max(len));
+        // The running wait took the voice term.
+        let mut guard = 0;
+        while s.wait == Wait::Message && guard < 100_000 {
+            s.frame().unwrap();
+            guard += 1;
+        }
+        assert!(s.wait != Wait::Message);
+        assert!(s.now_ms >= len, "{} < {len}", s.now_ms);
+        s.skip = true;
+        assert_eq!(s.auto_wait_ms("ab", len), text_only);
+    }
+}

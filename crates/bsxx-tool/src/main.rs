@@ -48,7 +48,7 @@ usage: bsxx-tool <command> ...
                                      logging engine opcodes; stops at the first
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
-  snap <dir|iso> [options] [--font file] -o out.png
+  snap <dir|iso> [options] [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
@@ -504,6 +504,13 @@ fn sound(dir: &Path, class: &str, name: &str, out: &Path, secs: Option<&&str>) -
         }
         left -= n;
     }
+    write_wav(out, RATE, &pcm)?;
+    out!("{}: {frames} frames, {secs:.2} s", out.display());
+    Ok(())
+}
+
+/// Writes 16-bit stereo PCM (little-endian bytes) as a WAV file.
+fn write_wav(out: &Path, rate: u32, pcm: &[u8]) -> Res {
     let mut wav = Vec::with_capacity(44 + pcm.len());
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + pcm.len() as u32).to_le_bytes());
@@ -511,15 +518,14 @@ fn sound(dir: &Path, class: &str, name: &str, out: &Path, secs: Option<&&str>) -
     wav.extend_from_slice(&16u32.to_le_bytes());
     wav.extend_from_slice(&1u16.to_le_bytes());
     wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&RATE.to_le_bytes());
-    wav.extend_from_slice(&(RATE * 4).to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 4).to_le_bytes());
     wav.extend_from_slice(&4u16.to_le_bytes());
     wav.extend_from_slice(&16u16.to_le_bytes());
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
-    wav.extend_from_slice(&pcm);
+    wav.extend_from_slice(pcm);
     fs::write(out, wav)?;
-    out!("{}: {frames} frames, {secs:.2} s", out.display());
     Ok(())
 }
 
@@ -703,6 +709,7 @@ fn snap(a: &[&str]) -> Res {
     use bsxx_runtime::picture::GameAssets;
     use bsxx_runtime::session::{Config, Session, Stop};
     let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
+    let mut wav = None;
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
@@ -713,6 +720,7 @@ fn snap(a: &[&str]) -> Res {
             "--ms" => ms = value()?.parse()?,
             "--trace" => trace = Some(value()?),
             "--font" => font = Some(value()?),
+            "--wav" => wav = Some(value()?),
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
@@ -729,6 +737,10 @@ fn snap(a: &[&str]) -> Res {
     if !name.is_empty() {
         return Err(format!("{dir} is not a game folder or image").into());
     }
+    let index = match wav {
+        Some(_) => Some(bsxx_audio::GameSounds::scan(&game)?),
+        None => None,
+    };
     let dat = game.read("bsxx.dat")?;
     let vm = bsxx_vm::Vm::new(script::Script::parse(dat)?)?;
     // Without --size the screen size is the game's own ([main window] of
@@ -756,6 +768,10 @@ fn snap(a: &[&str]) -> Res {
     };
     let mut s = Session::new(vm, Box::new(GameAssets::new(game)), config);
     s.trace = trace.is_some();
+    if let Some(index) = index {
+        s.set_sound(bsxx_audio::Sound::new(Box::new(index), 44100));
+        s.capture_audio(true);
+    }
     let shown = |s: &mut Session| -> Res {
         for e in s.take_events() {
             out!("{}", event_line(&e));
@@ -780,6 +796,18 @@ fn snap(a: &[&str]) -> Res {
     s.advance(ms)?;
     shown(&mut s)?;
     fs::write(out, s.snapshot().to_png())?;
+    if let Some(f) = wav {
+        let pcm: Vec<u8> = s
+            .take_audio()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        write_wav(Path::new(f), 44100, &pcm)?;
+        out!(
+            "wrote {f}: {:.2} s of audio",
+            pcm.len() as f64 / (44100.0 * 4.0)
+        );
+    }
     if let Some(f) = trace {
         let t = Trace {
             producer: Producer {

@@ -50,6 +50,7 @@ name = "bsxx-runtime"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "bsxx-audio",
  "bsxx-format",
  "bsxx-trace",
  "bsxx-vm",

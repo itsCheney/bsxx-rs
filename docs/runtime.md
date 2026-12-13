@@ -119,6 +119,8 @@ Game window: base, then the three lamp icons. The auto lamp shows frame 1 in aut
 
 The runtime does not play sounds or show text. It hands them to the caller as events: sound opcodes with their arguments, messages (name and text), choices, `system`, `system2` and Lua strings that no host handled, scene marks and seen-picture marks, and quit. Anything not done yet is an `Unsupported` event, once per distinct text.
 
+Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`; the sound opcodes 0x2C to 0x32 then also drive it (0x32 is dropped while skipping, a Guess; 0x3E is only an event), and a script reset stops the one-shot effects and message voices. Every `frame` renders the mixer up to the virtual clock, so it follows idle skips too and no wall clock is read. `capture_audio` and `take_audio` keep the mixed 16-bit stereo samples for a caller that wants a file (`bsxx-tool snap --wav`). Which voice goes with a message is not known, so the caller names it with `play_message_voice`: it plays the voice and makes the auto wait the longer of the text time and the voice length (none while skipping). The sound events are still sent with or without a sound side.
+
 ## Not done
 
 - Windows: the face picture of the message window (where the face name comes from is not known), the multi-message slots, the cut-in and counter overlays, window opacity, the hover state and item frame of the select window, the date and number displays of the information window, and sliding in `show area`.
@@ -128,5 +130,5 @@ The runtime does not play sounds or show text. It hands them to the caller as ev
 - Composite picture names starting with `|`; frame numbers of a picture; blend modes above 11 (a mask blit). The `is animeted` system command is not answered, so scripts that wait on it with a host-less runner take their no-animation branch.
 - Character pictures: the engine's own outfit stage, the position database offsets, tall pictures' view shift, and the extra face variants.
 - Loose picture folders and archives other than the graphics archives are not searched.
-- Named `system` commands (a caller can supply a host); the voice length for auto mode.
-- Saves, Lua, sound.
+- Named `system` commands (a caller can supply a host); picking the voice of a message by itself.
+- Saves, Lua. Sound: the BGM selector, the 0x3E preload, voice-end handling on a click.

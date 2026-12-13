@@ -251,6 +251,14 @@ pub struct Session {
     auto_wait: u64,
     calls: Vec<Call>,
     quit: bool,
+    sound: Option<SoundSide>,
+}
+
+/// The optional sound side: the sound state, and what it mixed so far.
+struct SoundSide {
+    sound: bsxx_audio::Sound,
+    /// Mixed stereo 16-bit samples, kept only when capture is on.
+    capture: Option<Vec<i16>>,
 }
 
 /// The auto-advance wait in ms for a text of `len` UTF-16 units.
@@ -312,6 +320,7 @@ impl Session {
             auto_wait: 0,
             calls: Vec::new(),
             quit: false,
+            sound: None,
             config,
         };
         for n in notes {
@@ -322,6 +331,142 @@ impl Session {
 
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.host = Some(host);
+    }
+
+    /// Gives the session a sound side. The sound opcodes then drive it as
+    /// well as being reported as events, and `frame` moves its clock with
+    /// the virtual clock (no wall clock is read). Without it nothing changes.
+    pub fn set_sound(&mut self, sound: bsxx_audio::Sound) {
+        let mut side = SoundSide {
+            sound,
+            capture: None,
+        };
+        // The clock of the sound side starts at the session's own.
+        self.sound_catch_up(&mut side);
+        self.sound = Some(side);
+    }
+
+    pub fn sound(&self) -> Option<&bsxx_audio::Sound> {
+        self.sound.as_ref().map(|s| &s.sound)
+    }
+
+    pub fn sound_mut(&mut self) -> Option<&mut bsxx_audio::Sound> {
+        self.sound.as_mut().map(|s| &mut s.sound)
+    }
+
+    /// Starts or stops keeping the mixed audio (stereo, 16-bit). Starting
+    /// clears what was kept. Does nothing without a sound side.
+    pub fn capture_audio(&mut self, on: bool) {
+        if let Some(s) = &mut self.sound {
+            s.capture = on.then(Vec::new);
+        }
+    }
+
+    /// Takes the audio kept so far: interleaved stereo samples at the
+    /// mixer's rate.
+    pub fn take_audio(&mut self) -> Vec<i16> {
+        self.sound
+            .as_mut()
+            .and_then(|s| s.capture.as_mut())
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
+    /// Renders the sound side up to the virtual clock. The mixer frame
+    /// count follows `now_ms` exactly, so a jump of the clock is mixed too.
+    fn sound_catch_up(&self, side: &mut SoundSide) {
+        let rate = u64::from(side.sound.mixer().rate());
+        let target = rate * self.now_ms / 1000;
+        let mut buf = vec![0.0f32; 2 * 4096];
+        loop {
+            let at = side.sound.mixer().frame();
+            if at >= target {
+                break;
+            }
+            let n = (target - at).min(4096) as usize;
+            side.sound.render(&mut buf[..n * 2]);
+            if let Some(c) = &mut side.capture {
+                c.extend(
+                    buf[..n * 2]
+                        .iter()
+                        .map(|v| (v.clamp(-1.0, 1.0) * 32767.0).round() as i16),
+                );
+            }
+        }
+    }
+
+    fn sound_sync(&mut self) {
+        if let Some(mut side) = self.sound.take() {
+            self.sound_catch_up(&mut side);
+            self.sound = Some(side);
+        }
+    }
+
+    /// Plays the voice of the current message and lets it hold the auto
+    /// wait: the wait becomes the longer of the text time and the voice
+    /// length (zero while skipping). Which voice goes with a message is not
+    /// known, so the caller names it. Returns whether the file was found.
+    pub fn play_message_voice(&mut self, name: &str, speaker: Option<usize>) -> bool {
+        let Some(side) = &mut self.sound else {
+            return false;
+        };
+        let voice_ms = side.sound.voice_length_ms(name).map_or(0, u64::from);
+        let found = side.sound.voice_play(name, speaker);
+        if let Some((_, text)) = &self.message {
+            let old = self.auto_wait;
+            let new = self.auto_wait_ms(&text.clone(), voice_ms);
+            self.auto_wait = new;
+            if let Some(d) = &mut self.auto_deadline {
+                *d = (*d + new).saturating_sub(old);
+            }
+        }
+        found
+    }
+
+    /// Calls the sound side for a sound opcode.
+    fn sound_opcode(&mut self, opcode: u8, args: &[Arg]) {
+        let skip = self.skip;
+        let Some(side) = &mut self.sound else {
+            return;
+        };
+        let snd = &mut side.sound;
+        let text = |i: usize| match args.get(i) {
+            Some(Arg::Str(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        let int = |i: usize| match args.get(i) {
+            Some(Arg::Int(v)) => *v as i32,
+            _ => 0,
+        };
+        match opcode {
+            0x2C => {
+                if let Some(n) = text(1) {
+                    snd.bgm_play(int(0), n);
+                }
+            }
+            0x2D => snd.bgm_stop(int(0)),
+            0x2E => {
+                if let Some(n) = text(0) {
+                    snd.loop_se_start(n);
+                }
+            }
+            0x2F => snd.loop_se_stop(text(0)),
+            // Guess: the second value the engine keeps is not an operand.
+            0x30 => {
+                if let Some(n) = text(0) {
+                    snd.loop_voice_start(n, 0, None);
+                }
+            }
+            0x31 => snd.loop_voice_stop(text(0)),
+            // Guess: the engine's skip bit is message skipping.
+            0x32 => {
+                if let (false, Some(n)) = (skip, text(0)) {
+                    snd.sound_play(n, int(1));
+                }
+            }
+            // 0x3E only logs in the sound side and has no plain operands.
+            _ => {}
+        }
     }
 
     /// Replaces the random number source.
@@ -1240,6 +1385,7 @@ impl Session {
             return Ok(false);
         }
         self.now_ms += self.config.frame_ms.max(1) as u64;
+        self.sound_sync();
         self.step_transition();
         self.tasks.step(&mut self.layers, self.now_ms);
         let blinked = self.step_blinks();
@@ -1382,6 +1528,10 @@ impl Session {
                 self.layers.clear();
                 self.tasks.clear();
                 self.windows = [false; 4];
+                if let Some(side) = &mut self.sound {
+                    side.sound.stop_voices();
+                    side.sound.stop_se();
+                }
                 if let Some(ui) = &mut self.ui {
                     ui.clear_message();
                     ui.clear_select();
@@ -1399,7 +1549,7 @@ impl Session {
                     Ok(n) if m.kind >= 1 => Some(sc.name(n).map_err(vm_error)?),
                     _ => None,
                 };
-                // The voice length is not known to the runtime: 0.
+                // Message voices are named by the caller (`play_message_voice`).
                 self.auto_wait = self.auto_wait_ms(&text, 0);
                 self.message = Some((name.clone(), text.clone()));
                 let notes = match &mut self.ui {
@@ -1542,6 +1692,7 @@ impl Session {
             0x2C..=0x32 | 0x3E => {
                 let (name, args) = opcodes::engine_opcode(opcode).unwrap_or(("?", &[]));
                 let args = trace_args(&self.vm, args);
+                self.sound_opcode(opcode, &args);
                 self.events.push(Event::Sound { opcode, name, args });
             }
             0x34 => {
