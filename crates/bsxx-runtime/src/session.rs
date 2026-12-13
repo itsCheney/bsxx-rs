@@ -122,6 +122,11 @@ pub struct Options {
     pub actor_bgv: [f32; 6],
     /// Named on/off options (a screen picks its own names).
     pub flags: BTreeMap<String, bool>,
+    /// Folder of the save files (`common.dat`, `no000`...). Saving and
+    /// loading slots from a screen needs it; without it they do nothing.
+    pub save_dir: Option<std::path::PathBuf>,
+    /// Unix time to stamp saves with; the system clock when `None`.
+    pub save_time: Option<i64>,
 }
 
 impl Options {
@@ -149,6 +154,8 @@ impl Options {
             actor_voice: [1.0; 6],
             actor_bgv: [1.0; 6],
             flags: BTreeMap::new(),
+            save_dir: None,
+            save_time: None,
         }
     }
 }
@@ -439,6 +446,10 @@ impl Session {
         }
     }
 
+    pub(crate) fn game_cfg(&self) -> Option<&bsxx_format::cfg::Config> {
+        self.game_cfg.as_ref()
+    }
+
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.host = Some(host);
     }
@@ -679,7 +690,59 @@ impl Session {
 
     /// Opens a screen on top of the stack.
     pub fn open_screen(&mut self, screen: Box<dyn Screen>) {
+        self.push_screen(screen);
+    }
+
+    /// Puts a screen on the stack and tells it what is shown at that moment.
+    fn push_screen(&mut self, mut screen: Box<dyn Screen>) {
+        let scene = self.snapshot();
+        screen.opened(&scene);
         self.screens.push(screen);
+    }
+
+    /// Opens the screen of a named command (`open load`) if the engine has
+    /// one; returns whether it did.
+    pub fn open_named(&mut self, cmd: &str) -> bool {
+        let (opened, notes) = {
+            let mut ctx = self.screen_ctx();
+            let r = crate::screens::open_for(cmd, &mut ctx);
+            (r, ctx.take_notes())
+        };
+        for n in notes {
+            self.report(n);
+        }
+        match opened {
+            Some(s) => {
+                self.push_screen(s);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn close_screens(&mut self) {
+        self.screens.clear();
+    }
+
+    fn slots_view(&self) -> crate::screens::SlotsView {
+        self.saves.view()
+    }
+
+    fn screen_ctx(&mut self) -> ScreenCtx<'_> {
+        let slots = self.slots_view();
+        let mut ctx = ScreenCtx::new(
+            self.now_ms,
+            (self.config.width, self.config.height),
+            self.assets.as_mut(),
+            self.game_cfg.as_ref(),
+            self.ui.as_ref(),
+            self.sound.as_mut().map(|s| &mut s.sound),
+            &mut self.options,
+            self.rng.as_mut(),
+            &mut self.vm,
+        );
+        ctx.slots = slots;
+        ctx
     }
 
     pub fn screen_open(&self) -> bool {
@@ -715,6 +778,7 @@ impl Session {
         f: impl FnOnce(&mut dyn Screen, &mut ScreenCtx) -> ScreenStep,
     ) -> Option<ScreenStep> {
         let mut top = self.screens.pop()?;
+        let slots = self.slots_view();
         let mut ctx = ScreenCtx::new(
             self.now_ms,
             (self.config.width, self.config.height),
@@ -726,6 +790,7 @@ impl Session {
             self.rng.as_mut(),
             &mut self.vm,
         );
+        ctx.slots = slots;
         let step = f(top.as_mut(), &mut ctx);
         let notes = ctx.take_notes();
         // A request made through the context (from `input`) is taken by `f`;
@@ -734,9 +799,13 @@ impl Session {
             (ScreenStep::Continue, Some(r)) => r,
             (s, _) => s,
         };
+        let slot_request = ctx.take_slot_request();
         self.screens.push(top);
         for n in notes {
             self.report(n);
+        }
+        if let Some(r) = slot_request {
+            self.slot_request(r);
         }
         Some(step)
     }
@@ -745,12 +814,12 @@ impl Session {
     fn apply_step(&mut self, step: ScreenStep) {
         match step {
             ScreenStep::Continue => {}
-            ScreenStep::Push(n) => self.screens.push(n),
+            ScreenStep::Push(n) => self.push_screen(n),
             ScreenStep::Close(r) => {
                 self.screens.pop();
                 match r {
                     ScreenResult::Resume => {}
-                    ScreenResult::Open(n) => self.screens.push(n),
+                    ScreenResult::Open(n) => self.push_screen(n),
                     ScreenResult::JumpLabel(name) => {
                         self.screens.clear();
                         if let Err(e) = self.vm.jump_to_label(&name) {
@@ -1114,7 +1183,7 @@ impl Session {
 
     /// Loads the picture `name` into the slot at `pos`; the slot becomes
     /// visible, or failed when the picture is missing.
-    fn set_picture(&mut self, pos: usize, name: &str) {
+    pub(crate) fn set_picture(&mut self, pos: usize, name: &str) {
         let bustup = self.layers.slots[pos].kind == 3 && crate::bustup::is_bustup_name(name);
         let mut set = None;
         let (pic, state) = if name == "reserved" {
@@ -2030,27 +2099,7 @@ impl Session {
             }
             0x37 => match self.arg_text(1)? {
                 Some(cmd) => {
-                    let opened = {
-                        let mut ctx = ScreenCtx::new(
-                            self.now_ms,
-                            (self.config.width, self.config.height),
-                            self.assets.as_mut(),
-                            self.game_cfg.as_ref(),
-                            self.ui.as_ref(),
-                            self.sound.as_mut().map(|s| &mut s.sound),
-                            &mut self.options,
-                            self.rng.as_mut(),
-                            &mut self.vm,
-                        );
-                        let r = crate::screens::open_for(&cmd, &mut ctx);
-                        (r, ctx.take_notes())
-                    };
-                    let (opened, notes) = opened;
-                    for n in notes {
-                        self.report(n);
-                    }
-                    if let Some(screen) = opened {
-                        self.screens.push(screen);
+                    if self.open_named(&cmd) {
                         return Ok(());
                     }
                     let handled = match self.host.as_mut() {

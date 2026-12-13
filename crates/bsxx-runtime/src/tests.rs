@@ -2446,6 +2446,149 @@ mod saves {
     }
 
     #[test]
+    fn layer_fields_round_trip() {
+        let a = script();
+        let mut s = running(&a);
+        // A free slot between two used ones, a free one at the end.
+        let p = s.layers.push(9, "x");
+        s.layers.free(p);
+        s.layers.swap(p, 1);
+        let q = s.layers.push(0, "");
+        s.layers.free(q);
+        {
+            let g = &mut s.layers.slots[2];
+            assert_eq!(g.name, "green");
+            g.x = -5;
+            g.y = 7;
+            g.alpha = 100;
+            g.scale = 1.5;
+            g.delta = (3, 4);
+            g.frame = 2;
+            g.state = crate::layers::State::Hidden;
+        }
+        let save = s.save_slot();
+        let objs = &save.layers.as_ref().unwrap().objects;
+        assert_eq!(objs.len(), 3);
+        assert_eq!(objs[0].kind, 1);
+        assert_eq!(objs[0].visibility, 0);
+        assert_eq!(objs[1].name, "reserved");
+        assert_eq!(objs[1].kind, 2);
+        assert_eq!(objs[1].visibility, 0xFF);
+        let b = &objs[1].payload.base;
+        assert_eq!((b.cell_width, b.cell_height, b.frame_count), (0, 0, 1));
+        match &objs[1].payload.extra {
+            Some(bsxx_format::save::ObjectExtra::Anim {
+                stop_frame,
+                stop_state,
+                ..
+            }) => assert_eq!((*stop_frame, *stop_state), (0x7FFF_FFFF, 0xFFFF_FFFF)),
+            e => panic!("{e:?}"),
+        }
+        let g = &objs[2];
+        assert_eq!((g.kind, g.visibility), (2, 0xFF));
+        let gb = &g.payload.base;
+        assert_eq!((gb.x, gb.y, gb.x2, gb.y2), (-5, 7, -5, 7));
+        assert_eq!((gb.delta_x, gb.delta_y), (3, 4));
+        assert_eq!((gb.alpha, gb.scale, gb.frame), (100, 1.5, 2));
+        assert_eq!((gb.cell_width, gb.cell_height), (2, 2));
+
+        let bytes = save.write();
+        let back = SlotSave::read(&bytes, &SlotLayout::new(SaveGeneration::G2022)).unwrap();
+        let mut t = session(&a, assets());
+        t.load_slot(&back).unwrap();
+        assert_eq!(t.layers.len(), 3);
+        assert!(t.layers.slots[1].is_free());
+        let l = &t.layers.slots[2];
+        assert_eq!((l.name.as_str(), l.x, l.y, l.alpha), ("green", -5, 7, 100));
+        assert_eq!((l.scale, l.delta, l.frame), (1.5, (3, 4), 2));
+        assert_eq!(l.state, crate::layers::State::Hidden);
+        // Written again: the same bytes.
+        assert_eq!(t.save_slot().write(), bytes);
+        // Changing a field after the load writes the new value.
+        t.layers.slots[2].x = 11;
+        let again = t.save_slot();
+        assert_eq!(again.layers.unwrap().objects[2].payload.base.x2, 11);
+    }
+
+    #[test]
+    fn colour_header_survives() {
+        let a = script();
+        let s = running(&a);
+        let mut save = s.save_slot();
+        save.layers.as_mut().unwrap().colour.script = (0x2a, 0x1122_3344);
+        let mut t = session(&a, assets());
+        t.load_slot(&save).unwrap();
+        assert_eq!(
+            t.save_slot().layers.unwrap().colour.script,
+            (0x2a, 0x1122_3344)
+        );
+    }
+
+    fn sup_path(file: &str) -> std::path::PathBuf {
+        std::path::Path::new(&std::env::var("BSXX_SAVE_DIR").unwrap()).join(file)
+    }
+
+    /// A session of the real game (BSXX_GAME) and a real slot file of
+    /// BSXX_SAVE_DIR; `None` (the test is skipped) when either is unset.
+    fn real(file: &str) -> Option<(Session, SlotSave)> {
+        let (Ok(game), Ok(_)) = (std::env::var("BSXX_GAME"), std::env::var("BSXX_SAVE_DIR")) else {
+            return None;
+        };
+        let (files, _) = bsxx_format::game::resolve(std::path::Path::new(&game)).unwrap();
+        let vm = Vm::new(Script::parse(files.read("bsxx.dat").unwrap()).unwrap()).unwrap();
+        let cfg = Config {
+            width: 1024,
+            height: 768,
+            ..Config::default()
+        };
+        let s = Session::new(vm, Box::new(crate::picture::GameAssets::new(files)), cfg);
+        let data = std::fs::read(sup_path(file)).unwrap();
+        let save = SlotSave::read(&data, &SlotLayout::guess(&data).unwrap()).unwrap();
+        Some((s, save))
+    }
+
+    /// Compares written bytes with the file, naming the first difference.
+    fn same_bytes(file: &str, got: &[u8]) {
+        let want = std::fs::read(sup_path(file)).unwrap();
+        let at = got.iter().zip(&want).position(|(a, b)| a != b);
+        assert!(
+            at.is_none() && got.len() == want.len(),
+            "{file}: first difference at {at:?}, sizes {} and {}",
+            got.len(),
+            want.len()
+        );
+    }
+
+    #[test]
+    fn real_slot_3_layers() {
+        let Some((mut s, save)) = real("no003") else {
+            return;
+        };
+        s.load_slot(&save).unwrap();
+        let names: Vec<_> = s.layers.slots.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(s.layers.len(), 7);
+        assert_eq!(names[0], "bg02003bb");
+        assert!(s.layers.slots[1..6].iter().all(|l| l.is_free()));
+        let bu = &s.layers.slots[6];
+        assert_eq!(bu.kind, 3);
+        assert_eq!((bu.x, bu.y), (-663, 0));
+        assert_eq!(bu.state, crate::layers::State::Visible);
+        // The file is written back as it was.
+        same_bytes("no003", &s.save_slot().write());
+    }
+
+    #[test]
+    fn real_slots_round_trip() {
+        for f in ["no001", "no002", "no003", "no-01"] {
+            let Some((mut s, save)) = real(f) else {
+                return;
+            };
+            s.load_slot(&save).unwrap();
+            same_bytes(f, &s.save_slot().write());
+        }
+    }
+
+    #[test]
     fn common_round_trip() {
         let a = script();
         let mut s = running(&a);
@@ -2726,5 +2869,227 @@ mod title_tests {
         assert_eq!(b.len(), 6);
         assert_eq!(b[1], (2, 1));
         assert_eq!(b[0], (-1, -1));
+    }
+}
+
+mod saveload_tests {
+    use super::*;
+    use crate::screens::saveload::{make_thumbnail, SaveLoadKind};
+    use crate::screens::{Input, KeyCode};
+    use bsxx_format::save::{SlotLayout, SlotSave};
+    use std::path::{Path, PathBuf};
+
+    const CFG: &str = "[main window]\nthumbnail ratio = .25\n\
+[default font]\nline length = 5\nnumber of lines = 2\n\
+[data screen]\nsave base = base\nload base = base\nhit table = hit\nno begin = 10\n\
+page max = 2\ndata slots = 2\nslot0 pos = 0, 0\nslot1 pos = 4, 0\n\
+page button0 = pg0, 1, 0, 4\npage button1 = pg1, 1, 2, 4\n\
+sort button0 = 8, 0\nsort button2 = 12, 0\nsort button3 = 8, 3\n\
+radio button = lamp\nauto only = auto\n";
+
+    fn hit_picture() -> Picture {
+        let (w, h) = (16usize, 12usize);
+        let mut px = vec![255u8; w * h * 4];
+        let mut rect = |x0: usize, y0: usize, x1: usize, y1: usize, id: u8| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    px[(y * w + x) * 4..][..4].copy_from_slice(&[id, id, id, 255]);
+                }
+            }
+        };
+        rect(0, 0, 4, 3, 0);
+        rect(4, 0, 8, 3, 1);
+        rect(0, 4, 2, 5, 10);
+        rect(2, 4, 4, 5, 11);
+        rect(8, 0, 12, 2, 0x50);
+        rect(12, 0, 16, 2, 0x52);
+        rect(8, 3, 12, 5, 0x53);
+        rect(0, 6, 4, 8, 0x70);
+        rect(4, 6, 8, 8, 0x71);
+        rect(8, 6, 12, 8, 0x7D);
+        rect(12, 6, 16, 8, 0x7E);
+        rect(0, 8, 4, 10, 0x7F);
+        let mut p = solid(16, 12, [0, 0, 0, 255]);
+        p.parts[0].rgba = px;
+        p
+    }
+
+    fn make_assets() -> MemAssets {
+        let mut m = white_assets();
+        m.add("hit", hit_picture());
+        m.add("base", solid(16, 12, [0, 0, 80, 255]));
+        m.add("lamp", solid(2, 1, [255, 255, 0, 255]));
+        m.add("auto", solid(4, 3, [200, 0, 0, 255]));
+        m.add("pg0", solid(2, 1, [1, 2, 3, 255]));
+        m.add("pg1", solid(2, 1, [1, 2, 3, 255]));
+        m.files.insert("bsxx.cfg".into(), CFG.as_bytes().to_vec());
+        m
+    }
+
+    fn script() -> Asm {
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("red"), I(1)]);
+        a.engine(0x27, &[I(0), I(0)]);
+        a.message("first");
+        a.quit();
+        a
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("bsxx-saveload-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn new_session(dir: &Path) -> Session {
+        let a = script();
+        let cfg = Config {
+            width: 16,
+            height: 12,
+            ..Config::default()
+        };
+        let mut s = Session::new(Vm::new(a.build()).unwrap(), Box::new(make_assets()), cfg);
+        s.options.save_dir = Some(dir.to_path_buf());
+        s.options.save_time = Some(1_000_000);
+        assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+        s
+    }
+
+    fn click(s: &mut Session, x: i32, y: i32) {
+        s.input(Input::Move(x, y));
+        s.input(Input::Down(x, y));
+        s.input(Input::Up(x, y));
+    }
+
+    fn read(dir: &Path, f: &str) -> Option<SlotSave> {
+        let data = std::fs::read(dir.join(f)).ok()?;
+        Some(SlotSave::read(&data, &SlotLayout::guess(&data).unwrap()).unwrap())
+    }
+
+    #[test]
+    fn thumbnail_is_a_box_average_bottom_up() {
+        let mut c = Canvas::new(4, 4);
+        for y in 0..4usize {
+            for x in 0..4usize {
+                let v = if y < 2 {
+                    [10, 20, 30, 255]
+                } else {
+                    [100, 120, 140, 255]
+                };
+                let i = (y * 4 + x) * 4;
+                c.rgba[i..i + 4].copy_from_slice(&v);
+            }
+        }
+        c.rgba[0] = 30; // one pixel of the top left block differs
+        let t = make_thumbnail(&c, (2, 2));
+        assert_eq!(t.len(), 16);
+        // Bottom row of the picture comes first, as B G R 255.
+        assert_eq!(&t[..4], &[140, 120, 100, 255]);
+        assert_eq!(&t[8..12], &[30, 20, 15, 255]);
+    }
+
+    #[test]
+    fn open_commands() {
+        let d = dir("open");
+        let mut s = new_session(&d);
+        assert!(!s.open_named("open config"));
+        assert!(!s.open_named("title"));
+        assert!(s.open_named("open save"));
+        assert_eq!(s.screen_names(), ["save"]);
+        assert!(s.open_named("open load,3"));
+        assert_eq!(s.screen_names(), ["save", "load"]);
+    }
+
+    #[test]
+    fn save_empty_then_overwrite_then_load() {
+        let d = dir("flow");
+        let mut s = new_session(&d);
+        s.open_named("open save");
+        // The auto slot (cell 0) cannot be saved to in save mode.
+        click(&mut s, 1, 1);
+        assert!(read(&d, "no000").is_none());
+        // Cell 1 is empty: saved at once, the screen stays.
+        click(&mut s, 5, 1);
+        assert!(s.screen_open());
+        let save = read(&d, "no001").unwrap();
+        assert_eq!(save.info.date, "1970/01/12");
+        assert_eq!(save.info.time, "13:46:40");
+        // The scene was a red picture: the thumbnail is blue-green-red.
+        assert_eq!(save.thumbnail.len(), 4 * 3 * 4);
+        // The top row is stored last.
+        assert_eq!(&save.thumbnail[32..36], &[0, 0, 255, 255]);
+        assert!(d.join("common.dat").is_file());
+        // Used now: a click opens the popup instead of saving.
+        s.options.save_time = Some(2_000_000);
+        click(&mut s, 5, 1);
+        assert_eq!(read(&d, "no001").unwrap().info.time, "13:46:40");
+        // Back (right click) closes only the popup.
+        s.input(Input::RightDown(0, 0));
+        assert!(s.screen_open());
+        click(&mut s, 5, 1);
+        // The popup has no buttons in this config: nothing happens, and
+        // Tab closes it.
+        s.input(Input::Key(KeyCode::Tab));
+        assert!(s.screen_open());
+        // A second session loads the slot.
+        let mut t = new_session(&d);
+        t.layers.clear();
+        t.open_named("open load");
+        // Cell 0 (slot 0) has no file: dead in load mode.
+        click(&mut t, 1, 1);
+        assert!(t.screen_open());
+        click(&mut t, 5, 1);
+        assert!(!t.screen_open());
+        assert_eq!(t.layers.slots[0].name, "red");
+    }
+
+    #[test]
+    fn pages_sort_and_navigation() {
+        let d = dir("pages");
+        let mut s = new_session(&d);
+        s.open_named("open save");
+        s.input(Input::Wheel(-1));
+        s.input(Input::Key(KeyCode::PageDown));
+        // Two pages: down twice wraps to page 0; save into cell 1 there.
+        click(&mut s, 5, 1);
+        assert!(read(&d, "no001").is_some());
+        // Page button 1 shows slots 2 and 3.
+        click(&mut s, 3, 4);
+        click(&mut s, 1, 1);
+        assert!(read(&d, "no002").is_some());
+        // Sort "oldest first" is noted for the common file.
+        click(&mut s, 13, 1);
+        assert_eq!(s.save_common().slot_sort, 2);
+        // Opened again the screen starts on the page of the last slot (2).
+        s.input(Input::Key(KeyCode::Tab));
+        assert!(!s.screen_open());
+        s.open_named("open load");
+        // Page 1 of the sorted list holds the two empty slots first: dead.
+        click(&mut s, 1, 1);
+        assert!(s.screen_open());
+        s.input(Input::Wheel(1));
+        click(&mut s, 1, 1);
+        assert!(!s.screen_open());
+        assert_eq!(s.layers.slots[0].name, "red");
+    }
+
+    #[test]
+    fn mode_switch_title_and_exit() {
+        let d = dir("modes");
+        let mut s = new_session(&d);
+        s.open_named("open save");
+        // The save button is the current mode: a click does nothing.
+        click(&mut s, 1, 6);
+        assert_eq!(s.screen_names(), ["save"]);
+        click(&mut s, 5, 6);
+        assert_eq!(s.screen_names(), ["load"]);
+        click(&mut s, 1, 6);
+        assert_eq!(s.screen_names(), ["save"]);
+        click(&mut s, 9, 6);
+        assert!(!s.screen_open());
+        s.open_named("open save");
+        click(&mut s, 1, 9);
+        assert!(s.has_quit());
+        let _ = SaveLoadKind::Save;
     }
 }

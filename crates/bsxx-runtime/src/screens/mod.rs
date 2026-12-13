@@ -10,6 +10,7 @@
 pub mod button;
 pub mod config;
 pub mod dialog;
+pub mod saveload;
 pub mod title;
 
 use crate::clock::Rng;
@@ -30,6 +31,9 @@ pub enum KeyCode {
     Left,
     Right,
     Space,
+    Tab,
+    PageUp,
+    PageDown,
     Ctrl,
     Other(u32),
 }
@@ -40,6 +44,8 @@ pub enum Input {
     Move(i32, i32),
     Down(i32, i32),
     Up(i32, i32),
+    /// The right button went down.
+    RightDown(i32, i32),
     Key(KeyCode),
     Wheel(i32),
 }
@@ -89,8 +95,33 @@ pub struct ScreenCtx<'a> {
     pub rng: &'a mut dyn Rng,
     /// The script's variables and flags are in here.
     pub vm: &'a mut Vm,
+    /// What the session knows about the save slots (read-only here).
+    pub slots: SlotsView,
     request: Option<ScreenStep>,
     notes: Vec<String>,
+    slot_request: Option<SlotRequest>,
+}
+
+/// The slot-related state of the session that a data screen shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SlotsView {
+    /// The slot saved or loaded last (the data screen opens on its page).
+    pub last_slot: u32,
+    /// Sort mode of the slot list, 0 to 3.
+    pub sort: u32,
+}
+
+/// A request to the session that a screen cannot do itself, because it needs
+/// the session's state. Done when the call that made it returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotRequest {
+    /// Write the session as slot `slot` with this thumbnail (bottom-up BGRA
+    /// as stored in the file).
+    Save { slot: u32, thumbnail: Vec<u8> },
+    /// Load slot `slot`. On success every screen is closed.
+    Load { slot: u32 },
+    /// The slot list is sorted in this mode now.
+    Sort(u32),
 }
 
 impl<'a> ScreenCtx<'a> {
@@ -116,8 +147,10 @@ impl<'a> ScreenCtx<'a> {
             options,
             rng,
             vm,
+            slots: SlotsView::default(),
             request: None,
             notes: Vec::new(),
+            slot_request: None,
         }
     }
 
@@ -142,6 +175,16 @@ impl<'a> ScreenCtx<'a> {
         self.request = Some(ScreenStep::Push(screen));
     }
 
+    /// Asks the session to save or load a slot, or to note the sort mode.
+    /// The last request of a call wins.
+    pub fn request_slot(&mut self, r: SlotRequest) {
+        self.slot_request = Some(r);
+    }
+
+    pub(crate) fn take_slot_request(&mut self) -> Option<SlotRequest> {
+        self.slot_request.take()
+    }
+
     pub(crate) fn take_request(&mut self) -> Option<ScreenStep> {
         self.request.take()
     }
@@ -159,6 +202,12 @@ pub struct DrawCtx<'a> {
 
 pub trait Screen {
     fn name(&self) -> &str;
+
+    /// Called once when the screen is put on the stack, with what the screen
+    /// shows then (the scene and windows, and the screen below if any).
+    fn opened(&mut self, scene: &Canvas) {
+        let _ = scene;
+    }
 
     /// One frame of the clock. Returns what the screen wants next.
     fn frame(&mut self, ctx: &mut ScreenCtx) -> ScreenStep;
@@ -184,17 +233,16 @@ pub trait Screen {
     }
 }
 
-/// The save and load screen, when the engine has one. Guess: the screen
-/// opens over the title the same way the config screen does.
+/// The load screen as the title opens it: the save mode button is greyed.
 pub fn saveload_screen(ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
-    let _ = ctx;
-    None
+    Some(saveload::open_with(saveload::SaveLoadKind::Load, ctx, true))
 }
 
 /// The screen a named command (opcode 0x37) opens, if the engine has one.
 /// Checked before the host. `title` opens the title screen; `config` (or
-/// `open config`) the config screen. Guess: the argument of `open` is the
-/// screen's name.
+/// `open config`) the config screen; `open save` and `open load` the data
+/// screen (the argument after a comma, a page, is ignored, as the original
+/// does for these two). Guess: the argument of `open` is the screen's name.
 pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
     let lower = cmd.trim().to_lowercase();
     let mut words = lower.split_whitespace();
@@ -204,9 +252,12 @@ pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
     } else {
         first
     };
+    let name = name.split(',').next().unwrap_or(name);
     match name {
         "title" => title::TitleScreen::open(ctx).map(|t| Box::new(t) as Box<dyn Screen>),
         "config" => config::ConfigScreen::open(ctx).map(|c| Box::new(c) as Box<dyn Screen>),
+        "save" if first == "open" => Some(saveload::open(saveload::SaveLoadKind::Save, ctx)),
+        "load" if first == "open" => Some(saveload::open(saveload::SaveLoadKind::Load, ctx)),
         _ => None,
     }
 }

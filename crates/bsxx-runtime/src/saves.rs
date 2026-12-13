@@ -8,6 +8,8 @@
 //! again gives the same bytes.
 
 use crate::layers::{is_effect_kind, State};
+use crate::picture::{BLEND_ALPHA, BLEND_MAX};
+use crate::screens::{SlotRequest, SlotsView};
 use crate::session::{Result, Session};
 use bsxx_audio::SoundState;
 use bsxx_format::save::{
@@ -17,19 +19,85 @@ use bsxx_format::save::{
 };
 use bsxx_format::script::CONSTANT_TABLE;
 use bsxx_vm::{Choice, Error};
+use std::collections::BTreeMap;
 
-/// Colour adjustment of the object manager as seen in the real files: on,
-/// no script colour, and the background colour of `bg01001ab` (multiply).
+/// Colour adjustment of a new object manager: on, no colours. The background
+/// colour comes from the game's config when a save is made.
 const MANAGER_COLOUR: ColourAdjust = ColourAdjust {
     enabled: 1,
     script: (0, 0),
-    background: (0x2a, 0x267e_8080),
+    background: (0, 0),
 };
 
-/// Layer kinds of the object manager (see `SlotObject::kind`).
-const KIND_BACKGROUND: u32 = 1;
+/// The kind of the padding layers (see `SlotObject::kind`).
 const KIND_RESERVED: u32 = 2;
-const KIND_BUSTUP: u32 = 3;
+
+/// The animation part of a node with no script attached: not running, stop
+/// frame 0x7FFFFFFF and stop state 0xFFFFFFFF, as in the real files.
+fn reserved_extra() -> ObjectExtra {
+    ObjectExtra::Anim {
+        script: String::new(),
+        script_units: Vec::new(),
+        running: 0,
+        elapsed_ms: 0,
+        passes_left: 0,
+        last_frame: 0,
+        stop_frame: 0x7FFF_FFFF,
+        stop_state: 0xFFFF_FFFF,
+        pass_elapsed_ms: 0,
+    }
+}
+
+/// A padding node: hidden, no picture, nothing set.
+fn reserved_node() -> SlotObject {
+    SlotObject {
+        kind: KIND_RESERVED,
+        visibility: 0xFF,
+        param1: 0,
+        param2: 0,
+        name: "reserved".into(),
+        name_units: "reserved".encode_utf16().collect(),
+        payload: ObjectPayload {
+            base: ObjectBase {
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 0,
+                delta_x: 0,
+                delta_y: 0,
+                src_left: 0,
+                src_top: 0,
+                cell_width: 0,
+                cell_height: 0,
+                frame: 0,
+                frame_count: 1,
+                blend: BLEND_ALPHA as u32,
+                alpha: 0xFF,
+                alpha_padding: [0; 3],
+                scale: 1.0,
+                rotation: [0.0; 3],
+                unknown_94: 0,
+                unknown_98: 0,
+            },
+            extra: Some(reserved_extra()),
+        },
+    }
+}
+
+/// `*0xAARRGGBB` of the config: the operator character and the colour.
+fn parse_colour(v: &str) -> Option<(u32, u32)> {
+    let mut cs = v.trim().chars();
+    let op = cs.next()?;
+    if !matches!(op, '*' | '+' | '-' | '/' | '&' | '^') {
+        return None;
+    }
+    let hex = cs.as_str().trim();
+    let hex = hex
+        .strip_prefix("0x")
+        .or(hex.strip_prefix("0X"))
+        .unwrap_or(hex);
+    Some((op as u32, u32::from_str_radix(hex, 16).ok()?))
+}
 
 /// Saved data the session has no state of its own for.
 #[derive(Default)]
@@ -40,6 +108,22 @@ pub(crate) struct SaveRest {
     common: Option<CommonSave>,
     /// Layer objects of the loaded slot with the id of the slot they made.
     objects: Vec<(u64, SlotObject)>,
+    /// `reserved` nodes of the loaded slot by list position (the session
+    /// has an empty slot there).
+    reserved: BTreeMap<usize, SlotObject>,
+}
+
+impl SaveRest {
+    /// The last slot and sort mode of the common file, for the data screen.
+    pub(crate) fn view(&self) -> SlotsView {
+        match &self.common {
+            Some(c) => SlotsView {
+                last_slot: c.last_slot,
+                sort: c.slot_sort,
+            },
+            None => SlotsView::default(),
+        }
+    }
 }
 
 fn err(text: impl Into<String>) -> Error {
@@ -162,6 +246,7 @@ impl Session {
 
         self.clear_scene();
         self.saves.objects.clear();
+        self.saves.reserved.clear();
         if let Some(l) = &save.layers {
             for o in &l.objects {
                 self.place_object(o);
@@ -173,114 +258,182 @@ impl Session {
         Ok(())
     }
 
+    /// Puts a saved node at the tail of the layer list. A `reserved` node
+    /// (the engine's padding) becomes an empty slot, so that the layer
+    /// numbers after it stay what they were.
     fn place_object(&mut self, o: &SlotObject) {
-        match o.kind {
-            KIND_BACKGROUND => self.load_layer(1, &o.name, 0, 0),
-            KIND_BUSTUP => self.load_layer(3, &o.name, 0, 0),
-            KIND_RESERVED => self.load_layer(2, &o.name, 0, 0),
-            k => {
-                self.report(format!("save object kind {k}: handled like kind 2"));
-                self.load_layer(2, &o.name, 0, 0);
-            }
-        }
-        // Guess: every load path above leaves the new layer at the tail.
-        let Some(pos) = self.layers.slots.len().checked_sub(1) else {
+        if is_effect_kind(o.kind) {
+            let pos = self.layers.push(o.kind, &o.name);
+            self.layers.slots[pos].effect =
+                Some((o.kind as i32 - 0xE0, o.param1 as i32, o.param2 as i32));
             return;
-        };
+        }
+        if o.kind == KIND_RESERVED && o.name == "reserved" {
+            let pos = self.layers.push(KIND_RESERVED, &o.name);
+            self.layers.free(pos);
+            self.saves.reserved.insert(pos, o.clone());
+            return;
+        }
+        let pos = self.layers.push(o.kind, &o.name);
+        self.set_picture(pos, &o.name);
         let base = &o.payload.base;
         let slot = &mut self.layers.slots[pos];
-        if o.kind == KIND_BUSTUP {
-            // The picture position; x2 and y2 are its drawing copy.
-            slot.x = base.x;
-            slot.y = base.y;
+        slot.x = base.x;
+        slot.y = base.y;
+        slot.delta = (base.delta_x, base.delta_y);
+        slot.alpha = base.alpha;
+        slot.frame = base.frame;
+        slot.scale = base.scale as f64;
+        match o.visibility {
+            0xFF => slot.state = State::Hidden,
+            0xFE => slot.state = State::Failed,
+            _ => {}
+        }
+        // The blend mode of the saved object wins over the picture's own.
+        if let Some(pic) = &slot.picture {
+            if pic.parts.len() == 1 && base.blend <= BLEND_MAX as u32 {
+                let b = base.blend as u8;
+                if pic.parts[0].blend != b {
+                    let mut p = (**pic).clone();
+                    p.parts[0].blend = b;
+                    slot.picture = Some(std::rc::Rc::new(p));
+                }
+            }
         }
         let id = slot.id;
         self.saves.objects.push((id, o.clone()));
     }
 
-    /// The layer list as save objects, in list order. Objects that came
-    /// from a loaded save keep their raw fields.
+    /// The colour adjustment of the object manager for a save: what the
+    /// loaded file held, with the background colour taken from the game's
+    /// `[bu color adjustment]` for the first layer when that section exists.
+    fn colour_for_save(&self, kept: Option<ColourAdjust>) -> ColourAdjust {
+        let mut c = kept.unwrap_or(MANAGER_COLOUR);
+        let sec = self
+            .game_cfg()
+            .and_then(|g| g.section("bu color adjustment"));
+        if let (Some(sec), Some(bg)) = (sec, self.layers.slots.first()) {
+            c.background = sec.get(&bg.name).and_then(parse_colour).unwrap_or((0, 0));
+        }
+        c
+    }
+
+    /// One layer slot as a save node, or `None` for a free slot.
+    fn node_of(&self, s: &crate::layers::Slot) -> SlotObject {
+        let (w, h) = s.picture.as_ref().map_or((0, 0), |p| (p.width, p.height));
+        let blend = s
+            .picture
+            .as_ref()
+            .and_then(|p| p.first())
+            .map_or(BLEND_ALPHA as u32, |p| p.blend as u32);
+        let visibility = match s.state {
+            State::Visible => 0,
+            State::Hidden => 0xFF,
+            State::Failed => 0xFE,
+        };
+        SlotObject {
+            kind: s.kind,
+            visibility,
+            param1: 0,
+            param2: 0,
+            name: s.name.clone(),
+            name_units: s.name.encode_utf16().collect(),
+            payload: ObjectPayload {
+                base: ObjectBase {
+                    x: s.x,
+                    y: s.y,
+                    x2: s.x,
+                    y2: s.y,
+                    delta_x: s.delta.0,
+                    delta_y: s.delta.1,
+                    src_left: 0,
+                    src_top: h.wrapping_mul(s.frame) as i32,
+                    cell_width: w,
+                    cell_height: h,
+                    frame: s.frame,
+                    frame_count: 1,
+                    blend,
+                    alpha: s.alpha,
+                    alpha_padding: [0; 3],
+                    scale: s.scale as f32,
+                    rotation: [0.0; 3],
+                    unknown_94: 0,
+                    unknown_98: 0,
+                },
+                extra: (s.kind == KIND_RESERVED).then(reserved_extra),
+            },
+        }
+    }
+
+    /// A node kept from the loaded file, with the fields the session owns
+    /// written over it. Fields that did not change keep their stored bits.
+    fn merge_node(&self, raw: &SlotObject, s: &crate::layers::Slot) -> SlotObject {
+        let fresh = self.node_of(s);
+        let mut o = raw.clone();
+        let (b, f) = (&mut o.payload.base, &fresh.payload.base);
+        if (b.x, b.y) != (f.x, f.y) {
+            (b.x, b.y, b.x2, b.y2) = (f.x, f.y, f.x, f.y);
+        }
+        if (b.delta_x, b.delta_y) != (f.delta_x, f.delta_y) {
+            (b.delta_x, b.delta_y) = (f.delta_x, f.delta_y);
+        }
+        if b.frame != f.frame {
+            b.frame = f.frame;
+            b.src_top = f.src_top;
+        }
+        b.alpha = f.alpha;
+        if b.scale as f64 != s.scale {
+            b.scale = f.scale;
+        }
+        if (o.visibility == 0xFF) != (fresh.visibility == 0xFF)
+            || (o.visibility == 0xFE) != (fresh.visibility == 0xFE)
+        {
+            o.visibility = fresh.visibility;
+        }
+        o
+    }
+
+    /// The layer list as save nodes, in list order. Trailing free slots are
+    /// dropped; a free slot before a used one becomes a `reserved` node, as
+    /// the engine pads a gap. Nodes that came from a loaded save keep
+    /// their raw fields. Screen-effect slots are not written: the node
+    /// shape of an effect is not settled.
     fn objects_for_save(&self) -> Vec<SlotObject> {
+        let slots = &self.layers.slots;
+        let last_used = slots
+            .iter()
+            .rposition(|s| !s.is_free() && !is_effect_kind(s.kind));
+        // Padding that ended the loaded list stays.
+        let kept_tail = self.saves.reserved.keys().next_back().copied();
+        let end = match (last_used, kept_tail) {
+            (Some(u), Some(k)) => (u + 1).max(k + 1).min(slots.len()),
+            (Some(u), None) => u + 1,
+            (None, Some(k)) => (k + 1).min(slots.len()),
+            (None, None) => 0,
+        };
         let mut out = Vec::new();
-        for s in &self.layers.slots {
-            if s.is_free() || is_effect_kind(s.kind) {
+        for (pos, s) in slots.iter().enumerate().take(end) {
+            if is_effect_kind(s.kind) {
                 continue;
             }
-            let kind = match s.kind {
-                1 | 0x81 => KIND_BACKGROUND,
-                3 => KIND_BUSTUP,
-                _ => KIND_RESERVED,
-            };
+            if s.is_free() {
+                out.push(
+                    self.saves
+                        .reserved
+                        .get(&pos)
+                        .cloned()
+                        .unwrap_or_else(reserved_node),
+                );
+                continue;
+            }
             let kept = self
                 .saves
                 .objects
                 .iter()
-                .find(|(id, o)| *id == s.id && o.kind == kind && o.name == s.name);
-            if let Some((_, o)) = kept {
-                let mut o = o.clone();
-                if kind == KIND_BUSTUP {
-                    let b = &mut o.payload.base;
-                    if (b.x, b.y) != (s.x, s.y) {
-                        b.x = s.x;
-                        b.y = s.y;
-                        b.x2 = s.x;
-                        b.y2 = s.y;
-                    }
-                }
-                out.push(o);
-                continue;
-            }
-            let (w, h) = s
-                .picture
-                .as_ref()
-                .and_then(|p| p.first())
-                .map_or((0, 0), |p| (p.width, p.height));
-            let (x, y) = if kind == KIND_BUSTUP {
-                (s.x, s.y)
-            } else {
-                (0, 0)
-            };
-            out.push(SlotObject {
-                kind,
-                visibility: if kind == KIND_RESERVED { 0xFF } else { 0 },
-                param1: 0,
-                param2: 0,
-                name: s.name.clone(),
-                name_units: s.name.encode_utf16().collect(),
-                payload: ObjectPayload {
-                    base: ObjectBase {
-                        x,
-                        y,
-                        x2: x,
-                        y2: y,
-                        delta_x: 0,
-                        delta_y: 0,
-                        src_left: 0,
-                        src_top: 0,
-                        cell_width: w,
-                        cell_height: h,
-                        frame: 0,
-                        frame_count: 1,
-                        blend: if kind == KIND_BACKGROUND { 0 } else { 2 },
-                        alpha: 0xFF,
-                        alpha_padding: [0; 3],
-                        scale: 1.0,
-                        rotation: [0.0; 3],
-                        unknown_94: 0,
-                        unknown_98: 0,
-                    },
-                    extra: (kind == KIND_RESERVED).then(|| ObjectExtra::Anim {
-                        script: String::new(),
-                        script_units: Vec::new(),
-                        running: 0,
-                        elapsed_ms: 0,
-                        passes_left: 0,
-                        last_frame: 0,
-                        stop_frame: 0,
-                        stop_state: 0,
-                        pass_elapsed_ms: 0,
-                    }),
-                },
+                .find(|(id, o)| *id == s.id && o.kind == s.kind && o.name == s.name);
+            out.push(match kept {
+                Some((_, raw)) => self.merge_node(raw, s),
+                None => self.node_of(s),
             });
         }
         out
@@ -422,16 +575,23 @@ impl Session {
             }
         }
 
-        s.info.register0 = self.vm.registers.first().map_or(0, |&v| v as u32);
-        s.info.register1 = self.vm.registers.get(1).map_or(0, |&v| v as u32);
+        // Guess: the day and time values of the info record are the first two
+        // registers. A loaded record keeps its values (the real files hold
+        // 1 and 1 where the registers differ).
+        if self.saves.slot.is_none() {
+            s.info.register0 = self.vm.registers.first().map_or(0, |&v| v as u32);
+            s.info.register1 = self.vm.registers.get(1).map_or(0, |&v| v as u32);
+        }
         if let Some((_, text)) = &self.message {
             if self.saves.slot.is_none() {
                 s.info.text = text.clone();
             }
         }
         let objects = self.objects_for_save();
+        let colour = self.colour_for_save(s.layers.as_ref().map(|l| l.colour));
         if let Some(l) = &mut s.layers {
             l.objects = objects;
+            l.colour = colour;
         }
         s
     }
@@ -534,6 +694,91 @@ impl Session {
         c
     }
 
+    /// The common file in memory, made from the folder's `common.dat` or
+    /// from defaults when there is none yet.
+    fn ensure_common(&mut self) {
+        if self.saves.common.is_some() {
+            return;
+        }
+        let from_disk = self.options.save_dir.as_ref().and_then(|d| {
+            let data = std::fs::read(d.join("common.dat")).ok()?;
+            let layout = bsxx_format::save::CommonLayout::guess(&data).ok()?;
+            let c = CommonSave::read(&data, &layout).ok()?;
+            (c.hash == self.vm.script().save_hash()).then_some(c)
+        });
+        let c = from_disk.unwrap_or_else(|| self.blank_common());
+        self.saves.common = Some(c);
+    }
+
+    /// What a data screen asked for. Errors are reported as unsupported
+    /// notes (the original shows a message box).
+    pub(crate) fn slot_request(&mut self, r: SlotRequest) {
+        let Some(dir) = self.options.save_dir.clone() else {
+            self.report("save folder is not set: nothing saved or loaded");
+            return;
+        };
+        match r {
+            SlotRequest::Sort(m) => {
+                self.ensure_common();
+                if let Some(c) = &mut self.saves.common {
+                    c.slot_sort = m;
+                }
+            }
+            SlotRequest::Save { slot, thumbnail } => {
+                if let Err(e) = self.write_slot(&dir, slot, thumbnail) {
+                    self.report(format!("save slot {slot}: {e}"));
+                }
+            }
+            SlotRequest::Load { slot } => {
+                if let Err(e) = self.read_slot(&dir, slot) {
+                    self.report(format!("load slot {slot}: {e}"));
+                }
+            }
+        }
+    }
+
+    /// Writes `common.dat` (with the last slot as it was before this save,
+    /// as the original does) and then the slot file.
+    fn write_slot(&mut self, dir: &std::path::Path, slot: u32, thumbnail: Vec<u8>) -> Result<()> {
+        std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
+        self.ensure_common();
+        std::fs::write(dir.join("common.dat"), self.save_common().write())
+            .map_err(|e| err(e.to_string()))?;
+        let mut s = self.save_slot();
+        s.thumbnail = thumbnail;
+        let (date, time) = clock_text(self.options.save_time);
+        s.info.date = date;
+        s.info.time = time;
+        // The text of the shown message: the name in brackets, a literal
+        // `\n`, then the text (the layout the real files have).
+        s.info.text = match &self.message {
+            Some((Some(n), t)) => format!("【{n}】\\n{t}"),
+            Some((None, t)) => t.clone(),
+            None => String::new(),
+        };
+        std::fs::write(dir.join(format!("no{slot:03}")), s.write())
+            .map_err(|e| err(e.to_string()))?;
+        if let Some(c) = &mut self.saves.common {
+            c.last_slot = slot;
+        }
+        Ok(())
+    }
+
+    /// Loads a slot file; closes every screen on success.
+    fn read_slot(&mut self, dir: &std::path::Path, slot: u32) -> Result<()> {
+        let data =
+            std::fs::read(dir.join(format!("no{slot:03}"))).map_err(|e| err(e.to_string()))?;
+        let layout = bsxx_format::save::SlotLayout::guess(&data).map_err(|e| err(e.to_string()))?;
+        let save = SlotSave::read(&data, &layout).map_err(|e| err(e.to_string()))?;
+        self.ensure_common();
+        self.load_slot(&save)?;
+        if let Some(c) = &mut self.saves.common {
+            c.last_slot = slot;
+        }
+        self.close_screens();
+        Ok(())
+    }
+
     /// Whether a slot's layers were put back as drawn (used by tests and
     /// the tool to describe a load).
     pub fn visible_layers(&self) -> usize {
@@ -542,5 +787,47 @@ impl Session {
             .iter()
             .filter(|s| s.state == State::Visible && !s.is_free())
             .count()
+    }
+}
+
+/// Date and time of a save as the info record has them: `YYYY/MM/DD` and
+/// `HH:MM:SS`. Guess: UTC, as the runtime has no time zone data; the
+/// original writes local time.
+fn clock_text(unix: Option<i64>) -> (String, String) {
+    let t = unix.unwrap_or_else(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+    });
+    let (days, rem) = (t.div_euclid(86400), t.rem_euclid(86400));
+    // Civil date from days since 1970-01-01.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (
+        format!("{y:04}/{m:02}/{d:02}"),
+        format!("{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60),
+    )
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::clock_text;
+
+    #[test]
+    fn dates() {
+        assert_eq!(clock_text(Some(0)).0, "1970/01/01");
+        assert_eq!(
+            clock_text(Some(1_797_170_582)),
+            ("2026/12/13".into(), "14:03:02".into())
+        );
+        assert_eq!(clock_text(Some(951_782_399)).0, "2000/02/28");
+        assert_eq!(clock_text(Some(951_782_400)).0, "2000/02/29");
     }
 }

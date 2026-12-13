@@ -48,7 +48,8 @@ usage: bsxx-tool <command> ...
                                      logging engine opcodes; stops at the first
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
-  snap <dir|iso> [options] [--load slot-file] [--font file] [--wav out.wav] -o out.png
+  snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
+       [--mouse X,Y] [--click X,Y] [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
@@ -1031,6 +1032,8 @@ fn snap(a: &[&str]) -> Res {
     let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
     let (mut wav, mut load) = (None, None);
     let mut title_button = None::<usize>;
+    let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
+    let mut screen_clicks: Vec<(i32, i32)> = Vec::new();
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
@@ -1044,6 +1047,18 @@ fn snap(a: &[&str]) -> Res {
             "--wav" => wav = Some(value()?),
             "--load" => load = Some(value()?),
             "--title" => title_button = Some(value()?.parse()?),
+            "--open" => open = Some(value()?),
+            "--saves" => saves = Some(value()?),
+            "--mouse" | "--click" => {
+                let v = value()?;
+                let (x, y) = v.split_once(',').ok_or(format!("{arg} is X,Y"))?;
+                let p = (x.trim().parse()?, y.trim().parse()?);
+                if arg == "--mouse" {
+                    mouse = Some(p);
+                } else {
+                    screen_clicks.push(p);
+                }
+            }
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
@@ -1107,6 +1122,37 @@ fn snap(a: &[&str]) -> Res {
         let slot = save::SlotSave::read(&data, &save::SlotLayout::guess(&data)?)?;
         s.load_slot(&slot)?;
         out!("loaded {f}: {} layers", s.visible_layers());
+    }
+    if let Some(d) = saves {
+        let dir = Path::new(d);
+        s.options.save_dir = Some(dir.to_path_buf());
+        // The common file holds the sort mode and the last slot.
+        if let Ok(data) = fs::read(dir.join("common.dat")) {
+            match save::CommonLayout::guess(&data)
+                .and_then(|l| save::CommonSave::read(&data, &l))
+                .map_err(|e| e.to_string())
+                .and_then(|c| s.load_common(&c).map_err(|e| e.to_string()))
+            {
+                Ok(()) => out!("loaded {d}/common.dat"),
+                Err(e) => out!("{d}/common.dat not used: {e}"),
+            }
+        }
+    }
+    if let Some(name) = open {
+        if !s.open_named(&format!("open {name}")) {
+            return Err(format!("no screen named {name}").into());
+        }
+    }
+    {
+        use bsxx_runtime::screens::Input;
+        for (x, y) in screen_clicks {
+            s.input(Input::Move(x, y));
+            s.input(Input::Down(x, y));
+            s.input(Input::Up(x, y));
+        }
+        if let Some((x, y)) = mouse {
+            s.input(Input::Move(x, y));
+        }
     }
     let shown = |s: &mut Session| -> Res {
         for e in s.take_events() {
