@@ -1,9 +1,10 @@
 //! `bsxx-tool`: inspect and extract BSXX game files.
 
+use bsxx_format::game::{self, GameFile, GameFiles};
 use bsxx_format::{bsa, bsg, script};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 /// `println!` that hands a closed pipe back as an error instead of
@@ -24,14 +25,18 @@ macro_rules! outp {
 
 const USAGE: &str = "\
 usage: bsxx-tool <command> ...
+  Wherever a game folder or file is named, a package disc image (.iso) works
+  too, and a file may sit inside one: kss.iso/bsxx.dat.
   ls <archive>                       list the files in a BSAr archive
   extract <archive> <dir> [filter]   extract files (path contains filter)
   png <file> <dir>                   decode a BSS-Graphics file or composition to PNG
   script <file>                      header and tables of a BSXScript file
   text <file>                        messages in code order
   dis <file>                         list the instructions
-  check <dir>                        open every archive under dir and decode
-                                     every image and script in them";
+  check <dir|iso>                    open every archive in the game and decode
+                                     every image and script in them
+  files <dir|iso>                    list every file of the game with its size
+  cat <dir|iso> <file>               write one file of the game to stdout";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +50,8 @@ fn main() -> ExitCode {
         ["text", file] => text(Path::new(file)),
         ["dis", file] => dis(Path::new(file)),
         ["check", dir] => check(Path::new(dir)),
+        ["files", dir] => files(Path::new(dir)),
+        ["cat", dir, file] => cat(Path::new(dir), file),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -68,8 +75,23 @@ fn main() -> ExitCode {
 
 type Res = Result<(), Box<dyn std::error::Error>>;
 
+/// Opens the file a command line names, on disk or inside an image.
+fn open_arg(path: &Path) -> Result<GameFile, Box<dyn std::error::Error>> {
+    let (game, name) = game::resolve(path)?;
+    if name.is_empty() {
+        return Err(format!("{} is not a file", path.display()).into());
+    }
+    Ok(game.open_file(&name)?)
+}
+
+fn read_arg(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut open_arg(path)?, &mut data)?;
+    Ok(data)
+}
+
 fn ls(arc: &Path) -> Res {
-    let a = bsa::Archive::open(arc)?;
+    let a = bsa::Archive::from_reader(open_arg(arc)?)?;
     out!("version {}, {} files", a.index.version, a.entries().len());
     for e in a.entries() {
         out!("{:>10x} {:>10} {}", e.offset, e.size, e.path);
@@ -78,7 +100,7 @@ fn ls(arc: &Path) -> Res {
 }
 
 fn extract(arc: &Path, dir: &Path, filter: &str) -> Res {
-    let mut a = bsa::Archive::open(arc)?;
+    let mut a = bsa::Archive::from_reader(open_arg(arc)?)?;
     let entries: Vec<_> = a
         .entries()
         .iter()
@@ -106,7 +128,7 @@ fn write_png(path: &Path, img: &bsg::Image) -> Res {
 }
 
 fn png(file: &Path, dir: &Path) -> Res {
-    let data = fs::read(file)?;
+    let data = read_arg(file)?;
     fs::create_dir_all(dir)?;
     let stem = file.file_stem().unwrap_or_default().to_string_lossy();
     for (i, at) in bsg::frames(&data)?.into_iter().enumerate() {
@@ -126,7 +148,7 @@ fn png(file: &Path, dir: &Path) -> Res {
 }
 
 fn load_script(file: &Path) -> Result<script::Script, Box<dyn std::error::Error>> {
-    Ok(script::Script::parse(fs::read(file)?)?)
+    Ok(script::Script::parse(read_arg(file)?)?)
 }
 
 fn script_info(file: &Path) -> Res {
@@ -218,20 +240,18 @@ struct Tally {
 }
 
 fn check(dir: &Path) -> Res {
+    let game = GameFiles::open(dir)?;
+    out!("game files: {}", game.describe());
     let mut t = Tally::default();
-    let mut files = Vec::new();
-    walk(dir, &mut files)?;
-    for path in files {
+    for info in game.files()? {
+        let name = info.path;
+        let mut f = game.open_file(&name)?;
         let mut head = [0u8; 16];
-        let ok = fs::File::open(&path)
-            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-            .is_ok();
-        if !ok {
+        if std::io::Read::read_exact(&mut f, &mut head).is_err() {
             continue;
         }
-        let name = path.display().to_string();
         if head.starts_with(b"BSAr") {
-            match bsa::Archive::open(&path) {
+            match game.archive(&name) {
                 Ok(mut a) => {
                     t.archives += 1;
                     *t.archive_versions.entry(a.index.version).or_default() += 1;
@@ -245,7 +265,7 @@ fn check(dir: &Path) -> Res {
                 Err(e) => t.errors.push(format!("{name}: {e}")),
             }
         } else if bsg::is_bsg(&head) || script::minor_version(&head).is_some() {
-            check_data(&mut t, &name, &fs::read(&path)?);
+            check_data(&mut t, &name, &game.read(&name)?);
         }
     }
     out!(
@@ -336,14 +356,18 @@ fn check_data(t: &mut Tally, name: &str, data: &[u8]) {
     }
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for e in fs::read_dir(dir)? {
-        let p = e?.path();
-        if p.is_dir() {
-            walk(&p, out)?;
-        } else {
-            out.push(p);
-        }
+fn files(dir: &Path) -> Res {
+    let game = GameFiles::open(dir)?;
+    for f in game.files()? {
+        out!("{:>12} {}", f.size, f.path);
     }
+    Ok(())
+}
+
+fn cat(dir: &Path, file: &str) -> Res {
+    let game = GameFiles::open(dir)?;
+    let mut f = game.open_file(file)?;
+    let mut stdout = std::io::stdout().lock();
+    std::io::copy(&mut f, &mut stdout)?;
     Ok(())
 }

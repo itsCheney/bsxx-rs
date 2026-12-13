@@ -60,6 +60,17 @@ The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4.
 
 Opcodes so far, from public notes: 0x00 to 0x0B control flow (jumps, conditional jumps, call, return, label jumps), 0x0C to 0x19 and 0x3A to 0x3C binary operators, 0x12 move, 0x1A negate, 0x3D not, 0x1D message. From 館: 0x38 marks a label. The rest need the engine.
 
+## Disc images (`iso.rs`)
+
+| Part | How sure |
+| --- | --- |
+| ISO 9660 tree, Joliet names preferred, primary volume otherwise | Game (キョウセイ支配) |
+| Files in several extents | Public |
+| Interleaved files | Not read (error) |
+| UDF-only images | Not read |
+
+Package discs carry an ISO 9660 tree next to a UDF one, so the ISO 9660 tree is enough. The whole tree is read when the image opens; file data is read on demand, in place. `game.rs` puts a folder and an image behind one interface and finds the game folder, the one holding `bsxx.dat`.
+
 ## Other files
 
 Seen in 館's archives, not read yet: Ogg Vorbis sound, `.link` text files naming another picture (`bu01f0001a`), `_layout` and `.db` files in a brace-delimited text format, and `bsxx.cfg` next to the script.

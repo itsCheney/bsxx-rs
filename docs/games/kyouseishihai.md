@@ -1,6 +1,6 @@
 # キョウセイ支配
 
-Package version, 2024, from the disc image (`kss.iso`). Game files sit at the top of the disc.
+Package version, 2024, from the disc image (`kss.iso`). Game files sit at the top of the disc. The tools read straight from the image: `bsxx-tool check kss.iso`.
 
 | File | SHA-256 | Notes |
 | --- | --- | --- |

@@ -21,3 +21,5 @@ Tests that need a game read its `data` folder from `BSXX_GAME`:
 ```sh
 BSXX_GAME=<game>/data cargo test --release -p bsxx-format --test game
 ```
+
+`BSXX_GAME` may also name a package disc image (`.iso`).

@@ -20,6 +20,8 @@ cargo build --release
 cargo run --release -p bsxx-tool -- check <game folder>
 ```
 
+A package disc image (`.iso`) works in place of the folder; it is read as it is, nothing is extracted.
+
 The tool's commands are in [docs/cli.md](docs/cli.md).
 
 ## Docs

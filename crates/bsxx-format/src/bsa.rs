@@ -138,17 +138,23 @@ fn parse_index(head: &[u8], tail: &[u8], file_len: u64) -> Result<Index> {
     Ok(Index { version, entries })
 }
 
-/// An archive file opened for reading. Only the header and index are read
-/// up front.
-pub struct Archive {
-    file: File,
+/// An archive opened for reading, from a file or any seekable reader. Only
+/// the header and index are read up front.
+pub struct Archive<R = File> {
+    file: R,
     pub index: Index,
 }
 
-impl Archive {
-    pub fn open(path: impl AsRef<Path>) -> Result<Archive> {
-        let mut file = File::open(path)?;
-        let len = file.metadata()?.len();
+impl Archive<File> {
+    pub fn open(path: impl AsRef<Path>) -> Result<Archive<File>> {
+        Archive::from_reader(File::open(path)?)
+    }
+}
+
+impl<R: Read + Seek> Archive<R> {
+    pub fn from_reader(mut file: R) -> Result<Archive<R>> {
+        let len = file.seek(SeekFrom::End(0))?;
+        file.seek(SeekFrom::Start(0))?;
         let mut head = [0u8; 16];
         file.read_exact(&mut head)
             .map_err(|_| Error::Signature("BSAr"))?;
@@ -187,38 +193,39 @@ impl Archive {
     }
 }
 
+/// Builds a version 2 archive from (name, data) pairs; `>dir` and `<`
+/// entries carry no data. For tests here and in other modules.
+#[doc(hidden)]
+pub fn build_v2(items: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = vec![0u8; 16];
+    let mut recs = Vec::new();
+    let mut names = Vec::new();
+    for (name, data) in items {
+        let off = out.len() as u32;
+        out.extend_from_slice(data);
+        recs.push((names.len() as u32, off, data.len() as u32));
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode(name);
+        names.extend_from_slice(&sjis);
+        names.push(0);
+    }
+    let index_offset = out.len() as u32;
+    for (n, o, s) in recs {
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&o.to_le_bytes());
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.extend_from_slice(&names);
+    out[..4].copy_from_slice(b"BSAr");
+    out[4..6].copy_from_slice(&0x63u16.to_le_bytes());
+    out[8..10].copy_from_slice(&2u16.to_le_bytes());
+    out[10..12].copy_from_slice(&(items.len() as u16).to_le_bytes());
+    out[12..16].copy_from_slice(&index_offset.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Builds a version 2 archive from (name, data) pairs; `>dir` and `<`
-    /// entries carry no data.
-    fn build_v2(items: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = vec![0u8; 16];
-        let mut recs = Vec::new();
-        let mut names = Vec::new();
-        for (name, data) in items {
-            let off = out.len() as u32;
-            out.extend_from_slice(data);
-            recs.push((names.len() as u32, off, data.len() as u32));
-            let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode(name);
-            names.extend_from_slice(&sjis);
-            names.push(0);
-        }
-        let index_offset = out.len() as u32;
-        for (n, o, s) in recs {
-            out.extend_from_slice(&n.to_le_bytes());
-            out.extend_from_slice(&o.to_le_bytes());
-            out.extend_from_slice(&s.to_le_bytes());
-        }
-        out.extend_from_slice(&names);
-        out[..4].copy_from_slice(b"BSAr");
-        out[4..6].copy_from_slice(&0x63u16.to_le_bytes());
-        out[8..10].copy_from_slice(&2u16.to_le_bytes());
-        out[10..12].copy_from_slice(&(items.len() as u16).to_le_bytes());
-        out[12..16].copy_from_slice(&index_offset.to_le_bytes());
-        out
-    }
 
     #[test]
     fn v2_tree() {

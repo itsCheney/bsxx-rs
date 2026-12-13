@@ -20,6 +20,8 @@ cargo build --release
 cargo run --release -p bsxx-tool -- check <游戏目录>
 ```
 
+也可以直接用发行版的光盘镜像（`.iso`）代替目录，原地读取，不需要解压。
+
 工具的命令见 [docs/cli.md](docs/cli.md)（英文）。
 
 ## 文档
