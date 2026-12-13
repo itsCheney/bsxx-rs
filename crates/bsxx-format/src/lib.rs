@@ -4,15 +4,22 @@
 //! - [`bsg`]: `BSS-Graphics` images and `BSS-Composition` containers.
 //! - [`script`]: compiled `BSXScript 3.x` scripts.
 //! - [`iso`]: ISO 9660 disc images, read in place.
+//! - [`cfg`], [`layout`], [`anime`], [`link`]: the text files (`bsxx.cfg`,
+//!   brace layouts and lists, keyframe animations, `.link`).
 //! - [`game`]: a game folder or disc image behind one interface.
 //!
 //! Nothing here touches a window, sound device or the engine program.
 
+pub mod anime;
 pub mod bsa;
 pub mod bsg;
 mod bytes;
+pub mod cfg;
+mod expr;
 pub mod game;
 pub mod iso;
+pub mod layout;
+pub mod link;
 pub mod script;
 
 pub use bytes::Error;

@@ -27,7 +27,7 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 ## Docs
 
 - [Games](docs/games.md): how far each game gets.
-- [File formats](docs/formats.md): archives, images and scripts, and how sure each part is.
+- [File formats](docs/formats.md): archives, images, scripts and text files, and how sure each part is.
 - [Script VM](docs/vm.md): opcodes, engine opcodes and their arguments.
 - [Sound](docs/sound.md): the sound opcodes, files, mixer, volumes and fades.
 - [Engine and games](docs/engine.md): what all games share, the engine generations, screens set up by data, Lua.

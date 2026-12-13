@@ -179,6 +179,11 @@ impl GameFiles {
         }
     }
 
+    /// Reads and parses `bsxx.cfg`.
+    pub fn config(&self) -> Result<crate::cfg::Config> {
+        crate::cfg::Config::parse(&self.read("bsxx.cfg")?)
+    }
+
     /// Opens a `BSAr` archive.
     pub fn archive(&self, rel: &str) -> Result<bsa::Archive<GameFile>> {
         bsa::Archive::from_reader(self.open_file(rel)?)

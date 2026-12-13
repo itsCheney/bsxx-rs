@@ -53,7 +53,7 @@ usage: bsxx-tool <command> ...
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
                                      milliseconds to run at the end, 0) --size WxH
-                                     (800x600) --trace FILE; --font FILE is the
+                                     (from bsxx.cfg, else 800x600) --trace FILE; --font FILE is the
                                      font that draws the message text (a system
                                      Japanese font is looked for otherwise)
   diff <expected> <actual> [options] compare two traces call by call; exit 1 if
@@ -703,7 +703,7 @@ fn snap(a: &[&str]) -> Res {
     use bsxx_runtime::picture::GameAssets;
     use bsxx_runtime::session::{Config, Session, Stop};
     let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
-    let (mut clicks, mut ms, mut size) = (0u32, 0u64, (800u32, 600u32));
+    let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
         let mut value = || it.next().copied().ok_or(format!("{arg} needs a value"));
@@ -716,7 +716,7 @@ fn snap(a: &[&str]) -> Res {
             "--size" => {
                 let v = value()?;
                 let (w, h) = v.split_once(['x', 'X']).ok_or("--size is WxH")?;
-                size = (w.parse()?, h.parse()?);
+                size = Some((w.parse()?, h.parse()?));
             }
             f if f.starts_with('-') => return Err(format!("unknown option {f}").into()),
             f => dir = Some(f),
@@ -731,6 +731,20 @@ fn snap(a: &[&str]) -> Res {
     }
     let dat = game.read("bsxx.dat")?;
     let vm = bsxx_vm::Vm::new(script::Script::parse(dat)?)?;
+    // Without --size the screen size is the game's own ([main window] of
+    // bsxx.cfg), else 800x600.
+    let size = size.unwrap_or_else(|| {
+        let from_cfg = game.config().ok().and_then(|c| {
+            let m = c.section("main window")?;
+            Some((
+                u32::try_from(m.int("width")?).ok()?,
+                u32::try_from(m.int("height")?).ok()?,
+            ))
+        });
+        from_cfg
+            .filter(|s| s.0 > 0 && s.1 > 0)
+            .unwrap_or((800, 600))
+    });
     let config = Config {
         width: size.0,
         height: size.1,

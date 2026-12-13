@@ -76,15 +76,17 @@ Package discs carry an ISO 9660 tree next to a UDF one, so the ISO 9660 tree is 
 
 Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads the bytes straight from the file at the entry's offset) or loose in a folder, and is looked up by name before the first dot. See [sound.md](sound.md). The text files below are not read yet; this is what all eleven games in [games.md](games.md) hold. The per-user `bsxx.ini` the engine writes is a binary settings file, covered with the saves.
 
-## Text files (not read yet)
+## Text files
 
 | Part | How sure |
 | --- | --- |
-| `bsxx.cfg` layout, sections, value forms | Game (all eleven) |
-| Layout files, lists, `.db` | Game (all eleven) |
-| Animation files | Game (all eleven) |
-| `.link` files | Game (all eleven) |
-| Duplicate keys, case of names, escapes, how keyframes are tweened | Not known (exe not read yet) |
+| `bsxx.cfg` layout, sections, value forms | Game (all eleven); read by `bsxx_format::cfg`, all eleven parse |
+| Layout files, lists, `.db` | Game (all eleven); read by `bsxx_format::layout`, all 47 files parse |
+| Animation files | Game (all eleven); read by `bsxx_format::anime`, all 95 files parse |
+| `.link` files | Game (all eleven); read by `bsxx_format::link` |
+| Keyframe tags and the lenient parse (stops at the first error, case-free names) | Read (the runtime uses it) |
+| How keyframes are tweened | Read (in the runtime, see [runtime.md](runtime.md)) |
+| Duplicate keys (the first is used), case of names in `bsxx.cfg`, string escapes in layout files, a section named twice | Guess (the files never need it) |
 
 ### `bsxx.cfg`
 
@@ -122,7 +124,7 @@ In `define.bsa`: `museum_buex_layout`, `bgv_layout` (all games), `system_config_
 | `layer` | `fps` (`29.97`, `60`), `begin`, `end`, `continue="true"`, `anchor="x y"`, `surface="a b"` |
 | `frame` | `no` (may be fractional, `4.5`), `pos="x y"` (may be fractional), `delta_pos="x y"`, `opacity` (0 to 100), `scale`, `x_angle` |
 
-A frame sets only the attributes it names.
+A frame sets only the attributes it names. The runtime also knows `takeover`, `layerIncremental` on `layer` and `y_angle`, `z_angle`, `view` (four numbers), `layer` on `frame`; the shipped files do not use them (Read).
 
 ### `.link` files
 

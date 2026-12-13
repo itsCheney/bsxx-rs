@@ -1,14 +1,7 @@
-//! The window settings of `bsxx.cfg`.
-//!
-//! Guess: this is a stand-in. Another part of the project reads the whole
-//! file; until that reader lands, this module holds plain structs and a small
-//! loader that fills only the keys the window drawing needs. The structs are
-//! meant to be filled from the real reader later, and the loader dropped.
-//!
-//! The file is Shift-JIS text of `[section]` lines and `key = value` lines;
-//! `;` starts a comment; keys and values may be padded with tabs.
+//! The window settings of `bsxx.cfg`, as typed structs filled from the
+//! reader in `bsxx_format::cfg`. Only the keys the window drawing needs.
 
-use std::collections::HashMap;
+use bsxx_format::cfg::{Config, Section};
 
 /// A rectangle: position and size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -131,64 +124,25 @@ pub struct WindowsCfg {
     pub extra: PlainWindowCfg,
 }
 
-/// Decodes the Shift-JIS bytes of the file.
-pub fn decode(bytes: &[u8]) -> String {
-    let (s, _, _) = encoding_rs::SHIFT_JIS.decode(bytes);
-    s.into_owned()
+fn int(sec: &Section, key: &str) -> Option<i32> {
+    sec.int(key).map(|v| v as i32)
 }
 
-type Section = HashMap<String, String>;
-
-/// Sections by lower-case name; a key seen twice keeps its last value.
-fn parse_sections(text: &str) -> HashMap<String, Section> {
-    let mut out: HashMap<String, Section> = HashMap::new();
-    let mut cur: Option<String> = None;
-    for line in text.lines() {
-        let line = line.split(';').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix('[') {
-            let name = rest.trim_end_matches(']').trim().to_lowercase();
-            out.entry(name.clone()).or_default();
-            cur = Some(name);
-            continue;
-        }
-        let (Some(sec), Some((k, v))) = (&cur, line.split_once('=')) else {
-            continue;
-        };
-        out.entry(sec.clone())
-            .or_default()
-            .insert(k.trim().to_lowercase(), v.trim().to_string());
-    }
-    out
+/// Comma list of integer expressions; an item that is not one is 0.
+fn ints(sec: &Section, key: &str) -> Vec<i32> {
+    sec.int_list(key)
+        .into_iter()
+        .map(|v| v.unwrap_or(0) as i32)
+        .collect()
 }
 
-fn int(s: &str) -> Option<i64> {
-    let s = s.trim();
-    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        return i64::from_str_radix(h, 16).ok();
-    }
-    s.parse().ok()
-}
-
-fn ints(s: &str) -> Vec<i32> {
-    s.split(',')
-        .map(|p| int(p).unwrap_or(0) as i32)
-        .collect::<Vec<_>>()
-}
-
-fn get_int(sec: &Section, key: &str) -> Option<i32> {
-    sec.get(key).and_then(|v| int(v)).map(|v| v as i32)
-}
-
-fn get_pair(sec: &Section, key: &str) -> Option<(i32, i32)> {
-    let v = ints(sec.get(key)?);
+fn pair(sec: &Section, key: &str) -> Option<(i32, i32)> {
+    let v = ints(sec, key);
     (v.len() >= 2).then(|| (v[0], v[1]))
 }
 
-fn get_rect(sec: &Section, key: &str) -> RectCfg {
-    let v = sec.get(key).map(|s| ints(s)).unwrap_or_default();
+fn rect(sec: &Section, key: &str) -> RectCfg {
+    let v = ints(sec, key);
     let at = |i: usize| v.get(i).copied().unwrap_or(0);
     RectCfg {
         x: at(0),
@@ -198,76 +152,76 @@ fn get_rect(sec: &Section, key: &str) -> RectCfg {
     }
 }
 
-fn get_color(sec: &Section, key: &str) -> u32 {
-    sec.get(key)
-        .and_then(|v| int(v))
-        .map(|v| v as u32)
-        .unwrap_or(0)
+fn color(sec: &Section, key: &str) -> u32 {
+    sec.int(key).map(|v| v as u32).unwrap_or(0)
 }
 
-fn get_str(sec: &Section, key: &str) -> Option<String> {
-    sec.get(key).filter(|v| !v.is_empty()).cloned()
+fn text(sec: &Section, key: &str) -> Option<String> {
+    sec.get(key).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
-fn get_icon(sec: &Section, icon: &str, pos: &str) -> Option<IconCfg> {
+fn icon(sec: &Section, icon: &str, pos: &str) -> Option<IconCfg> {
     Some(IconCfg {
-        name: get_str(sec, icon)?,
-        pos: get_pair(sec, pos).unwrap_or((0, 0)),
+        name: text(sec, icon)?,
+        pos: pair(sec, pos).unwrap_or((0, 0)),
     })
 }
 
 fn load_font(sec: &Section) -> FontCfg {
     FontCfg {
-        size: get_int(sec, "size").unwrap_or(0),
-        weight: get_int(sec, "weight").unwrap_or(0),
-        width: get_int(sec, "width").unwrap_or(0),
-        height: get_int(sec, "height").unwrap_or(0),
-        line_length: get_int(sec, "line length").unwrap_or(0),
-        edge: get_int(sec, "edge").unwrap_or(0) != 0,
-        shadow: get_int(sec, "shadow").unwrap_or(0),
-        fontface: get_str(sec, "fontface").unwrap_or_default(),
-        eudcfontface: get_str(sec, "eudcfontface").unwrap_or_default(),
+        size: int(sec, "size").unwrap_or(0),
+        weight: int(sec, "weight").unwrap_or(0),
+        width: int(sec, "width").unwrap_or(0),
+        height: int(sec, "height").unwrap_or(0),
+        line_length: int(sec, "line length").unwrap_or(0),
+        edge: int(sec, "edge").unwrap_or(0) != 0,
+        shadow: int(sec, "shadow").unwrap_or(0),
+        fontface: text(sec, "fontface").unwrap_or_default(),
+        eudcfontface: text(sec, "eudcfontface").unwrap_or_default(),
         // Guess: the text is kept as typed, so a backslash and an `n` at its
         // end are two characters of the set (the backslash is what matters:
         // a line break written in a script may follow a full line).
-        prohibited: get_str(sec, "prohibited").unwrap_or_default(),
+        prohibited: text(sec, "prohibited").unwrap_or_default(),
     }
 }
 
 fn load_message(sec: &Section) -> MessageWindowCfg {
     // Four numbers: frame width, frame height, frames per row, frames.
     // One number: that many frames stacked, as wide as the picture.
-    let unagashi_info = sec.get("unagashi info").map(|s| ints(s)).and_then(|v| {
-        if v.len() >= 4 {
-            Some(StripCfg {
-                frame_w: v[0],
-                frame_h: v[1],
-                columns: v[2].max(1),
-                count: v[3].max(1),
-            })
-        } else if v.len() == 1 {
-            Some(StripCfg {
-                frame_w: 0,
-                frame_h: 0,
-                columns: 1,
-                count: v[0].max(1),
-            })
-        } else {
-            None
-        }
-    });
+    let unagashi_info = sec
+        .get("unagashi info")
+        .map(|_| ints(sec, "unagashi info"))
+        .and_then(|v| {
+            if v.len() >= 4 {
+                Some(StripCfg {
+                    frame_w: v[0],
+                    frame_h: v[1],
+                    columns: v[2].max(1),
+                    count: v[3].max(1),
+                })
+            } else if v.len() == 1 {
+                Some(StripCfg {
+                    frame_w: 0,
+                    frame_h: 0,
+                    columns: 1,
+                    count: v[0].max(1),
+                })
+            } else {
+                None
+            }
+        });
     MessageWindowCfg {
-        base_window: get_str(sec, "base window").unwrap_or_default(),
-        base_pos: get_pair(sec, "base pos"),
-        speed: get_int(sec, "speed").unwrap_or(0),
-        name: get_rect(sec, "name"),
-        name_color: get_color(sec, "name color"),
-        text: get_rect(sec, "text"),
-        face_pos: get_pair(sec, "face pos").unwrap_or((0, 0)),
-        unagashi_icon: get_str(sec, "unagashi icon"),
-        unagashi_pos: get_pair(sec, "unagashi pos").unwrap_or((0, 0)),
+        base_window: text(sec, "base window").unwrap_or_default(),
+        base_pos: pair(sec, "base pos"),
+        speed: int(sec, "speed").unwrap_or(0),
+        name: rect(sec, "name"),
+        name_color: color(sec, "name color"),
+        text: rect(sec, "text"),
+        face_pos: pair(sec, "face pos").unwrap_or((0, 0)),
+        unagashi_icon: text(sec, "unagashi icon"),
+        unagashi_pos: pair(sec, "unagashi pos").unwrap_or((0, 0)),
         unagashi_info,
-        unagashi_speed: get_int(sec, "unagashi speed").unwrap_or(0),
+        unagashi_speed: int(sec, "unagashi speed").unwrap_or(0),
     }
 }
 
@@ -275,56 +229,59 @@ fn load_select(sec: &Section) -> SelectWindowCfg {
     let mut designs = Vec::new();
     for n in 0..10 {
         let k = |name: &str| format!("design{n} {name}");
-        let design = get_str(sec, &k("item")).map(|item| SelectDesignCfg {
+        let design = text(sec, &k("item")).map(|item| SelectDesignCfg {
             item,
-            interval: get_int(sec, &k("interval")).unwrap_or(0),
-            interval_width: get_int(sec, &k("interval width")).unwrap_or(0),
-            text_pos: get_pair(sec, &k("text pos")).unwrap_or((0, 0)),
-            alignment: get_int(sec, &k("alignment")).unwrap_or(0),
-            default_color: get_color(sec, &k("default color")),
-            already_color: get_color(sec, &k("already color")),
-            select_color: get_color(sec, &k("select color")),
-            header_footer: get_int(sec, &k("header/footer")).unwrap_or(0) != 0,
-            icon_name: get_str(sec, &k("icon name")),
+            interval: int(sec, &k("interval")).unwrap_or(0),
+            interval_width: int(sec, &k("interval width")).unwrap_or(0),
+            text_pos: pair(sec, &k("text pos")).unwrap_or((0, 0)),
+            alignment: int(sec, &k("alignment")).unwrap_or(0),
+            default_color: color(sec, &k("default color")),
+            already_color: color(sec, &k("already color")),
+            select_color: color(sec, &k("select color")),
+            header_footer: int(sec, &k("header/footer")).unwrap_or(0) != 0,
+            icon_name: text(sec, &k("icon name")),
         });
         designs.push(design);
     }
     SelectWindowCfg {
-        vertical_datum_line: get_int(sec, "vertical datum line").unwrap_or(0),
-        auto_type: get_int(sec, "option2 auto type").unwrap_or(0),
+        vertical_datum_line: int(sec, "vertical datum line").unwrap_or(0),
+        auto_type: int(sec, "option2 auto type").unwrap_or(0),
         designs,
     }
 }
 
 fn load_plain(sec: &Section) -> PlainWindowCfg {
     PlainWindowCfg {
-        base: get_str(sec, "base").unwrap_or_default(),
-        base_pos: get_pair(sec, "base pos"),
-        hold: get_icon(sec, "hold icon", "hold pos"),
+        base: text(sec, "base").unwrap_or_default(),
+        base_pos: pair(sec, "base pos"),
+        hold: icon(sec, "hold icon", "hold pos"),
     }
 }
 
 /// Reads the window settings from the file's bytes.
 pub fn load(bytes: &[u8]) -> WindowsCfg {
-    load_text(&decode(bytes))
+    // The reader does not fail on content; no file gives the empty settings.
+    Config::parse(bytes)
+        .map(|c| from_config(&c))
+        .unwrap_or_default()
 }
 
-/// Reads the window settings from decoded text.
-pub fn load_text(text: &str) -> WindowsCfg {
-    let secs = parse_sections(text);
-    let empty = Section::new();
-    let sec = |n: &str| secs.get(n).unwrap_or(&empty);
+/// Fills the window settings from a parsed file; a missing section or key
+/// gives the empty value.
+pub fn from_config(cfg: &Config) -> WindowsCfg {
+    let none = Section::default();
+    let sec = |n: &str| cfg.section(n).unwrap_or(&none);
     let game = sec("game menu");
     WindowsCfg {
         font: load_font(sec("default font")),
         message: load_message(sec("message window")),
         select: load_select(sec("select window")),
         game: GameMenuCfg {
-            base: get_str(game, "base").unwrap_or_default(),
-            base_pos: get_pair(game, "base pos"),
-            autoex: get_icon(game, "autoex icon", "autoex pos"),
-            cut_in: get_icon(game, "cut-in icon", "cut-in pos"),
-            hold: get_icon(game, "hold icon", "hold pos"),
+            base: text(game, "base").unwrap_or_default(),
+            base_pos: pair(game, "base pos"),
+            autoex: icon(game, "autoex icon", "autoex pos"),
+            cut_in: icon(game, "cut-in icon", "cut-in pos"),
+            hold: icon(game, "hold icon", "hold pos"),
         },
         info: load_plain(sec("information window")),
         extra: load_plain(sec("extra window")),
@@ -341,7 +298,7 @@ mod tests {
                     prohibited = ab\\n\n[message window]\nbase window\t= msg ;x\n\
                     base pos = 0, 619\nname = 1, 2, 3, 4\nname color = 0xffff8822\n\
                     unagashi info = 38, 38, 1, 8\n; comment line\n";
-        let c = load_text(text);
+        let c = load(text.as_bytes());
         assert_eq!((c.font.size, c.font.width, c.font.edge), (17, 26, true));
         assert_eq!(c.font.prohibited, "ab\\n");
         assert_eq!(c.message.base_window, "msg");
@@ -366,7 +323,7 @@ mod tests {
                     design1 item = it\ndesign1 interval = 10\ndesign1 text pos = 220, 6\n\
                     design1 select color = 0xffff0000\n[game menu]\nbase = gm\n\
                     hold icon = h\nhold pos = 5, 6\n";
-        let c = load_text(text);
+        let c = load(text.as_bytes());
         assert_eq!(c.select.vertical_datum_line, 363);
         assert!(c.select.designs[0].is_none());
         let d = c.select.designs[1].as_ref().unwrap();
@@ -377,11 +334,5 @@ mod tests {
         assert_eq!(d.select_color, 0xffff0000);
         assert_eq!(c.game.hold.unwrap().pos, (5, 6));
         assert!(c.game.autoex.is_none());
-    }
-
-    #[test]
-    fn decodes_shift_jis() {
-        // "ＭＳ" in Shift-JIS.
-        assert_eq!(decode(&[0x82, 0x6c, 0x82, 0x72]), "ＭＳ");
     }
 }

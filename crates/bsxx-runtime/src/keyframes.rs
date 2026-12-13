@@ -1,9 +1,9 @@
 //! Named keyframe scripts: the text files that layer action type 6 and the
 //! attach opcode play (`<layer ...>` with `<frame .../>` lines).
 //!
-//! The parser follows the engine's: a small tokenizer, no comments, case
-//! insensitive names. A malformed file does not fail; parsing stops where it
-//! went wrong and what was stored up to there is used.
+//! The text is read by `bsxx_format::anime`; this module turns the first
+//! layer into tracks and tweens them. A malformed file does not fail; what
+//! was read up to the error is used.
 
 use std::collections::BTreeMap;
 use std::ops::Bound::{Excluded, Unbounded};
@@ -204,256 +204,62 @@ fn interp_view(t: &Track<[i32; 4]>, f: i32) -> Option<[i32; 4]> {
     }
 }
 
-// ---- the tokenizer ----
-
-#[derive(Debug, Clone, PartialEq)]
-enum Tok {
-    End,
-    Num(f64),
-    Ident(String),
-    Char(u8),
-}
-
-struct Lexer<'a> {
-    s: &'a [u8],
-    at: usize,
-}
-
-impl Lexer<'_> {
-    fn next(&mut self) -> Tok {
-        while self.at < self.s.len() && matches!(self.s[self.at], b' ' | b'\t' | b'\r' | b'\n') {
-            self.at += 1;
-        }
-        let Some(&c) = self.s.get(self.at) else {
-            return Tok::End;
-        };
-        if c == 0 {
-            return Tok::End;
-        }
-        if c.is_ascii_digit() || matches!(c, b'.' | b'+' | b'-') {
-            return Tok::Num(self.number());
-        }
-        if c.is_ascii_alphabetic() || c == b'_' {
-            let start = self.at;
-            // At most 31 characters; the rest starts a new token.
-            while self.at < self.s.len()
-                && self.at - start < 31
-                && (self.s[self.at].is_ascii_alphanumeric() || self.s[self.at] == b'_')
-            {
-                self.at += 1;
-            }
-            return Tok::Ident(String::from_utf8_lossy(&self.s[start..self.at]).into_owned());
-        }
-        self.at += 1;
-        Tok::Char(c)
-    }
-
-    /// Like the C library's `strtod` on a decimal prefix; a sign or dot with
-    /// no digits gives 0.
-    fn number(&mut self) -> f64 {
-        let s = self.s;
-        let start = self.at;
-        let mut i = start;
-        if matches!(s.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        let digits = |i: &mut usize| {
-            let from = *i;
-            while s.get(*i).is_some_and(u8::is_ascii_digit) {
-                *i += 1;
-            }
-            *i - from
-        };
-        let mut n = digits(&mut i);
-        if s.get(i) == Some(&b'.') {
-            i += 1;
-            n += digits(&mut i);
-        }
-        if n == 0 {
-            self.at = i.max(start + 1);
-            return 0.0;
-        }
-        let mantissa_end = i;
-        if matches!(s.get(i), Some(b'e' | b'E')) {
-            let mut j = i + 1;
-            if matches!(s.get(j), Some(b'+' | b'-')) {
-                j += 1;
-            }
-            if digits(&mut j) > 0 {
-                i = j;
-            } else {
-                i = mantissa_end;
-            }
-        }
-        self.at = i;
-        std::str::from_utf8(&s[start..i])
-            .ok()
-            .and_then(|t| t.parse().ok())
-            .unwrap_or(0.0)
-    }
-
-    fn peek(&mut self) -> Tok {
-        let at = self.at;
-        let t = self.next();
-        self.at = at;
-        t
-    }
-
-    /// Reads `= " values "` and returns the values; `None` when the shape
-    /// is wrong.
-    fn value(&mut self) -> Option<Vec<Tok>> {
-        if self.next() != Tok::Char(b'=') || self.next() != Tok::Char(b'"') {
-            return None;
-        }
-        let mut out = Vec::new();
-        loop {
-            match self.next() {
-                Tok::Char(b'"') => return Some(out),
-                Tok::End => return None,
-                t => out.push(t),
-            }
-        }
-    }
-}
-
-fn nums(v: &[Tok]) -> Vec<f64> {
-    v.iter()
-        .filter_map(|t| match t {
-            Tok::Num(n) => Some(*n),
-            _ => None,
-        })
-        .collect()
-}
-
-fn is_true(v: &[Tok]) -> bool {
-    matches!(v.first(), Some(Tok::Ident(s)) if s.eq_ignore_ascii_case("true"))
-}
-
 fn fl(x: f64) -> i32 {
     x.floor() as i32
 }
 
-#[derive(Default)]
-struct Frame {
-    no: Option<i32>,
-    pos: Option<(i32, i32)>,
-    delta_pos: Option<(i32, i32)>,
-    opacity: Option<f64>,
-    scale: Option<f64>,
-    x_angle: Option<f64>,
-    y_angle: Option<f64>,
-    z_angle: Option<f64>,
-    view: Option<[i32; 4]>,
-    layer: Option<i32>,
-}
-
-/// Parses a script. `number` is added to `no`, `begin` and `end`.
+/// Parses a script. `number` is added to `no`, `begin` and `end`. Only the
+/// first layer of the file is used.
 pub fn parse(text: &[u8], number: i32) -> Keyframes {
     let mut k = Keyframes::new();
-    let mut lx = Lexer { s: text, at: 0 };
-    if lx.next() != Tok::Char(b'<') || !is_ident(&lx.next(), "layer") {
-        return k;
-    }
-    // Header. An unknown attribute or a stray number ends the parse.
-    loop {
-        match lx.next() {
-            Tok::Char(b'>') => break,
-            Tok::Ident(name) => {
-                let Some(v) = lx.value() else { return k };
-                let n = nums(&v);
-                let get = |i: usize| n.get(i).copied().unwrap_or(0.0);
-                match name.to_ascii_lowercase().as_str() {
-                    "fps" => k.fps = get(0),
-                    "begin" => k.begin = fl(get(0)).wrapping_add(number),
-                    "end" => k.end = fl(get(0)).wrapping_add(number),
-                    "anchor" => k.anchor = (get(0), get(1)),
-                    "takeover" => k.takeover = is_true(&v),
-                    "continue" => k.continue_ = is_true(&v),
-                    "layerincremental" => k.incremental = is_true(&v),
-                    "surface" => k.surface = (fl(get(0)), fl(get(1))),
-                    "count" => k.count = fl(get(0)),
-                    _ => return k,
-                }
-            }
-            _ => return k,
-        }
-    }
+    let layer = match bsxx_format::anime::parse(text) {
+        Ok(a) => a.layers.into_iter().next(),
+        Err(_) => None,
+    };
+    let Some(l) = layer else { return k };
+    k.fps = l.fps.unwrap_or(k.fps);
     if k.fps <= 0.0 {
         // Guess: a zero or negative rate would divide by zero; use the default.
         k.fps = DEFAULT_FPS;
     }
-    // Frames, until the next `<` is not followed by `frame`.
-    loop {
-        if lx.next() != Tok::Char(b'<') || !is_ident(&lx.peek(), "frame") {
-            break;
+    k.begin = l.begin.map_or(0, |v| fl(v).wrapping_add(number));
+    k.end = l.end.map_or(0, |v| fl(v).wrapping_add(number));
+    k.anchor = l.anchor.unwrap_or(k.anchor);
+    k.takeover = l.takeover;
+    k.continue_ = l.continue_;
+    k.incremental = l.incremental;
+    k.surface = l.surface.map_or(k.surface, |(a, b)| (fl(a), fl(b)));
+    k.count = l.count.map_or(k.count, fl);
+    let pair = |p: (f64, f64)| (fl(p.0), fl(p.1));
+    for f in &l.frames {
+        let key = f.no.map_or(0, |n| fl(n).wrapping_add(number));
+        if let Some(v) = f.pos {
+            k.pos.insert(key, pair(v));
         }
-        lx.next();
-        let mut f = Frame::default();
-        loop {
-            match lx.next() {
-                Tok::Char(b'/') => break,
-                Tok::End => return k,
-                Tok::Ident(name) => {
-                    let known = [
-                        "no",
-                        "pos",
-                        "delta_pos",
-                        "opacity",
-                        "scale",
-                        "x_angle",
-                        "y_angle",
-                        "z_angle",
-                        "view",
-                        "layer",
-                    ];
-                    let name = name.to_ascii_lowercase();
-                    if !known.contains(&name.as_str()) {
-                        // Unknown names are skipped, with their value.
-                        let _ = lx.value();
-                        continue;
-                    }
-                    let Some(v) = lx.value() else { return k };
-                    let n = nums(&v);
-                    let get = |i: usize| n.get(i).copied().unwrap_or(0.0);
-                    match name.as_str() {
-                        "no" => f.no = Some(fl(get(0)).wrapping_add(number)),
-                        "pos" => f.pos = Some((fl(get(0)), fl(get(1)))),
-                        "delta_pos" => f.delta_pos = Some((fl(get(0)), fl(get(1)))),
-                        "opacity" => f.opacity = Some(get(0) / 100.0),
-                        "scale" => f.scale = Some(get(0) / 100.0),
-                        "x_angle" => f.x_angle = Some(get(0)),
-                        "y_angle" => f.y_angle = Some(get(0)),
-                        "z_angle" => f.z_angle = Some(get(0)),
-                        "view" => f.view = Some([fl(get(0)), fl(get(1)), fl(get(2)), fl(get(3))]),
-                        _ => f.layer = Some(fl(get(0))),
-                    }
-                }
-                _ => {}
-            }
+        if let Some(v) = f.delta_pos {
+            k.delta_pos.insert(key, pair(v));
         }
-        // The closing `>`.
-        lx.next();
-        let key = f.no.unwrap_or(0);
-        macro_rules! put {
-            ($field:ident) => {
-                if let Some(v) = f.$field {
-                    k.$field.insert(key, v);
-                }
-            };
+        if let Some(v) = f.opacity {
+            k.opacity.insert(key, v / 100.0);
         }
-        put!(pos);
-        put!(delta_pos);
-        put!(opacity);
-        put!(scale);
-        put!(x_angle);
-        put!(y_angle);
-        put!(z_angle);
-        put!(view);
-        put!(layer);
+        if let Some(v) = f.scale {
+            k.scale.insert(key, v / 100.0);
+        }
+        if let Some(v) = f.x_angle {
+            k.x_angle.insert(key, v);
+        }
+        if let Some(v) = f.y_angle {
+            k.y_angle.insert(key, v);
+        }
+        if let Some(v) = f.z_angle {
+            k.z_angle.insert(key, v);
+        }
+        if let Some(v) = f.view {
+            k.view.insert(key, v.map(fl));
+        }
+        if let Some(v) = f.layer {
+            k.layer.insert(key, fl(v));
+        }
     }
     k
-}
-
-fn is_ident(t: &Tok, name: &str) -> bool {
-    matches!(t, Tok::Ident(s) if s.eq_ignore_ascii_case(name))
 }

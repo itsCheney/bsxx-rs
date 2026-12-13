@@ -205,9 +205,9 @@ impl StemIndex {
     /// Registers a `.link` file with its text.
     pub fn add_link(&mut self, path: &str, text: &str) {
         let stem = entry_stem(path);
-        let target = text.trim_matches([' ', '\t', '\r', '\n', '\0']);
-        if !stem.is_empty() && !target.is_empty() {
-            self.links.push((stem.to_string(), target.to_string()));
+        if let (false, Some(target)) = (stem.is_empty(), bsxx_format::link::target(text.as_bytes()))
+        {
+            self.links.push((stem.to_string(), target));
         }
     }
 
