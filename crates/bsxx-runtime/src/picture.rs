@@ -206,8 +206,8 @@ type Place = (String, String);
 pub struct StemIndex {
     /// Stem to place, exact spelling.
     exact: HashMap<String, Place>,
-    /// ASCII-lower-case stem to place (Guess: the original may be case
-    /// sensitive).
+    /// ASCII-lower-case stem to place (a leniency: the original's table
+    /// compares names exactly, Read).
     lower: HashMap<String, Place>,
     /// Link stem to the target stem its text names.
     links: Vec<(String, String)>,
@@ -270,7 +270,8 @@ impl StemIndex {
     }
 
     /// Looks a stem up exactly. The flag is true when only the
-    /// case-insensitive match worked (Guess).
+    /// case-insensitive match worked (the original has no such fallback and
+    /// would report the name as not registered).
     pub fn find(&self, name: &str) -> Option<(&Place, bool)> {
         if let Some(p) = self.exact.get(name) {
             return Some((p, false));
@@ -393,7 +394,7 @@ impl Assets for GameAssets {
         if self.scripts.is_none() {
             self.scripts = Some(self.build_scripts());
         }
-        // Guess: names are compared ignoring case.
+        // A leniency: the original's table compares names exactly (Read).
         let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let (arc, path) = self.scripts.as_ref()?.get(&file.to_ascii_lowercase())?;
         let mut archive = self.game.archive(arc).ok()?;
@@ -454,7 +455,7 @@ pub fn load_picture(
     if let Some(hex) = name.strip_prefix('*') {
         if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             let v = u32::from_str_radix(hex, 16).ok()?;
-            // Guess: the digits are red, green, blue, alpha in this order.
+            // Read: the digits are red, green, blue, alpha in this order.
             return solid(v.to_be_bytes());
         }
     }

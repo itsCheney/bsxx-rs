@@ -366,6 +366,13 @@ fn sound_play_groups() {
 }
 
 #[test]
+fn voice_prefix_packs_the_first_two_units() {
+    assert_eq!(Sound::voice_prefix("01_01999_061"), 0x31 << 16 | 0x30);
+    assert_eq!(Sound::voice_prefix("a"), 0x61);
+    assert_eq!(Sound::voice_prefix(""), 0);
+}
+
+#[test]
 fn loop_voice_map() {
     let mut s = sound();
     s.loop_voice_start("01_01999_061", 3, Some(1));

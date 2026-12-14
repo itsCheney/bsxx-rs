@@ -157,7 +157,7 @@ fn choice_from_raw(r: &[u8; 24]) -> Choice {
 
 /// The message ring of a save as the VM's list, oldest first.
 ///
-/// Guess: the 50 slots are a circular buffer, `ring_start` is the oldest
+/// Read: the 50 slots are a circular buffer, `ring_start` is the oldest
 /// entry and every used slot holds an offset (empty slots are -1).
 fn ring_from_save(vm: &VmState) -> Vec<usize> {
     let used = vm.message_ring.iter().filter(|&&v| v >= 0).count();
@@ -197,7 +197,7 @@ impl Session {
                 .looping_voices
                 .iter()
                 .filter_map(|(k, i)| {
-                    // Guess: the second value of the sound side is the
+                    // Read: the second value of the sound side is the
                     // character prefix, the two units packed.
                     let extra = k[0] as i32 | (k[1] as i32) << 16;
                     Some((self.constant_name(*i)?, extra))
@@ -251,6 +251,11 @@ impl Session {
         self.clear_scene();
         self.saves.objects.clear();
         self.saves.reserved.clear();
+        // Read: the slot keeps the chart's current bits, page and id.
+        if let (Some(c), Some(l)) = (&mut self.chart, &save.layers) {
+            let [page, id] = l.flag_words;
+            c.load_slot_table(page, id, l.flag_table.count, &l.flag_table.rest);
+        }
         if let Some(l) = &save.layers {
             for o in &l.objects {
                 self.place_object(o);
@@ -605,12 +610,12 @@ impl Session {
             }
         }
 
-        // Guess: the day and time values of the info record are the first two
-        // registers. A loaded record keeps its values (the real files hold
-        // 1 and 1 where the registers differ).
+        // Read: the day and time values of the info record are the
+        // variables the header names for register ids 0 and 1. A loaded
+        // record keeps its values.
         if self.saves.slot.is_none() {
-            s.info.register0 = self.vm.registers.first().map_or(0, |&v| v as u32);
-            s.info.register1 = self.vm.registers.get(1).map_or(0, |&v| v as u32);
+            s.info.register0 = self.header_register(0) as u32;
+            s.info.register1 = self.header_register(1) as u32;
         }
         if let Some((_, text)) = &self.message {
             if self.saves.slot.is_none() {
@@ -624,13 +629,19 @@ impl Session {
         if let Some(l) = &mut s.layers {
             l.objects = objects;
             l.colour = colour;
-            // Guess: a shown window is state 0 (the only value seen), a
-            // hidden one 1.
+            // Read: a shown window is state 0, one hidden by the script 1
+            // (bit 0 of the state word; bit 1 is the temporary hide of the
+            // right button, which a save does not meet).
             for (w, &on) in l.windows.iter_mut().zip(&self.windows) {
                 let shown = w.state == 0;
                 if shown != on {
                     w.state = u32::from(!on);
                 }
+            }
+            if let Some(c) = &self.chart {
+                let (page, id, count, rest) = c.slot_table();
+                l.flag_words = [page, id];
+                l.flag_table = FlagTable { count, rest };
             }
         }
         s
@@ -659,6 +670,10 @@ impl Session {
             .map(|(i, &b)| (i as i32, b as u32))
             .collect();
         self.options.dress.apply_seen(&common.costume_seen, false);
+        // Read: `common.dat` keeps the chart's seen bits.
+        if let Some(c) = &mut self.chart {
+            c.load_seen_table(common.flag_table.count, &common.flag_table.rest);
+        }
         self.saves.common = Some(common.clone());
         Ok(())
     }
@@ -725,6 +740,10 @@ impl Session {
         c.hash = self.vm.script().save_hash();
         c.globals.clone_from(&self.vm.globals);
         self.options.dress.store(&mut c.costume_seen, |x| x.seen);
+        if let Some(chart) = &self.chart {
+            let (count, rest) = chart.seen_table();
+            c.flag_table = FlagTable { count, rest };
+        }
         for (&id, &n) in &self.picks {
             if let Some(b) = usize::try_from(id)
                 .ok()

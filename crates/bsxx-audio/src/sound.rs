@@ -154,7 +154,8 @@ impl Sound {
         let ms = (fade.max(0) as u32).saturating_mul(100);
         let old = self.bgm[self.bgm_active];
         let other = 1 - self.bgm_active;
-        // Guess: whatever still sits in the other slot is dropped.
+        // Read: the new track always goes into the other slot, whose stream
+        // is opened anew, so whatever still sits there is cut.
         if let Some(id) = self.bgm[other].take() {
             self.mixer.stop(id);
         }
@@ -224,10 +225,23 @@ impl Sound {
         self.start(Class::Se, group, name, None, repeat, 0);
     }
 
+    /// The first two UTF-16 units of a voice name packed as the first unit
+    /// plus the second shifted left by 16: the engine's key for a looping
+    /// voice.
+    pub fn voice_prefix(name: &str) -> i32 {
+        let mut u = name.encode_utf16();
+        let a = u.next().unwrap_or(0) as i32;
+        let b = u.next().unwrap_or(0) as i32;
+        a | b << 16
+    }
+
     /// 0x30. Starts a looping background voice (kind `bgv`, loops forever).
-    /// `extra` is a second value the engine keeps with the name; its meaning
-    /// is not read yet, and the caller passes it through so a save keeps it.
-    /// The entry is updated if the name is already registered. Guess: a
+    /// `extra` is the key the engine files the voice under: the first two
+    /// UTF-16 units of the name packed (see `voice_prefix`; Read: the map of
+    /// looping voices is keyed by that prefix and holds the name's string
+    /// index, and a save keeps both). Here the map is keyed by the whole
+    /// name, which differs only when two looping voices share a prefix. The
+    /// entry is updated if the name is already registered. Guess: a
     /// running track of the same name is stopped first so there is only one
     /// copy. Unlike 0x32 there is no skip check.
     pub fn loop_voice_start(&mut self, name: &str, extra: i32, speaker: Option<usize>) {

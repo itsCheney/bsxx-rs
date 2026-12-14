@@ -25,57 +25,104 @@ const FIRST_ID: u32 = 0x0100_0000;
 
 impl ChartState {
     pub fn new(chart: Chart) -> ChartState {
-        let mut s = ChartState {
-            chart,
-            blocks: Vec::new(),
-            lines: Vec::new(),
-            page: 0,
-            id: FIRST_ID,
-        };
-        s.reset();
-        s
-    }
-
-    /// All flags cleared, the current scene back at the start.
-    pub fn reset(&mut self) {
-        self.blocks = self
-            .chart
+        let blocks = chart
             .pages
             .iter()
             .map(|p| vec![0; p.blocks.len()])
             .collect();
-        self.lines = self
-            .chart
-            .pages
-            .iter()
-            .map(|p| vec![0; p.lines.len()])
-            .collect();
-        self.page = 0;
-        self.id = FIRST_ID;
+        let lines = chart.pages.iter().map(|p| vec![0; p.lines.len()]).collect();
+        ChartState {
+            chart,
+            blocks,
+            lines,
+            page: 0,
+            id: FIRST_ID,
+        }
     }
 
-    /// `set scene`: the block becomes current and seen, and so do the lines
-    /// that end in it (Guess: the original marks "connected" lines; the
-    /// ones that lead to the block are taken). The current page is the
-    /// given one, kept inside the chart.
-    pub fn set_scene(&mut self, page: u32, id: u32) {
-        let Some(p) = self.chart.pages.get(page as usize) else {
-            return;
-        };
-        for flags in &mut self.blocks {
-            flags.iter_mut().for_each(|f| *f &= !CURRENT);
+    /// What the engine's reset does to the chart: the current bits go and
+    /// the seen bits stay (Read: they live in `common.dat`); the page and
+    /// the id stay as they are.
+    pub fn reset(&mut self) {
+        for f in self.blocks.iter_mut().chain(&mut self.lines).flatten() {
+            *f &= !CURRENT;
         }
+    }
+
+    /// `set scene`. Read: the block gets both bits and every line that
+    /// starts in it and ends in a block of the same page gets the seen bit
+    /// (the engine keeps those lines in the block's list when it loads the
+    /// chart). Other blocks keep their current bit. A page past the end
+    /// marks nothing, and the current page is the given one kept inside the
+    /// chart.
+    pub fn set_scene(&mut self, page: u32, id: u32) {
         let n = page as usize;
-        if let Some(i) = p.blocks.iter().position(|b| b.id == id) {
-            self.blocks[n][i] |= CURRENT | SEEN;
-            for (k, l) in p.lines.iter().enumerate() {
-                if block_of(l.destination) == id {
-                    self.lines[n][k] |= SEEN;
+        if let Some(p) = self.chart.pages.get(n) {
+            if let Some(i) = p.blocks.iter().position(|b| b.id == id) {
+                self.blocks[n][i] |= CURRENT | SEEN;
+                for (k, l) in p.lines.iter().enumerate() {
+                    let ends_here = p.blocks.iter().any(|b| b.id == block_of(l.destination));
+                    if block_of(l.source) == id && ends_here {
+                        self.lines[n][k] |= SEEN;
+                    }
                 }
             }
         }
         self.page = page.min(self.chart.pages.len().saturating_sub(1) as u32);
         self.id = id;
+    }
+
+    /// The flag bytes behind a mask: per page the blocks, then the lines.
+    fn table(&self, mask: u8) -> (u32, Vec<u8>) {
+        let mut bytes = Vec::new();
+        for (b, l) in self.blocks.iter().zip(&self.lines) {
+            bytes.extend(b.iter().map(|f| f & mask));
+            bytes.extend(l.iter().map(|f| f & mask));
+        }
+        let count = self.blocks.iter().map(Vec::len).sum::<usize>();
+        (count as u32, bytes)
+    }
+
+    /// Takes the bytes of `table`; false (and nothing changes) when the
+    /// count or the length is not the chart's.
+    fn load_table(&mut self, mask: u8, count: u32, bytes: &[u8]) -> bool {
+        let (want, have) = self.table(mask);
+        if want != count || have.len() != bytes.len() {
+            return false;
+        }
+        let mut it = bytes.iter();
+        for f in self.blocks.iter_mut().chain(&mut self.lines).flatten() {
+            *f = (*f & !mask) | (it.next().copied().unwrap_or(0) & mask);
+        }
+        true
+    }
+
+    /// The slot's part of the chart (Read: the slot keeps the current bits
+    /// only, `common.dat` the seen bits): current page, current id, block
+    /// count and the bytes.
+    pub fn slot_table(&self) -> (u32, u32, u32, Vec<u8>) {
+        let (count, bytes) = self.table(CURRENT);
+        (self.page, self.id, count, bytes)
+    }
+
+    /// Applies a slot's chart part; false when it does not fit the chart.
+    pub fn load_slot_table(&mut self, page: u32, id: u32, count: u32, bytes: &[u8]) -> bool {
+        let ok = self.load_table(CURRENT, count, bytes);
+        if ok {
+            self.page = page;
+            self.id = id;
+        }
+        ok
+    }
+
+    /// The seen bits for `common.dat`: block count and bytes.
+    pub fn seen_table(&self) -> (u32, Vec<u8>) {
+        self.table(SEEN)
+    }
+
+    /// Applies the seen bits of `common.dat`.
+    pub fn load_seen_table(&mut self, count: u32, bytes: &[u8]) -> bool {
+        self.load_table(SEEN, count, bytes)
     }
 
     /// `get scene`: the flag byte of a block; 0 when the page or the id is
@@ -129,16 +176,43 @@ mod tests {
     fn set_and_get() {
         let mut c = ChartState::new(chart());
         assert_eq!((c.page, c.id), (0, 0x0100_0000));
+        // A line is marked from the block it starts in, not the one it ends in.
         c.set_scene(0, 0x0100_0300);
         assert_eq!(c.flag(0, 0x0100_0300), CURRENT | SEEN);
-        assert_eq!(c.lines[0][0], SEEN);
+        assert_eq!(c.lines[0][0], 0);
         c.set_scene(0, 0x0100_0000);
-        assert_eq!(c.flag(0, 0x0100_0300), SEEN);
+        assert_eq!(c.lines[0][0], SEEN);
+        // Other blocks keep their current bit.
+        assert_eq!(c.flag(0, 0x0100_0300), CURRENT | SEEN);
         assert_eq!(c.flag(0, 0x0100_0000), CURRENT | SEEN);
         assert_eq!(c.flag(1, 0x0100_0300), 0);
         assert_eq!(c.flag(9, 0x0100_0300), 0);
         assert_eq!(c.flag(0, 0x0100_0900), 0);
+        // A page past the end marks nothing but is the current page, kept
+        // inside the chart.
+        c.set_scene(9, 0x0100_0300);
+        assert_eq!((c.page, c.id), (1, 0x0100_0300));
+        assert_eq!(c.flag(1, 0x0100_0300), 0);
+        // Reset drops the current bits and keeps the seen ones.
         c.reset();
-        assert_eq!(c.flag(0, 0x0100_0000), 0);
+        assert_eq!(c.flag(0, 0x0100_0000), SEEN);
+        assert_eq!(c.lines[0][0], SEEN);
+    }
+
+    #[test]
+    fn tables_keep_current_bits_in_slots_and_seen_bits_in_common() {
+        let mut c = ChartState::new(chart());
+        c.set_scene(0, 0x0100_0000);
+        let (page, id, count, bytes) = c.slot_table();
+        assert_eq!((page, id, count), (0, 0x0100_0000, 3));
+        // Page 0: two blocks, one line; page 1: one block, no line.
+        assert_eq!(bytes, [1, 0, 0, 0]);
+        let (seen_count, seen) = c.seen_table();
+        assert_eq!((seen_count, seen), (3, vec![2, 0, 2, 0]));
+        let mut d = ChartState::new(chart());
+        assert!(d.load_slot_table(0, 0x0100_0000, 3, &bytes));
+        assert!(d.load_seen_table(3, &[2, 0, 2, 0]));
+        assert_eq!(d.flag(0, 0x0100_0000), CURRENT | SEEN);
+        assert!(!d.load_slot_table(0, 0, 2, &bytes));
     }
 }

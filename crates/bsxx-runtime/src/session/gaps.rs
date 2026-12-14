@@ -55,16 +55,18 @@ impl Session {
         false
     }
 
-    /// `system "auto save"`: the screen as it will be shown goes into slot 0,
-    /// unless a script switched that off.
+    /// `system "auto save"`: the screen as it will be shown goes into slot 0.
+    /// Read: the engine does nothing while a scene replay of the museum runs
+    /// (the replay sets bit 3 of its flag word, the end clears it).
     fn auto_save_command(&mut self) {
-        if !self.auto_save_off {
+        if self.replay.is_none() {
             self.auto_save();
         }
     }
 
     /// A movie has no player here: the script waits for `Options::movie_ms`
-    /// (0: no wait) and the event is logged. Skipping plays no movie.
+    /// (0: no wait) and the event is logged. Skipping plays no movie, and
+    /// a click or a key stops it (Read).
     fn movie(&mut self, name: &str) {
         if self.skip {
             return;
@@ -72,7 +74,7 @@ impl Session {
         self.events.push(Event::System(format!("movie {name}")));
         let ms = self.options.movie_ms;
         if ms > 0 {
-            self.wait = Wait::Timer(self.now_ms + ms);
+            self.wait = Wait::Movie(self.now_ms + ms);
         }
     }
 
@@ -160,7 +162,6 @@ impl Session {
         self.windows = [false; 4];
         self.skip = false;
         self.auto = false;
-        self.auto_save_off = false;
         self.view = View::default();
         if let Some(side) = &mut self.sound {
             side.sound.reset();

@@ -58,8 +58,10 @@ pub struct Config {
     /// ([bustup setting] `max strip`); Guess until the cfg reader lands.
     pub outfit_stages: u32,
     /// Virtual milliseconds between two steps of the view. The original
-    /// steps the view once per drawn frame, so its movement depends on the
-    /// frame rate. Guess: about 60 frames a second.
+    /// steps the view once per drawn frame, but works out each step from
+    /// the clock (Read), so the step only sets how smooth the movement is.
+    /// Guess: about 60 frames a second (the main loop only sleeps 1 ms
+    /// between frames; the rate comes from the display).
     pub view_step_ms: u32,
     /// Bytes of the font file that draws the text (the game names a face of
     /// the system, which the runtime does not have). Without it only the
@@ -202,6 +204,9 @@ pub enum Wait {
     Select,
     /// Until the virtual clock reaches the deadline.
     Timer(u64),
+    /// A movie that plays until the deadline; a click or a key stops it
+    /// (Read: the engine's input handler stops a playing movie first).
+    Movie(u64),
     /// Until layer actions and the view movement are done.
     Effects,
     /// Until a left click on a button of the custom map phase.
@@ -377,7 +382,7 @@ pub struct Session {
     /// Open screens, the top one last.
     screens: Vec<Box<dyn Screen>>,
     /// A scene replay of the museum that is running.
-    replay: Option<Replay>,
+    pub(crate) replay: Option<Replay>,
     /// What a loaded save held that the runtime has no state for.
     pub(crate) saves: crate::saves::SaveRest,
     /// The custom map phase, while it runs.
@@ -391,19 +396,16 @@ pub struct Session {
     /// The windows are hidden until the next click.
     ui_hidden: bool,
     /// The scene chart of 館, when the game has `chart.db`.
-    chart: Option<crate::chart::ChartState>,
-    /// A script switched the automatic save off (the flag bit `auto save`
-    /// looks at). Cleared by a reset.
-    pub auto_save_off: bool,
+    pub(crate) chart: Option<crate::chart::ChartState>,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
 /// screens that were open are put aside.
-struct Replay {
+pub(crate) struct Replay {
     /// Labels of the scenes still to play after this one.
-    queue: std::collections::VecDeque<String>,
+    pub(crate) queue: std::collections::VecDeque<String>,
     /// The screens under the museum (the title, if the museum came from it).
-    below: Vec<Box<dyn Screen>>,
+    pub(crate) below: Vec<Box<dyn Screen>>,
 }
 
 /// The optional sound side: the sound state, and what it mixed so far.
@@ -494,7 +496,6 @@ impl Session {
             menu: Default::default(),
             ui_hidden: false,
             chart: None,
-            auto_save_off: false,
             config,
         };
         s.chart = s.load_chart();
@@ -673,14 +674,16 @@ impl Session {
                 }
             }
             0x2F => snd.loop_se_stop(text(0)),
-            // Guess: the second value the engine keeps is not an operand.
+            // Read: the second value the engine keeps with the name is the
+            // name's first two characters (its map key), not an operand.
             0x30 => {
                 if let Some(n) = text(0) {
-                    snd.loop_voice_start(n, 0, None);
+                    snd.loop_voice_start(n, bsxx_audio::Sound::voice_prefix(n), None);
                 }
             }
             0x31 => snd.loop_voice_stop(text(0)),
-            // Guess: the engine's skip bit is message skipping.
+            // Read: the engine plays it only while its skip bit (the one the
+            // skip key sets and "clear skip" resets) is off.
             0x32 => {
                 if let (false, Some(n)) = (skip, text(0)) {
                     snd.sound_play(n, int(1));
@@ -916,6 +919,10 @@ impl Session {
     /// backlog (Read).
     pub fn input(&mut self, ev: Input) {
         if self.screens.is_empty() {
+            if matches!(self.wait, Wait::Movie(_)) && matches!(ev, Input::Key(_)) {
+                self.end_wait();
+                return;
+            }
             // A press on a button of the game menu does not reach the map.
             if !self.menu_input(ev) {
                 self.map_input(ev);
@@ -1141,20 +1148,24 @@ impl Session {
 
     /// What the engine does once a slot is loaded: the windows take the
     /// states the file saved (state 0 is shown; the file has one per
-    /// registered window, in the order message, game menu, information; an
-    /// empty list leaves the windows as they are), and when the message
-    /// window is shown the last message of the ring is drawn again at once.
-    /// Guess: the extra window (the fourth) is closed after a load.
+    /// registered window, in the order message, game menu, information and,
+    /// when the game has one, the extra window; an empty list leaves the
+    /// windows as they are), and when the message window is shown the last
+    /// message of the ring is drawn again at once. Read: the extra window's
+    /// slot reader takes its state from the file like the others and does
+    /// nothing else; a file without a fourth state leaves it closed.
     ///
-    /// Guess: a save is made while the engine waits for a click on the last
-    /// message, so when the VM stands right behind that message the session
-    /// waits for a click again instead of running on into the next one.
+    /// Read: a save is made in the engine state of a message waiting for a
+    /// click (state 1, in every real slot) and the load keeps the state it
+    /// reads, so the engine waits for a click again. The session takes the VM
+    /// standing right behind the last message of the ring as that state and
+    /// waits instead of running on into the next message.
     pub fn after_load(&mut self, window_states: &[u32]) {
         if !window_states.is_empty() {
             for i in 0..3 {
                 self.windows[i] = window_states.get(i).is_none_or(|&st| st == 0);
             }
-            self.windows[3] = false;
+            self.windows[3] = window_states.get(3).is_some_and(|&st| st == 0);
         }
         if let Some(ui) = &mut self.ui {
             ui.clear_message();
@@ -1348,9 +1359,18 @@ impl Session {
         }
     }
 
-    /// Opcode 0x2B. Guess: the original only flashes when a user option
-    /// allows it; here the option counts as set.
+    /// Whether the screen effects the player can switch off are on: the
+    /// master effect switch and the wipe switch (Read: the flash and the
+    /// shake test both).
+    fn wipe_on(&self) -> bool {
+        self.options.effects & crate::screens::config::FX_ALL != 0 && self.options.wipe
+    }
+
+    /// Opcode 0x2B. Read: nothing happens while the wipe switch is off.
     fn start_flash(&mut self, r: i32, g: i32, b: i32, count: i32) {
+        if !self.wipe_on() {
+            return;
+        }
         let colour = 0xFF00_0000u32
             | ((r as u32 & 0xFF) << 16)
             | ((g as u32 & 0xFFFF) << 8)
@@ -1371,7 +1391,9 @@ impl Session {
     }
 
     pub(crate) fn commit(&mut self, id: i32, time: i32, rule: Option<Canvas>) {
-        let id = if self.skip { 0 } else { id };
+        // Read: with skip on, or the wipe switch off, the transition step
+        // finishes at once.
+        let id = if self.skip || !self.wipe_on() { 0 } else { id };
         let dur = time as f64 * 100.0;
         let odd: Vec<u8> = self
             .layers
@@ -1996,6 +2018,10 @@ impl Session {
             }
         }
         match self.wait {
+            Wait::Movie(_) => {
+                self.end_wait();
+                true
+            }
             Wait::Message | Wait::Forever => {
                 // Guess: scripts use wait modes of 3 and up as a click wait.
                 self.end_wait();
@@ -2044,23 +2070,44 @@ impl Session {
     /// not an operand of the choice).
     pub const CHOICE_REGISTER: u16 = 1000;
 
-    /// Writes the value of a choice into the variable the script's header
-    /// table names for register 1000. A script without that entry loses the
-    /// value, which is reported.
-    fn store_choice_value(&mut self, value: i32) {
-        let found = self
-            .vm
+    /// Where the script's header table puts a register id: a `@` variable
+    /// (kind 0x102) or a `#` variable (0x103), and its index.
+    fn header_entry(&self, id: u16) -> Option<(u16, usize)> {
+        self.vm
             .script()
             .header_entries
             .iter()
             .map(|&(a, index)| ((a & 0xFFFF) as u16, (a >> 16) as u16, index as usize))
-            .find(|e| e.0 == Self::CHOICE_REGISTER);
-        let slot = match found {
-            Some((_, 0x102, i)) => self.vm.globals.get_mut(i),
-            Some((_, 0x103, i)) => self.vm.variables.get_mut(i),
+            .find(|e| e.0 == id)
+            .map(|e| (e.1, e.2))
+    }
+
+    fn header_variable(&mut self, id: u16) -> Option<&mut i32> {
+        match self.header_entry(id) {
+            Some((0x102, i)) => self.vm.globals.get_mut(i),
+            Some((0x103, i)) => self.vm.variables.get_mut(i),
             _ => None,
-        };
-        match slot {
+        }
+    }
+
+    /// The value a header register id stands for (Read: the info record of
+    /// a save holds the values of ids 0 and 1); 0 when the script has no
+    /// such entry.
+    pub(crate) fn header_register(&self, id: u16) -> i32 {
+        match self.header_entry(id) {
+            Some((0x102, i)) => self.vm.globals.get(i),
+            Some((0x103, i)) => self.vm.variables.get(i),
+            _ => None,
+        }
+        .copied()
+        .unwrap_or(0)
+    }
+
+    /// Writes the value of a choice into the variable the script's header
+    /// table names for register 1000. A script without that entry loses the
+    /// value, which is reported.
+    fn store_choice_value(&mut self, value: i32) {
+        match self.header_variable(Self::CHOICE_REGISTER) {
             Some(v) => *v = value,
             None => self.report(format!(
                 "choice value {value}: register {} is not in the script",
@@ -2121,7 +2168,7 @@ impl Session {
             }
         }
         let ended = match self.wait {
-            Wait::Timer(d) => self.now_ms >= d,
+            Wait::Timer(d) | Wait::Movie(d) => self.now_ms >= d,
             // A running transition does not hold this wait.
             Wait::Effects => !self.tasks.running() && self.view.settled(),
             Wait::Message => self.auto_deadline.is_some_and(|d| self.now_ms >= d),
@@ -2155,7 +2202,7 @@ impl Session {
             return;
         }
         let target = match self.wait {
-            Wait::Timer(d) => d.min(limit),
+            Wait::Timer(d) | Wait::Movie(d) => d.min(limit),
             Wait::Message if self.ui_revealing() => {
                 let t = self
                     .ui
@@ -2531,15 +2578,16 @@ impl Session {
         match mode {
             1 => self.move_view((a3.wrapping_neg(), a4.wrapping_neg()), dur),
             2 => {
-                // Guess: the new target is the old one moved back by (a3, a4).
+                // Read: the new target is the old one moved back by (a3, a4).
                 let t = self.view.target;
                 self.move_view((t.0.wrapping_sub(a3), t.1.wrapping_sub(a4)), dur);
             }
             3..=5 => {
-                // Guess: the original only shakes when a user option
-                // allows it; here the option counts as set.
+                // Read: with the wipe switch off the shake type is set to
+                // none, which also stops a shake that runs.
+                let on = self.wipe_on();
                 let v = &mut self.view;
-                v.shake = (mode - 2) as u8;
+                v.shake = if on { (mode - 2) as u8 } else { 0 };
                 v.shake_start_ms = self.now_ms;
                 v.shake_dur_ms = dur;
                 v.next_step_ms = self.now_ms + self.config.view_step_ms.max(1) as u64;

@@ -319,17 +319,22 @@ pub struct Blink {
     pub frame: u32,
     last_ms: f64,
     interval_ms: f64,
+    /// No step has happened yet.
+    fresh: bool,
 }
 
 impl Blink {
-    /// Starts with the eyes open. Guess: the first wait is drawn like any
-    /// other open-eye wait.
-    pub fn new(set: Rc<Bustup>, now_ms: u64, rng: &mut CrtRand) -> Blink {
+    /// Starts with the eyes open. Read: the original's wait and last-step
+    /// time start at 0, so the first update after the picture appears
+    /// already steps (the blink starts at once); the first open wait is
+    /// drawn only when the strip has run through.
+    pub fn new(set: Rc<Bustup>, now_ms: u64, _rng: &mut CrtRand) -> Blink {
         Blink {
             set,
             frame: 0,
             last_ms: now_ms as f64,
-            interval_ms: rng.open_wait_ms(),
+            interval_ms: 0.0,
+            fresh: true,
         }
     }
 
@@ -338,6 +343,18 @@ impl Blink {
     pub fn step(&mut self, now_ms: u64, rng: &mut CrtRand) -> bool {
         let frames = self.set.frames();
         let before = self.frame;
+        if self.fresh {
+            self.fresh = false;
+            self.last_ms = now_ms as f64;
+            self.frame += 1;
+            if self.frame >= frames {
+                self.frame = 0;
+                self.interval_ms = rng.open_wait_ms();
+            } else {
+                self.interval_ms = EYE_STEP_MS;
+            }
+            return self.frame != before;
+        }
         while now_ms as f64 - self.last_ms > self.interval_ms {
             self.last_ms += self.interval_ms;
             self.frame += 1;

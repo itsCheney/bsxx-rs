@@ -1576,6 +1576,25 @@ fn view_snaps_when_a_step_rounds_to_nothing() {
 }
 
 #[test]
+fn flash_and_shake_do_nothing_while_the_wipe_switch_is_off() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.engine(0x2B, &[I(255), I(0), I(0), I(2)]);
+    a.message("after");
+    let mut s = session(&a, MemAssets::new());
+    s.options.wipe = false;
+    for _ in 0..5 {
+        s.frame().unwrap();
+    }
+    assert!(!s.flashing());
+    let mut s = view_session(&[I(5), I(10), I(0), I(0)]);
+    s.options.wipe = false;
+    s.advance(200).unwrap();
+    assert_eq!(s.view_offset(), (0, 0));
+}
+
+#[test]
 fn view_shake_rattles_around_the_target() {
     // Mode 5, 1000 ms: the first sample is at s = 0.016.
     let mut s = view_session(&[I(5), I(10), I(0), I(0)]);
@@ -2178,19 +2197,26 @@ mod fx {
         let eye = |f: u32| set.render(f).parts[0].rgba[(4 + 1) * 4];
         assert_eq!([eye(0), eye(1), eye(2)], [100, 150, 200]);
         let mut rng = CrtRand::default();
-        // First wait: draws 41 and 18467 -> 18467/32767 * 800 + 200.
+        // The first update steps at once (the wait starts at 0).
         let mut b = Blink::new(set.clone(), 0, &mut rng);
-        assert!(!b.step(650, &mut rng));
-        assert!(b.step(651, &mut rng));
+        assert!(b.step(0, &mut rng));
         assert_eq!(b.frame, 1);
-        assert!(!b.step(680, &mut rng));
-        assert!(b.step(681, &mut rng));
+        assert!(!b.step(30, &mut rng));
+        assert!(b.step(31, &mut rng));
         assert_eq!(b.frame, 2);
-        // Back to frame 0, then the next wait: draws 6334 and 26500 -> 846.96.
-        assert!(b.step(711, &mut rng));
+        // Back to frame 0, then the first open wait: draws 41 and 18467 ->
+        // 18467/32767 * 800 + 200 = 650.86 from the step at 60.
+        assert!(b.step(61, &mut rng));
         assert_eq!(b.frame, 0);
-        assert!(!b.step(1557, &mut rng));
-        assert!(b.step(1558, &mut rng));
+        assert!(!b.step(710, &mut rng));
+        assert!(b.step(711, &mut rng));
+        assert_eq!(b.frame, 1);
+        // Then 30 ms each; the next wait draws 6334 and 26500 -> 846.96.
+        assert!(b.step(741, &mut rng));
+        assert!(b.step(771, &mut rng));
+        assert_eq!(b.frame, 0);
+        assert!(!b.step(1617, &mut rng));
+        assert!(b.step(1618, &mut rng));
         assert_eq!(b.frame, 1);
         // A long gap is caught up in whole steps and stays deterministic.
         let mut r2 = CrtRand::default();
@@ -2216,21 +2242,18 @@ mod fx {
         cfg.eye_frames = 3;
         let mut s = Session::new(Vm::new(a.build()).unwrap(), Box::new(face_assets()), cfg);
         assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        // The first update steps at once: the eyes are already in frame 1.
         let t0 = s.layers.slots[1].blink.as_ref().map(|b| b.frame);
-        assert_eq!(t0, Some(0));
+        assert_eq!(t0, Some(1));
         // The layer is drawn with alpha, which loses a level here and there.
         let eye = |s: &Session| s.snapshot().rgba[(W as usize + 1) * 4] as i32;
-        assert!((eye(&s) - 100).abs() <= 1);
-        // The blink began when the picture was loaded; the first wait is 650.9.
-        let loaded = s.now_ms.saturating_sub(2);
-        s.advance(700 - (s.now_ms - loaded).min(700)).unwrap();
+        assert!((eye(&s) - 150).abs() <= 2);
+        // Two frames of 30 ms later the strip has run through and the eyes
+        // are open for the first wait (650.9 ms).
+        s.advance(100).unwrap();
         let f = s.layers.slots[1].blink.as_ref().unwrap().frame;
-        assert!(f > 0, "{f}");
-        assert!(
-            (eye(&s) - [100, 150, 200][f as usize]).abs() <= 2,
-            "{} {f}",
-            eye(&s)
-        );
+        assert_eq!(f, 0);
+        assert!((eye(&s) - 100).abs() <= 2, "{}", eye(&s));
     }
 }
 // ---- windows in a session ----
@@ -2291,6 +2314,15 @@ fn after_load_shows_windows_and_redraws_the_last_message() {
     assert!(t.click());
     assert_eq!(t.run_until_blocked(10_000).unwrap(), Stop::Message);
     assert_eq!(t.message.as_ref().map(|m| m.1.as_str()), Some("after"));
+}
+
+#[test]
+fn after_load_takes_the_extra_window_state_from_the_file() {
+    let mut t = loaded_behind_message();
+    t.after_load(&[0, 0, 0, 0]);
+    assert_eq!(t.windows, [true, true, true, true]);
+    t.after_load(&[0, 0, 0, 1]);
+    assert_eq!(t.windows, [true, true, true, false]);
 }
 
 #[test]

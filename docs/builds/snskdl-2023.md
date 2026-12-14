@@ -19,9 +19,14 @@
 | Transition step | 0x410950 |
 | Transition finish | 0x410A80 |
 | Message shown, decides skip, auto or click wait | 0x411A80 |
+| Movie: start (`op`, `staffroll`; not while skip is on), per-frame update, stop (called first by the key and left click handlers) | 0x461240, 0x4611F0, 0x4613C0 |
 | End of a wait (runs layer actions to their end) | 0x411B90 |
 | Clear skip, clear auto | 0x411CC0, 0x411DB0 |
-| Transition dispatcher | 0x461530 |
+| `auto save` command (core virtual 0x134: does nothing while flag bit 3 is set; the museum's scene replay sets and clears that bit) | 0x428500, 0x411F70, 0x4C5510 |
+| Engine flag word getter (bit 1 skip, bit 2 auto; 0x32 tests bit 1), skip set (key handler, skip toggle), auto set | 0x4048C0; 0x40BB60, 0x40CB70; 0x40CC70 |
+| Transition dispatcher (output is picture 0 of the layer manager, old picture 2, new picture 1, rule picture 3) | 0x461530 |
+| Commit (0x27: skip makes the id 0, windows drawn on the new picture, display copied to the old picture, transition start) | 0x40E580, 0x40A960 |
+| Picture buffer creator (positive height), picture from file header | 0x491DD0, 0x492140 |
 | Transition kernels | 0x439480 to 0x43B5D0 |
 | Effect object constructor (sine table), box blur 0x16, dot grid 0x17 | 0x4394A0, 0x439AA0, 0x439E50 |
 | Kernels 5 to 7, 8 and 9, 0xA to 0xC, 0xF | 0x43A430 to 0x43A5C0, 0x43A960, 0x43AB10 to 0x43AE80, 0x43A660 |
@@ -49,9 +54,12 @@
 | Attach (0x3F), parts object attach and commands, per-frame update | 0x42BD60, 0x501380, 0x5014C0, 0x500E40 |
 | Choice value register lookup (header entries) | 0x44B830 |
 | Message text time (auto wait) | 0x5066D0 |
-| Character picture update (eye blink) | 0x4FA010 |
+| Character picture update (eye blink), constructor of the object (blink wait and last step start at 0) | 0x4FA010, 0x4298A0 |
 | View object, per-frame view update | 0x45BFE0, 0x45BC80 |
-| Picture loader by name (solid colours, placeholder, composite) | 0x444C40 |
+| View: move start (mode 1, 2 inline in the engine step), shake start (modes 3 to 5, zeroes the type while the wipe switch is off) | 0x45BBA0, 0x45BC40 |
+| Wipe switch test (all effect bit 31 of the option word at +0x854, wipe at +0x83C of the system object; also gates flash, shake and the transition step) | 0x4614B0, 0x45BC40, 0x410950 (switch toggle 0x4D57C0) |
+| Picture loader by name (solid colours, placeholder, composite; `*` colour digits at 0x444E87) | 0x444C40 |
+| Resource name table: find (exact wide string compare, no case folding), name compare | 0x47E5A0, 0x425C80 |
 | Picture decoder | 0x5498C0 |
 | Probe point: fetch has returned, opcode in `eax`, VM in `ebx` | 0x40E5F2 |
 
@@ -73,9 +81,10 @@ Save files, see [../saves.md](../saves.md):
 | Volumes: bgm, se, voice write; voice read | 0x463EF0, 0x4649F0, 0x4689D0; 0x468B10 |
 | Window manager: common write, slot write | 0x508630, 0x508750 |
 | Window manager: slot read; message window slot read, shown test | 0x5087E0, 0x505F00, 0x41AB90 |
-| Load slot: redraw of the last message after the windows are read | 0x415230 |
+| Load slot: redraw of the last message after the windows are read; the saved engine state is kept (3 select, 7 map, 9 custom map, 10 custom state, else a plain redraw) | 0x415230 |
 | Museum list: write, read | 0x4C8780, 0x4C3BB0 |
 | Flag table: common write, read; slot write, read | 0x480CC0, 0x481000; 0x481370, 0x4816D0 |
+| Chart: `set scene` handler, set scene (page clamp), mark block and its lines, `get scene` flag byte, clear current bits (called by the return to title), chart.db loader (a block lists the lines that start in it) | 0x418330, 0x480440, 0x481B60, 0x480C70, 0x4804A0, 0x47F4E0 |
 | Slot system state: write, read | 0x450650, 0x450730 |
 | Play-time block: singleton, write, read | 0x45BFE0, 0x45BEB0, 0x45BF40 |
 | VM state: write, read | 0x44BAC0, 0x44BC60 |
@@ -142,6 +151,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Game menu: load, draw | 0x5043C0, 0x5046D0 |
 | Information window: load, draw | 0x5049E0, 0x504B10 |
 | Extra window: load | 0x503D80 |
+| Window base class: state word at +0x120 (bit 0 script hide, bit 1 temporary hide); show (vtable slot 0x50), temporary hide (slot 0x54) | 0x41A6F0, 0x41A710 |
 | Title: begin, per-frame dispatch, phase begin, hover, draw | 0x412FF0, 0x413110, 0x407220, 0x407570, 0x4077D0 |
 | Title hit table lookup, button mask test | 0x496650, 0x4966C0 |
 | System sound by name (`check`, `done`, `cancel`) | 0x465D50 |
@@ -161,6 +171,7 @@ How these fit together is in [../sound.md](../sound.md).
 | `map` command, `custom map` command, `state` command | 0x417590, 0x417600, 0x417690 |
 | Auto save (core virtual 0x134), snapshot with thumbnail (0x130) | 0x411F70, 0x411DF0 |
 | Clear skip, clear auto | 0x411CC0, 0x411DB0 |
+| Engine flag word getter (bit 1 skip, bit 2 auto; 0x32 tests bit 1), skip set (key handler, skip toggle), auto set | 0x4048C0; 0x40BB60, 0x40CB70; 0x40CC70 |
 | Begin map, map click; begin custom map, custom map click, begin custom state | 0x413440, 0x413580; 0x413740, 0x413890, 0x413B00 |
 | Per-frame state switch (hover in states 1, 3, 9); input event handler | 0x40B330, 0x40BB60 |
 | Window show/hide toggle | 0x40D770 |

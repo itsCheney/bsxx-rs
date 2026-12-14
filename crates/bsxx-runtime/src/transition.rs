@@ -87,8 +87,8 @@ pub fn render(
             for (i, d) in out.rgba.chunks_exact_mut(4).enumerate() {
                 let (x, y) = (i % w, i / w);
                 // The row index counts memory rows, which run from the
-                // bottom of the screen (Read for the index, Guess for the
-                // bottom-up rows). Level 0 shows the old screen whole.
+                // bottom of the screen (Read: the buffers are bottom-up).
+                // Level 0 shows the old screen whole.
                 let m = DITHER[((h - 1 - y) % 4) * 4 + x % 4];
                 let src = if level == 0 || (level < 16 && level < m) {
                     old

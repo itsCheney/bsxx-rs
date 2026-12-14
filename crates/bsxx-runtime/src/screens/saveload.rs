@@ -205,8 +205,9 @@ struct Look {
 }
 
 /// The scene names of the game: the file `[main window] scene name db`
-/// names (Guess: with `.db` added when the key has no extension), read from
-/// the game's archives.
+/// names, read from the game's archives. Read: the engine registers an
+/// archive entry by its stem, so it finds the file under the key as written
+/// (`scene_name`); this crate keys scripts by file name and adds `.db`.
 fn scene_names(cfg: Option<&Config>, assets: &mut dyn Assets) -> Option<SceneNames> {
     let key = cfg?.get("main window", "scene name db")?.trim().to_string();
     if key.is_empty() {

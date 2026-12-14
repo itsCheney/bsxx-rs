@@ -89,7 +89,10 @@ fn auto_save_writes_slot_zero_unless_switched_off() {
 
     let mut s = session(&a, assets());
     s.options.save_dir = Some(dir.clone());
-    s.auto_save_off = true;
+    s.replay = Some(crate::session::Replay {
+        queue: Default::default(),
+        below: Vec::new(),
+    });
     s.run_until_blocked(1000).unwrap();
     assert!(!dir.join("no000").exists());
     let _ = std::fs::remove_dir_all(&dir);
@@ -191,6 +194,25 @@ fn a_movie_ends_at_once_or_after_the_set_time() {
     assert!(s.click());
     assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Time);
     assert_eq!(s.run_until_blocked(5000).unwrap(), Stop::Quit);
+}
+
+#[test]
+fn a_click_or_a_key_stops_a_movie() {
+    let mut a = Asm::new();
+    a.engine(0x37, &[S("op")]);
+    a.quit();
+    for key in [false, true] {
+        let mut s = session(&a, MemAssets::new());
+        s.options.movie_ms = 60_000;
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Time);
+        assert!(matches!(s.wait, Wait::Movie(_)));
+        if key {
+            s.input(Input::Key(crate::screens::KeyCode::Enter));
+        } else {
+            assert!(s.click());
+        }
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Quit);
+    }
 }
 
 #[test]
