@@ -196,6 +196,8 @@ How these fit together is in [../sound.md](../sound.md).
 | BGM room: select track, set volume | 0x4C5960, 0x4C5B00 |
 | bgv layout object: init, hover, draw, click | 0x49B990, 0x49C780, 0x49D390, 0x49D900 |
 | bu editor: start, exit, wheel; strip percent | 0x4A15B0, 0x4A2660, 0x4A2810, 0x44F0A0 |
+| bu editor: switch sub screen (0 voice setting, 1 background, 2 characters, 3 message, 4 data store), click dispatch by sub screen | 0x4A2DB0, 0x4A2660 |
+| bu editor sub screens: background select load, characters load, message edit load, data store load | 0x4A4C00, 0x4A74F0, 0x4AA720, 0x4AD7D0 |
 | Dress screen: vtable, init, hover, click and close, load buttons, load costume records, preview, leave a character | 0x577A94, 0x4E77D0, 0x4E79B0, 0x4E7C30, 0x4E7D10, 0x4E8280, 0x4E8BE0, 0x4EB330 |
 | Core openers: config, status, backlog, free sight, dress | 0x40D230, 0x40D2F0, 0x40D3A0, 0x40D3F0, 0x40D650 |
 | Open a screen by mode (button or key), scripted open, result dispatcher | 0x412640, 0x412870, 0x4129F0 |

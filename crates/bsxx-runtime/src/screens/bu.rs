@@ -4,13 +4,17 @@
 //! menu buttons at the top. Done here: the background select (pictures to
 //! use as the backdrop) and the placement of characters (a switch for each
 //! of the five; the standing picture is the first outfit, pose and face of
-//! the character, Guess). The other three menu entries (background voice
-//! setting, message editing, data store) are drawn but report that they are
+//! the character, Guess) and the background voice setting, which is the
+//! background voice room of the museum shown as an overlay (Read: the
+//! editor starts the same layout object; its `overlay_mode` entry of
+//! `bgv_layout` gives the base and a close button). The other two menu
+//! entries (message editing, data store) are drawn but report that they are
 //! not done.
 //!
 //! The layout comes from the brace file the `layout` key of
 //! `[museum phase - bu]` names.
 
+use super::bgv::BgvRoom;
 use super::button::Strip;
 use super::cg::{compose_variant, inside, layout_strip, merged_seen, picture_name, Placed, SLOTS};
 use super::draw::{fill, scale_box};
@@ -33,12 +37,17 @@ const MENU: [(&str, &str); 6] = [
     ("data_store", "data store"),
     ("back_to_thumbs", "back"),
 ];
+const ID_VOICE: u32 = 0;
 const ID_BG: u32 = 1;
 const ID_BU: u32 = 2;
 const ID_BACK: u32 = 5;
 const ID_TAB0: u32 = 0x40;
 const ID_ICON0: u32 = 0x80;
 const ID_THUMB0: u32 = 0x100;
+/// Ids of the voice overlay: its close button, and the room's own ids
+/// shifted up.
+const ID_VOICE_CLOSE: u32 = 0x7fff;
+const ID_VOICE0: u32 = 0x1_0000;
 /// Characters of the placement screen.
 const CHARACTERS: usize = 5;
 /// Pages of backgrounds that are not CG pages (the first two tabs).
@@ -47,6 +56,7 @@ const BG_PAGES: usize = 2;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sub {
     Menu,
+    Voice,
     Background,
     Characters,
 }
@@ -74,6 +84,8 @@ pub struct BuRoom {
     pictures: Vec<String>,
     cg: Option<(Rc<CgDat>, Vec<u8>)>,
     backdrop: Option<Canvas>,
+    /// The background voice room, opened with the first visit.
+    voice: Option<BgvRoom>,
     shown: [bool; CHARACTERS],
     figures: Vec<Option<Picture>>,
     size: (u32, u32),
@@ -181,6 +193,7 @@ impl BuRoom {
             pictures,
             cg,
             backdrop: None,
+            voice: None,
             shown: [false; CHARACTERS],
             figures: (0..CHARACTERS).map(|_| None).collect(),
             size: (w, h),
@@ -251,8 +264,18 @@ impl BuRoom {
 
     fn enter(&mut self, ctx: &mut ScreenCtx, sub: Sub) {
         self.sub = sub;
-        if sub == Sub::Background {
-            self.build_page(ctx);
+        match sub {
+            Sub::Background => self.build_page(ctx),
+            Sub::Voice => {
+                if self.voice.is_none() {
+                    self.voice = BgvRoom::open(ctx);
+                }
+                if self.voice.is_none() {
+                    ctx.report("museum bu: no background voice layout");
+                    self.sub = Sub::Menu;
+                }
+            }
+            _ => {}
         }
     }
 
@@ -282,6 +305,15 @@ impl Room for BuRoom {
     }
 
     fn hit(&self, x: i32, y: i32) -> Option<u32> {
+        if self.sub == Sub::Voice {
+            // Guess: the overlay's close button takes the place of the
+            // menu, which sits at the same spot.
+            let v = self.voice.as_ref()?;
+            if v.close_hit(x, y) {
+                return Some(ID_VOICE_CLOSE);
+            }
+            return v.hit(x, y).map(|h| ID_VOICE0 + h);
+        }
         for (i, m) in self.menu.iter().enumerate() {
             if let Some(m) = m {
                 let r = Self::rect(m);
@@ -291,7 +323,7 @@ impl Room for BuRoom {
             }
         }
         match self.sub {
-            Sub::Menu => None,
+            Sub::Menu | Sub::Voice => None,
             Sub::Background => {
                 for (i, t) in self.tabs.iter().enumerate() {
                     let r = Self::rect(t);
@@ -319,7 +351,16 @@ impl Room for BuRoom {
     }
 
     fn click(&mut self, ctx: &mut ScreenCtx, id: u32) {
+        if self.sub == Sub::Voice {
+            if id == ID_VOICE_CLOSE {
+                self.sub = Sub::Menu;
+            } else if let (Some(v), Some(h)) = (self.voice.as_mut(), id.checked_sub(ID_VOICE0)) {
+                v.click(ctx, h);
+            }
+            return;
+        }
         match id {
+            ID_VOICE => self.enter(ctx, Sub::Voice),
             ID_BACK => self.done = true,
             ID_BG => self.enter(ctx, Sub::Background),
             ID_BU => self.enter(ctx, Sub::Characters),
@@ -352,6 +393,31 @@ impl Room for BuRoom {
         }
     }
 
+    fn press(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32) -> bool {
+        match (self.sub, self.voice.as_mut()) {
+            (Sub::Voice, Some(v)) => v.press(ctx, x, y),
+            _ => false,
+        }
+    }
+
+    fn drag(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32) {
+        if let (Sub::Voice, Some(v)) = (self.sub, self.voice.as_mut()) {
+            v.drag(ctx, x, y);
+        }
+    }
+
+    fn wheel(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32, delta: i32) {
+        if let (Sub::Voice, Some(v)) = (self.sub, self.voice.as_mut()) {
+            v.wheel(ctx, x, y, delta);
+        }
+    }
+
+    fn leave(&mut self, ctx: &mut ScreenCtx) {
+        if let Some(v) = self.voice.as_mut() {
+            v.leave(ctx);
+        }
+    }
+
     fn back(&mut self, _ctx: &mut ScreenCtx) -> bool {
         // The way back goes up one level and leaves the mode from the menu.
         if self.sub == Sub::Menu {
@@ -366,7 +432,7 @@ impl Room for BuRoom {
         self.done
     }
 
-    fn draw(&self, _ctx: &DrawCtx, canvas: &mut Canvas, hover: Option<u32>) {
+    fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas, hover: Option<u32>) {
         // The editor covers the museum's frame with its stage.
         fill(
             canvas,
@@ -392,8 +458,15 @@ impl Room for BuRoom {
                 blit_part(canvas, part, x, y, 255);
             }
         }
+        if let (Sub::Voice, Some(v)) = (self.sub, &self.voice) {
+            let room = hover
+                .and_then(|h| h.checked_sub(ID_VOICE0))
+                .filter(|_| hover != Some(ID_VOICE_CLOSE));
+            v.draw_overlay(ctx, canvas, room, hover == Some(ID_VOICE_CLOSE));
+            return;
+        }
         match self.sub {
-            Sub::Menu => {}
+            Sub::Menu | Sub::Voice => {}
             Sub::Background => {
                 if let Some(b) = &self.bg_base {
                     blit(canvas, b, 0, 0, 255);
@@ -440,7 +513,7 @@ impl Room for BuRoom {
             let Some(m) = m else { continue };
             let chosen = matches!(
                 (i as u32, self.sub),
-                (ID_BG, Sub::Background) | (ID_BU, Sub::Characters)
+                (ID_VOICE, Sub::Voice) | (ID_BG, Sub::Background) | (ID_BU, Sub::Characters)
             );
             let frame = if chosen && m.item.len() > 3 {
                 3
@@ -459,6 +532,7 @@ mod tests {
 
     const LAYOUT: &str = r#"{
         main_menu: {
+            setting_bgv: { name:"m", max_state:4, pos:[30, 0] }
             bg_select: { name:"m", max_state:4, pos:[0, 0] }
             setting_bu: { name:"m", max_state:4, pos:[10, 0] }
             edit_message: { name:"m", max_state:4, pos:[20, 0] }
@@ -484,6 +558,13 @@ mod tests {
         r.assets.files.insert(
             "scene.dat".into(),
             "0,0,A,,bg1,bu1,la\n0,1,B,,bg2,lb\n1,0,C,,bg1,lc\n".into(),
+        );
+        r.assets.add_script(
+            "bgv_layout",
+            r#"{ overlay_mode: { base:"base", close:{ name:"b", max_state:3, pos:[90, 40] } }
+                characters: [ { signature:"01"
+                    view: { pos:[0, 50, 30, 10] interval:[0, 10] lines:2 }
+                    list: { "a":"v1" "b":"v2" "c":"v3" } } ] }"#,
         );
         r.assets.add("m", strip_pic(10, 5, 4));
         r.assets.add("b", strip_pic(10, 5, 3));
@@ -539,5 +620,33 @@ mod tests {
         assert_eq!(notes.iter().filter(|n| n.contains("not done")).count(), 1);
         room.click(&mut ctx, ID_BACK);
         assert!(room.finished());
+    }
+
+    #[test]
+    fn the_voice_setting_holds_the_voice_room_under_its_close_button() {
+        let mut r = rig();
+        let mut ctx = r.ctx();
+        let mut room = BuRoom::open(&mut ctx).unwrap();
+        assert_eq!(room.hit(32, 2), Some(ID_VOICE));
+        room.click(&mut ctx, ID_VOICE);
+        assert_eq!(room.sub(), Sub::Voice as usize);
+        // The menu is covered: the close button is at the back button.
+        assert_eq!(room.hit(92, 42), Some(ID_VOICE_CLOSE));
+        assert_eq!(room.hit(92, 2), None);
+        // The first row of the list is the room's own id.
+        let row = room.hit(5, 52).unwrap();
+        assert!(row >= ID_VOICE0);
+        room.click(&mut ctx, row);
+        // The way back leaves the overlay first, then the mode.
+        room.click(&mut ctx, ID_VOICE_CLOSE);
+        assert_eq!(room.sub(), Sub::Menu as usize);
+        assert!(!room.finished());
+        // A game without the layout stays in the menu and says so.
+        let mut r2 = rig();
+        r2.assets.scripts.remove("bgv_layout");
+        let mut ctx2 = r2.ctx();
+        let mut room2 = BuRoom::open(&mut ctx2).unwrap();
+        room2.click(&mut ctx2, ID_VOICE);
+        assert_eq!(room2.sub(), Sub::Menu as usize);
     }
 }

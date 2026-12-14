@@ -14,8 +14,8 @@ use super::config::push_volumes;
 use super::draw::fill;
 use super::museum::Room;
 use super::{DrawCtx, ScreenCtx};
-use crate::compose::{blit_part, Canvas};
-use crate::picture::{Part, BLEND_ALPHA};
+use crate::compose::{blit, blit_part, Canvas};
+use crate::picture::{load_picture, Part, Picture, BLEND_ALPHA};
 use crate::windows::text::Bitmap;
 use bsxx_format::layout::{self, Value};
 use std::cell::RefCell;
@@ -132,6 +132,10 @@ pub struct BgvRoom {
     held: Option<Option<usize>>,
     /// Row bitmaps by column and row.
     texts: RefCell<HashMap<(usize, usize), Bitmap>>,
+    /// The overlay look (`overlay_mode`): a base picture and a close
+    /// button. Used where another screen holds this room (the bu editor).
+    overlay_base: Option<Picture>,
+    overlay_close: Option<Placed<Strip>>,
 }
 
 const GLOBAL: u32 = 0;
@@ -157,6 +161,14 @@ impl BgvRoom {
             }
         };
         let global = Control::read(ctx, root.get("control"));
+        let (w, h) = ctx.size;
+        let overlay_base = root
+            .get("overlay_mode.base")
+            .and_then(Value::as_str)
+            .and_then(|n| load_picture(ctx.assets, n, w, h));
+        let overlay_close = root
+            .get("overlay_mode.close")
+            .and_then(|c| layout_strip(ctx, c));
         let mut cols = Vec::new();
         for c in root.get("characters")?.as_list()? {
             let n: usize = c
@@ -207,7 +219,35 @@ impl BgvRoom {
             playing: vec![None; n],
             held: None,
             texts: RefCell::new(HashMap::new()),
+            overlay_base,
+            overlay_close,
         })
+    }
+
+    /// Whether a point is on the close button of the overlay look.
+    pub fn close_hit(&self, x: i32, y: i32) -> bool {
+        self.overlay_close
+            .as_ref()
+            .is_some_and(|c| inside(x, y, c.x, c.y, c.item.width, c.item.height))
+    }
+
+    /// Draws the room as an overlay: its base picture, the room, then the
+    /// close button (`close_hover`: the pointer is over it).
+    pub fn draw_overlay(
+        &self,
+        ctx: &DrawCtx,
+        canvas: &mut Canvas,
+        hover: Option<u32>,
+        close_hover: bool,
+    ) {
+        if let Some(b) = &self.overlay_base {
+            blit(canvas, b, 0, 0, 255);
+        }
+        self.draw(ctx, canvas, hover);
+        if let Some(c) = &self.overlay_close {
+            c.item
+                .draw(canvas, c.x, c.y, 1 + usize::from(close_hover), 255);
+        }
     }
 
     pub fn columns(&self) -> usize {
