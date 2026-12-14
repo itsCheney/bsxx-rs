@@ -27,6 +27,78 @@ impl Session {
         Some(ChartState::new(chart))
     }
 
+    /// Reads the camera table `[main window] camera pos db` (a brace file
+    /// in the anm or define archives, or a loose file): an object whose
+    /// members are `name: [x, y]`. Numbers may be written as numbers or as
+    /// strings and are cut to whole numbers; an entry of (0, 0) is dropped
+    /// and the first of equal names wins (Read).
+    pub(super) fn load_camera_db(&mut self) -> BTreeMap<String, (i32, i32)> {
+        let key = match self
+            .game_cfg()
+            .and_then(|c| c.get("main window", "camera pos db"))
+        {
+            Some(k) if !k.trim().is_empty() => k.trim().to_string(),
+            _ => return BTreeMap::new(),
+        };
+        let data = self
+            .assets
+            .script(&key)
+            .or_else(|| self.assets.script(&format!("{key}.db")))
+            .or_else(|| self.assets.file(&key));
+        let Some(data) = data else {
+            self.report(format!("camera pos db {key:?} not found"));
+            return BTreeMap::new();
+        };
+        match bsxx_format::layout::parse(&data) {
+            Ok(v) => parse_camera_db(&v),
+            Err(e) => {
+                self.report(format!("camera pos db {key:?}: {e}"));
+                BTreeMap::new()
+            }
+        }
+    }
+
+    /// The camera point of the picture in layer `layer` (0, 0 when there
+    /// is none). Guess: the engine asks the layer object for its name; the
+    /// name the script loaded it with is taken here.
+    pub(super) fn camera_anchor(&mut self, layer: i32) -> (i32, i32) {
+        let name = match self.layers.index(layer) {
+            Some(i) if !self.layers.slots[i].is_free() => self.layers.slots[i].name.clone(),
+            _ => {
+                self.report(format!("view: layer {layer} does not exist"));
+                return (0, 0);
+            }
+        };
+        self.camera_db.get(&name).copied().unwrap_or((0, 0))
+    }
+
+    /// `system "is animeted #var , N"`: writes 1 into the variable when
+    /// actions of level N may animate and 0 when they are cut. Read: the
+    /// result is 0 when N is below `[main window] forced anime level` (0 or
+    /// missing counts as 1) and either the layer action bit N is off (or
+    /// the master effect switch is off) or N is 0 and skip is on; else 1. A
+    /// missing N is 0.
+    fn is_animated_command(&mut self, rest: &str) {
+        let (var, n) = rest.split_once(',').unwrap_or((rest, ""));
+        let n = parse_leading_int(n);
+        let forced = self
+            .game_cfg()
+            .and_then(|c| c.get("main window", "forced anime level"))
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|&v| v > 0)
+            .unwrap_or(1);
+        let o = &self.options;
+        let enabled = o.effects & crate::screens::config::FX_ALL != 0
+            && n < 32
+            && o.layer_actions >> (n & 0x1f) & 1 != 0;
+        let off = !enabled || (n == 0 && self.skip);
+        // The engine compares as unsigned: a negative N is never below.
+        let value = i32::from(!(n >= 0 && n < forced && off));
+        if !self.set_var_named(var.trim(), value) {
+            self.report(format!("is animeted: no variable {:?}", var.trim()));
+        }
+    }
+
     /// The commands that only the old builds have. Returns whether `cmd`
     /// was one of them.
     pub(super) fn old_command(&mut self, cmd: &str) -> bool {
@@ -34,6 +106,10 @@ impl Session {
         let lower = cmd.to_ascii_lowercase();
         if lower == "auto save" {
             self.auto_save_command();
+            return true;
+        }
+        if lower.starts_with("is animeted") {
+            self.is_animated_command(&cmd["is animeted".len()..]);
             return true;
         }
         if lower == "op" || lower == "staffroll" {
@@ -182,5 +258,70 @@ impl Session {
             Ok(()) => self.commit(TITLE_FADE.0, TITLE_FADE.1, None),
             Err(e) => self.report(format!("reset: {e}")),
         }
+    }
+}
+
+/// The leading decimal number of a text (`strtol`: blanks, a sign, digits;
+/// 0 when there are none).
+fn parse_leading_int(s: &str) -> i64 {
+    let s = s.trim_start();
+    let (neg, s) = match s.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
+    let digits: String = s.chars().take_while(char::is_ascii_digit).collect();
+    let v = digits.parse::<i64>().unwrap_or(0);
+    if neg {
+        -v
+    } else {
+        v
+    }
+}
+
+/// The entries of a camera table (see `load_camera_db`).
+fn parse_camera_db(root: &bsxx_format::layout::Value) -> BTreeMap<String, (i32, i32)> {
+    use bsxx_format::layout::Value;
+    let num = |v: &Value| match v {
+        Value::Int(i) => Some(*i as i32),
+        Value::Float(f) => Some(*f as i32),
+        Value::Str(s) => s.trim().parse::<f64>().ok().map(|f| f as i32),
+        _ => None,
+    };
+    let mut out = BTreeMap::new();
+    for (name, v) in root.as_map().unwrap_or_default() {
+        let Some([x, y, ..]) = v.as_list() else {
+            continue;
+        };
+        let (x, y) = (num(x).unwrap_or(0), num(y).unwrap_or(0));
+        if x != 0 || y != 0 {
+            out.entry(name.clone()).or_insert((x, y));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leading_integers_follow_strtol() {
+        assert_eq!(parse_leading_int(" 12x"), 12);
+        assert_eq!(parse_leading_int("-3"), -3);
+        assert_eq!(parse_leading_int(""), 0);
+        assert_eq!(parse_leading_int("x"), 0);
+    }
+
+    #[test]
+    fn camera_entries_drop_the_origin_and_cut_numbers() {
+        let v = bsxx_format::layout::parse(
+            b"{ a: [10, -20], b: [0, 0], c: [\"7\", 2.9], d: 5, a2: [1] }",
+        )
+        .unwrap();
+        let m = parse_camera_db(&v);
+        assert_eq!(m.get("a"), Some(&(10, -20)));
+        assert_eq!(m.get("b"), None);
+        assert_eq!(m.get("c"), Some(&(7, 2)));
+        assert_eq!(m.len(), 2);
     }
 }

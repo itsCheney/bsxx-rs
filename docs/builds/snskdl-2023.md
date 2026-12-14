@@ -215,3 +215,8 @@ How these fit together is in [../sound.md](../sound.md).
 | Strip percent (costumes seen over all, floor) and the `floor` helper | 0x44F0A0, 0x54A590 |
 | Named command `達成率` (kinds `cg`, `scene`, `strip`; others 0) | 0x418100 |
 | Status conditions: postfix evaluator, operand value, condition parser; slot draw by the evaluator result | 0x45C880, 0x45C7E0, 0x45C6A0; 0x4F0050 |
+| Message text expander (`\A`, `\B`) and its two getters; environment defaults (hero names) and the `bsxx.ini` reader; call that loads the ini | 0x44F7C0; 0x44CCF0, 0x44CCE0; 0x43C320, 0x43C510; 0x44D5C0 |
+| Message set (text, name, face); message opcode; picture loader by name (solids, then files) | 0x5066D0; 0x410FB0; 0x444C40 |
+| Select window: vtable, hover update, item vtable, item hover test, pick-count read, item open | 0x57715C, 0x406A80; 0x57713C, 0x405F90; 0x403D70; 0x406360 |
+| `is animeted` handler, `ActionType` handler; layer action level test; settings word (bit 1 skip, bit 2 auto) | 0x417870, 0x417840; 0x4046E0; 0x4048C0 |
+| View look-at mode: set target, camera table lookup, layer name for a layer number; camera table loader | 0x45BBD0, 0x45BA70, 0x42C390; 0x44C7B0 |

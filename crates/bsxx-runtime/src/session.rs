@@ -155,6 +155,9 @@ pub struct Options {
     /// How long a movie (`system "op"`, `staffroll`) holds the script when
     /// there is no player, in ms. 0 ends it at once.
     pub movie_ms: u64,
+    /// What `\A` and `\B` stand for in message text and speaker names
+    /// (from `bsxx.ini`).
+    pub hero: crate::names::HeroNames,
 }
 
 impl Options {
@@ -191,6 +194,7 @@ impl Options {
             museum: Default::default(),
             dress: crate::dress::DressState::default(),
             movie_ms: 0,
+            hero: Default::default(),
         }
     }
 }
@@ -397,6 +401,9 @@ pub struct Session {
     ui_hidden: bool,
     /// The scene chart of 館, when the game has `chart.db`.
     pub(crate) chart: Option<crate::chart::ChartState>,
+    /// The camera positions of `[main window] camera pos db` by picture
+    /// name; the view's look-at mode reads it (empty without the key).
+    camera_db: BTreeMap<String, (i32, i32)>,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -496,9 +503,13 @@ impl Session {
             menu: Default::default(),
             ui_hidden: false,
             chart: None,
+            camera_db: BTreeMap::new(),
             config,
         };
         s.chart = s.load_chart();
+        s.camera_db = s.load_camera_db();
+        let ini = s.assets.file("bsxx.ini");
+        s.options.hero = crate::names::HeroNames::from_ini(ini.as_deref());
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
         if let Some(v) = s
             .game_cfg
@@ -926,6 +937,7 @@ impl Session {
             // A press on a button of the game menu does not reach the map.
             if !self.menu_input(ev) {
                 self.map_input(ev);
+                self.select_input(ev);
             }
             // A view button of the game menu may have moved the tall
             // character pictures.
@@ -1197,6 +1209,9 @@ impl Session {
             return;
         };
         let right_after = self.vm.pc == at + len;
+        let face = crate::screens::backlog::decode_message(sc, at).and_then(|e| e.face);
+        let text = self.options.hero.expand(&text);
+        let name = name.map(|n| self.options.hero.expand(&n));
         self.auto_wait = self.auto_wait_ms(&text, 0);
         self.message = Some((name.clone(), text.clone()));
         if let Some(ui) = &mut self.ui {
@@ -1206,9 +1221,34 @@ impl Session {
                 self.report(n);
             }
         }
+        self.show_face(face.as_deref());
         if right_after && !self.skip {
             self.wait = Wait::Message;
             self.set_auto_deadline();
+        }
+    }
+
+    /// Gives the message window the face picture of the message that was
+    /// just set, or clears it. A name that does not load is reported and
+    /// leaves the window without a face.
+    fn show_face(&mut self, face: Option<&str>) {
+        let pic = match face.filter(|f| !f.is_empty()) {
+            Some(f) => {
+                let loaded = crate::picture::load_picture(
+                    self.assets.as_mut(),
+                    f,
+                    self.config.width,
+                    self.config.height,
+                );
+                if loaded.is_none() {
+                    self.report(format!("message face not found: {f:?}"));
+                }
+                loaded
+            }
+            None => None,
+        };
+        if let Some(ui) = &mut self.ui {
+            ui.set_face(pic.map(Rc::new));
         }
     }
 
@@ -2031,6 +2071,37 @@ impl Session {
         }
     }
 
+    /// The pointer moved while a choice waits: the item under it is
+    /// hovered (its text takes `select color`). Nothing is picked here; a
+    /// host asks [`Session::choice_at`] and calls [`Session::choose`].
+    fn select_input(&mut self, ev: Input) {
+        if self.wait != Wait::Select {
+            return;
+        }
+        let (Input::Move(x, y) | Input::Down(x, y)) = ev else {
+            return;
+        };
+        self.pointer = (x, y);
+        if let Some(ui) = &mut self.ui {
+            ui.select_hover(x, y);
+        }
+    }
+
+    /// The number of the choice drawn under a screen point, while a choice
+    /// waits (Read: a pixel of the item's `_hit` picture decides).
+    pub fn choice_at(&self, x: i32, y: i32) -> Option<i32> {
+        if self.wait != Wait::Select {
+            return None;
+        }
+        let i = self.ui.as_ref()?.select_at(x, y)?;
+        self.choices.get(i).map(|c| c.id)
+    }
+
+    /// The index in the choice list of the item that is hovered.
+    pub fn hovered_choice(&self) -> Option<usize> {
+        self.ui.as_ref().and_then(|u| u.hovered_item())
+    }
+
     /// Picks the choice with this number. Returns false when the session is
     /// not at a choice or has no such choice.
     pub fn choose(&mut self, key: i32) -> bool {
@@ -2291,9 +2362,21 @@ impl Session {
             }
             Fetched::Message(m) => {
                 let sc = self.vm.script();
+                // `\A` and `\B` are replaced in the text and the name
+                // (Read); the trace keeps the script's own text.
                 let text = sc.message(m.message as usize).map_err(vm_error)?;
+                let text = self.options.hero.expand(&text);
                 let name = match usize::try_from(m.name) {
-                    Ok(n) if m.kind >= 1 => Some(sc.name(n).map_err(vm_error)?),
+                    Ok(n) if m.kind >= 1 => {
+                        Some(self.options.hero.expand(&sc.name(n).map_err(vm_error)?))
+                    }
+                    _ => None,
+                };
+                // Kind 3 adds a face: a string of the constants table
+                // (Read; no game of the set uses kind 3, so this is only
+                // tested with scripts built in code).
+                let face = match usize::try_from(m.extra) {
+                    Ok(i) if m.kind == 3 => sc.string(bsxx_format::script::CONSTANT_TABLE, i).ok(),
                     _ => None,
                 };
                 // Message voices are named by the caller (`play_message_voice`).
@@ -2312,6 +2395,7 @@ impl Session {
                 for n in notes {
                     self.report(n);
                 }
+                self.show_face(face.as_deref());
                 self.events.push(Event::Message { name, text });
                 if !self.skip {
                     self.wait = Wait::Message;
@@ -2481,8 +2565,12 @@ impl Session {
                 } else {
                     let kind = self.choices.first().map_or(0, |c| c.kind);
                     let texts: Vec<String> = list.iter().map(|(_, t)| t.clone()).collect();
+                    let counts: Vec<u8> = list
+                        .iter()
+                        .map(|(id, _)| self.picks.get(id).copied().unwrap_or(0).min(255) as u8)
+                        .collect();
                     let notes = match &mut self.ui {
-                        Some(ui) => ui.set_select(kind, &texts),
+                        Some(ui) => ui.set_select(kind, &texts, &counts),
                         None => Vec::new(),
                     };
                     for n in notes {
@@ -2576,6 +2664,18 @@ impl Session {
         let (a3, a4) = (self.vm.arg(3)?, self.vm.arg(4)?);
         let dur = time as f64 * 100.0;
         match mode {
+            0 => {
+                // Look at the anchor of a layer: the name of the picture
+                // in layer `a3` is looked up in the camera table; a layer
+                // that is not there or a name that is not listed gives
+                // (0, 0). A non-zero `a4` waits like an effects wait
+                // (Read).
+                let at = self.camera_anchor(a3);
+                self.move_view((-at.0, -at.1), dur);
+                if a4 != 0 {
+                    self.wait = Wait::Effects;
+                }
+            }
             1 => self.move_view((a3.wrapping_neg(), a4.wrapping_neg()), dur),
             2 => {
                 // Read: the new target is the old one moved back by (a3, a4).

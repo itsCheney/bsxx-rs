@@ -251,5 +251,5 @@ The game folder ships a `bsxx.ini`, and the game loads it from the data folder a
 
 1. The game id with the brand, such as `SNSK@BISHOP`.
 2. The registry title, such as `侵蝕　DL版`.
-3. Two more names, probably the default hero names (not checked).
+3. The hero's given name, then the family name. They are what the message macros `\B` and `\A` stand for (Read; see [runtime.md](runtime.md#windows-and-text)).
 4. Bytes `01 03 01 00`, then u16 2000 and u16 0. What they mean is not known.

@@ -35,6 +35,9 @@ pub struct Entry {
     pub name: Option<String>,
     /// Voice file names, in order; empty when the message has no voice.
     pub voices: Vec<String>,
+    /// The face picture of a kind 3 message (Read: a string of the
+    /// constants table; the message window draws it).
+    pub face: Option<String>,
 }
 
 /// Reads the message opcode at code offset `pc`: kind byte, then the text
@@ -69,7 +72,20 @@ pub fn decode_message(script: &Script, pc: usize) -> Option<Entry> {
             }
         }
     }
-    Some(Entry { text, name, voices })
+    let face = if kind >= 3 {
+        usize::try_from(word(14)? as i32)
+            .ok()
+            .and_then(|i| script.string(CONSTANT_TABLE, i).ok())
+            .filter(|f| !f.is_empty())
+    } else {
+        None
+    };
+    Some(Entry {
+        text,
+        name,
+        voices,
+        face,
+    })
 }
 
 /// The messages of the ring, oldest first.
@@ -188,7 +204,12 @@ impl Backlog {
             .and_then(|c| c.section("message window"))
             .and_then(|s| s.int("name color"))
             .unwrap_or(0) as u32;
-        let entries = ring_entries(ctx.vm);
+        // `\A` and `\B` stand for the hero's names (Read).
+        let mut entries = ring_entries(ctx.vm);
+        for e in &mut entries {
+            e.text = ctx.options.hero.expand(&e.text);
+            e.name = e.name.as_ref().map(|n| ctx.options.hero.expand(n));
+        }
         let max = entries.len().saturating_sub(lines);
         button::play(ctx, SysSound::Done);
         Some(Backlog {

@@ -13,6 +13,7 @@ mod gaps;
 mod hide;
 mod map_phase;
 mod menu;
+mod runtime_gaps;
 
 // ---- a small script assembler ----
 
@@ -99,6 +100,25 @@ impl Asm {
         let n = self.messages.len() as u32 - 1;
         self.code.extend_from_slice(&[0x1D, 0]);
         self.code.extend_from_slice(&n.to_le_bytes());
+        self
+    }
+
+    /// A message of kind 1 (with a speaker) or 3 (with a speaker, no voices
+    /// and a face from the constants table).
+    fn message_with(&mut self, text: &str, name: &str, face: Option<&str>) -> &mut Asm {
+        self.messages.push(text.to_string());
+        let n = self.messages.len() as u32 - 1;
+        self.names.push(name.to_string());
+        let nm = self.names.len() as i32 - 1;
+        self.code.push(0x1D);
+        self.code.push(if face.is_some() { 3 } else { 1 });
+        self.code.extend_from_slice(&n.to_le_bytes());
+        self.code.extend_from_slice(&nm.to_le_bytes());
+        if let Some(f) = face {
+            let i = self.string(f);
+            self.code.extend_from_slice(&0u32.to_le_bytes());
+            self.code.extend_from_slice(&i.to_le_bytes());
+        }
         self
     }
 

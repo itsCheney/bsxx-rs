@@ -50,6 +50,15 @@ fn windows() -> Windows {
     a.add("lamp", strip(3, 2, &[GREEN, YELLOW]));
     a.add("it", strip(10, 4, &[YELLOW, CYAN]));
     a.add("it_hit", Picture::solid(10, 4, WHITE));
+    // The hit mask: all of the first three columns, none of the rest.
+    a.masks.insert(
+        "it_hit".into(),
+        crate::picture::HitMask {
+            width: 10,
+            height: 4,
+            hit: (0..40).map(|i| i % 10 < 3).collect(),
+        },
+    );
     let (w, notes) = Windows::load(&mut a, (64, 48), None).unwrap();
     // The font file and the face are not there; the rest loads.
     assert!(notes.iter().any(|n| n.contains("none.ttf")));
@@ -229,7 +238,7 @@ fn game_window_draws_base_and_lamp_frame_by_auto_mode() {
 #[test]
 fn select_items_are_stacked_around_the_datum_line() {
     let mut w = windows();
-    w.set_select(0, &["a".into(), "b".into()]);
+    w.set_select(0, &["a".into(), "b".into()], &[]);
     let mut st = state(0, false, false, [false; 4]);
     st.selecting = true;
     let c = draw(&w, &st);
@@ -259,7 +268,7 @@ fn select_design_follows_the_kind_of_the_first_choice() {
 #[test]
 fn select_design_one_uses_its_own_gap() {
     let mut w = windows();
-    w.set_select(1, &["a".into(), "b".into()]);
+    w.set_select(1, &["a".into(), "b".into()], &[]);
     let mut st = state(0, false, false, [false; 4]);
     st.selecting = true;
     let c = draw(&w, &st);
@@ -432,4 +441,62 @@ fn day_plan_follows_the_exe_rules() {
     let p = day_plan(30, &rw);
     assert_eq!((p.week_no, p.week_day), (Some(4), Some(1)));
     assert_eq!(p.digits, vec![5]);
+}
+
+#[test]
+fn select_items_are_hit_by_their_mask_and_the_last_hit_wins() {
+    let mut w = windows();
+    w.set_select(0, &["a".into(), "b".into()], &[]);
+    // Items at x 27, y 34 and 42 (see the stacking test), mask columns 0-2.
+    assert_eq!(w.select_at(28, 35), Some(0));
+    assert_eq!(w.select_at(28, 43), Some(1));
+    // Outside the mask, in the gap and outside the screen picture.
+    assert_eq!(w.select_at(35, 35), None);
+    assert_eq!(w.select_at(28, 39), None);
+    assert_eq!(w.select_at(-1, -1), None);
+    assert!(w.select_hover(28, 43));
+    assert_eq!(w.hovered_item(), Some(1));
+    // The same item again is no change; leaving clears it.
+    assert!(!w.select_hover(29, 44));
+    assert!(w.select_hover(0, 0));
+    assert_eq!(w.hovered_item(), None);
+}
+
+#[test]
+fn select_without_a_mask_picture_has_no_hit() {
+    let mut a = MemAssets::new();
+    a.files.insert("bsxx.cfg".into(), CFG.as_bytes().to_vec());
+    a.add("base", Picture::solid(40, 20, RED));
+    a.add("it", strip(10, 4, &[YELLOW, CYAN]));
+    let mut w = Windows::load(&mut a, (64, 48), None).unwrap().0;
+    w.set_select(0, &["a".into()], &[]);
+    assert_eq!(w.select_at(30, 40), None);
+}
+
+#[test]
+fn a_picked_item_shows_the_second_frame() {
+    let mut w = windows();
+    w.set_select(0, &["a".into(), "b".into(), "c".into()], &[0, 1, 9]);
+    let mut st = state(0, false, false, [false; 4]);
+    st.selecting = true;
+    let c = draw(&w, &st);
+    // Three items of 4 px with gaps of 4: total 20, top = 40 - 10 = 30.
+    assert!(is(px(&c, 27, 30), YELLOW));
+    assert!(is(px(&c, 27, 38), CYAN));
+    // A count of 2 or more keeps the first frame (a Guess).
+    assert!(is(px(&c, 27, 46), YELLOW));
+}
+
+#[test]
+fn select_text_colour_follows_hover_and_picked() {
+    let d = cfg::SelectDesignCfg {
+        default_color: 1,
+        already_color: 2,
+        select_color: 3,
+        ..Default::default()
+    };
+    assert_eq!(item_color(&d, false, 0), 1);
+    assert_eq!(item_color(&d, false, 4), 2);
+    assert_eq!(item_color(&d, true, 4), 3);
+    assert_eq!(item_color(&d, true, 0), 3);
 }

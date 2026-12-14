@@ -145,6 +145,8 @@ impl SysButton {
 struct Message {
     name: Layout,
     text: Layout,
+    /// The face picture, drawn under the text (Read).
+    face: Option<Rc<Picture>>,
     revealed: usize,
     last_tick: u64,
     /// When the last glyph was shown.
@@ -154,6 +156,20 @@ struct Message {
 struct Select {
     items: Vec<Layout>,
     design: usize,
+    /// How often each item was picked before (the engine's byte per
+    /// choice): an item picked before shows frame 1 and the `already`
+    /// colour (Read).
+    counts: Vec<u8>,
+    /// The item under the pointer (the last one that hits, Read).
+    hover: Option<usize>,
+}
+
+/// Where the items of the select window are drawn.
+struct SelectLayout {
+    /// Top-left of each item's hit picture.
+    at: Vec<(i32, i32)>,
+    /// Size of one frame of the item picture.
+    frame: (i32, i32),
 }
 
 /// Window state and settings.
@@ -167,6 +183,8 @@ pub struct Windows {
     message: Option<Message>,
     select: Option<Select>,
     buttons: Vec<SysButton>,
+    /// The `_hit` masks of the select window's item pictures, by item name.
+    select_masks: HashMap<String, HitMask>,
 }
 
 fn crop(part: &Part, x: i32, y: i32, w: i32, h: i32) -> Part {
@@ -203,6 +221,18 @@ fn blit_bitmap(canvas: &mut Canvas, b: &Bitmap, x: i32, y: i32) {
         opacity: 255,
     };
     blit_part(canvas, &part, x, y, 255);
+}
+
+/// The text colour of a select item (Read): `select color` under the
+/// pointer, `already color` for an item picked before, else `default color`.
+fn item_color(d: &cfg::SelectDesignCfg, hover: bool, count: u8) -> u32 {
+    if hover {
+        d.select_color
+    } else if count != 0 {
+        d.already_color
+    } else {
+        d.default_color
+    }
 }
 
 fn rgb(c: u32) -> [u8; 3] {
@@ -260,6 +290,7 @@ impl Windows {
             message: None,
             select: None,
             buttons: Vec::new(),
+            select_masks: HashMap::new(),
             cfg,
         };
         let mut names: Vec<String> = Vec::new();
@@ -314,6 +345,19 @@ impl Windows {
             }
         }
         w.build_buttons(assets);
+        let items: Vec<String> = w
+            .cfg
+            .select
+            .designs
+            .iter()
+            .flatten()
+            .map(|d| d.item.clone())
+            .collect();
+        for i in items {
+            if let Some(m) = assets.hit_mask(&format!("{i}_hit")) {
+                w.select_masks.insert(i, m);
+            }
+        }
         Some((w, notes))
     }
 
@@ -437,6 +481,7 @@ impl Windows {
         let mut m = Message {
             name,
             text,
+            face: None,
             revealed: 0,
             last_tick: now_ms,
             done_ms: None,
@@ -447,6 +492,14 @@ impl Windows {
         }
         self.message = Some(m);
         notes
+    }
+
+    /// Sets the face of the current message (a message without a face
+    /// clears it). Does nothing when no message is shown.
+    pub fn set_face(&mut self, face: Option<Rc<Picture>>) {
+        if let Some(m) = &mut self.message {
+            m.face = face;
+        }
     }
 
     /// The message window was switched off: its content goes.
@@ -527,8 +580,9 @@ impl Windows {
         }
     }
 
-    /// Shows the choices (texts in order).
-    pub fn set_select(&mut self, kind: i32, items: &[String]) -> Vec<String> {
+    /// Shows the choices (texts in order). `counts` is how often each was
+    /// picked before; a missing entry is 0.
+    pub fn set_select(&mut self, kind: i32, items: &[String], counts: &[u8]) -> Vec<String> {
         let design = self.design_for(kind);
         let mut notes = Vec::new();
         let items = items
@@ -538,9 +592,97 @@ impl Windows {
                 notes.extend(l.reports.iter().cloned());
                 l
             })
+            .collect::<Vec<_>>();
+        let counts = (0..items.len())
+            .map(|i| counts.get(i).copied().unwrap_or(0))
             .collect();
-        self.select = Some(Select { items, design });
+        self.select = Some(Select {
+            items,
+            design,
+            counts,
+            hover: None,
+        });
         notes
+    }
+
+    /// The design of the select window now shown.
+    fn select_design(&self, s: &Select) -> Option<&cfg::SelectDesignCfg> {
+        self.cfg
+            .select
+            .designs
+            .get(s.design)
+            .and_then(|d| d.as_ref())
+            .or_else(|| self.cfg.select.designs.iter().flatten().next())
+    }
+
+    /// Where the items sit (Read: centred on `vertical datum line`, spaced
+    /// by `interval` plus the hit picture's height, staggered sideways by
+    /// `interval width`).
+    fn select_layout(&self, s: &Select) -> Option<SelectLayout> {
+        let d = self.select_design(s)?;
+        let item = self.pic(&d.item).and_then(|p| p.first())?;
+        let frame = (item.width as i32, item.height as i32 / 2);
+        let hit = self
+            .pic(&format!("{}_hit", d.item))
+            .and_then(|p| p.first())
+            .map_or(frame, |p| (p.width as i32, p.height as i32));
+        let size = |n: &str| {
+            self.pic(&format!("{}_{n}", d.item))
+                .map_or(0, |p| p.height as i32)
+        };
+        let (head, foot) = if d.header_footer {
+            (size("head"), size("foot"))
+        } else {
+            (0, 0)
+        };
+        let n = s.items.len() as i32;
+        if n == 0 {
+            return None;
+        }
+        let total = n * hit.1 + (n - 1) * d.interval + head + foot;
+        let top = self.cfg.select.vertical_datum_line - total / 2;
+        let at = (0..n)
+            .map(|i| {
+                let y = top + head + i * (hit.1 + d.interval);
+                let x = (self.screen.0 - hit.0) / 2 - ((n - 1) * d.interval_width) / 2
+                    + i * d.interval_width;
+                (x, y)
+            })
+            .collect();
+        Some(SelectLayout { at, frame })
+    }
+
+    /// The item under a screen point: the last one whose `_hit` mask has a
+    /// set pixel there. Read: without a mask picture nothing is a hit.
+    pub fn select_at(&self, x: i32, y: i32) -> Option<usize> {
+        let s = self.select.as_ref()?;
+        let d = self.select_design(s)?;
+        let mask = self.select_masks.get(&d.item)?;
+        let l = self.select_layout(s)?;
+        l.at.iter()
+            .enumerate()
+            .rev()
+            .find(|(_, &(ix, iy))| mask.at(x - ix, y - iy))
+            .map(|(i, _)| i)
+    }
+
+    /// The pointer moved: updates the hovered item. Returns whether it
+    /// changed. Read: hovering changes the text colour only; no sound is
+    /// played by the select window.
+    pub fn select_hover(&mut self, x: i32, y: i32) -> bool {
+        let at = self.select_at(x, y);
+        match &mut self.select {
+            Some(s) if s.hover != at => {
+                s.hover = at;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The item now hovered.
+    pub fn hovered_item(&self) -> Option<usize> {
+        self.select.as_ref().and_then(|s| s.hover)
     }
 
     pub fn clear_select(&mut self) {
@@ -637,7 +779,11 @@ impl Windows {
         let (bx, by) = self.base_pos(c.base_pos, base);
         crate::compose::blit(canvas, base, bx, by, 255);
         let Some(m) = &self.message else { return };
-        // Face: Unknown where the face name comes from, so none is drawn.
+        // The face sits at the window's base position plus `face pos`,
+        // under the text (Read).
+        if let Some(f) = &m.face {
+            crate::compose::blit(canvas, f, bx + c.face_pos.0, by + c.face_pos.1, 255);
+        }
         let (tw, th) = (base.width as i32, base.height as i32);
         let t = self.text_bitmap(&m.text, tw, th, (c.text.x, c.text.y), m.revealed);
         blit_bitmap(canvas, &t, bx, by);
@@ -787,54 +933,27 @@ impl Windows {
     }
 
     fn draw_select(&self, canvas: &mut Canvas, s: &Select) {
-        let Some(d) = self
-            .cfg
-            .select
-            .designs
-            .get(s.design)
-            .and_then(|d| d.as_ref())
-            .or_else(|| self.cfg.select.designs.iter().flatten().next())
-        else {
+        let Some(d) = self.select_design(s) else {
             return;
         };
-        let Some(item) = self.pic(&d.item).and_then(|p| p.first()) else {
+        let Some(l) = self.select_layout(s) else {
             return;
         };
-        let (fw, fh) = (item.width as i32, item.height as i32 / 2);
-        let hit = self
-            .pic(&format!("{}_hit", d.item))
-            .and_then(|p| p.first())
-            .map_or((fw, fh), |p| (p.width as i32, p.height as i32));
-        let size = |n: &str| {
-            self.pic(&format!("{}_{n}", d.item))
-                .map_or(0, |p| p.height as i32)
-        };
-        let (head, foot) = if d.header_footer {
-            (size("head"), size("foot"))
-        } else {
-            (0, 0)
-        };
-        let n = s.items.len() as i32;
-        if n == 0 {
-            return;
-        }
-        let total = n * hit.1 + (n - 1) * d.interval + head + foot;
-        let top = self.cfg.select.vertical_datum_line - total / 2;
         let style = &self.style;
         for (i, text) in s.items.iter().enumerate() {
-            let i = i as i32;
-            let y = top + head + i * (hit.1 + d.interval);
-            let x = (self.screen.0 - hit.0) / 2 - ((n - 1) * d.interval_width) / 2
-                + i * d.interval_width;
-            // Read: the frame is 0, or 1 for an item that was chosen before
-            // (and the text takes `already color`). What marks an item as
-            // chosen before is not known, so the first frame is drawn.
-            self.draw_strip(canvas, &d.item, 2, 0, x, y);
-            let mut l = text.clone();
-            text::align_lines(&mut l, style, d.alignment);
-            let mut b = self.text_bitmap(&l, fw, fh, d.text_pos, l.glyphs.len());
-            if d.default_color & 0xFFFFFF != 0xFFFFFF {
-                b.tint(rgb(d.default_color));
+            let (x, y) = l.at[i];
+            let count = s.counts[i];
+            // Read: the frame is the pick count while it is below the frame
+            // count (so 1 after a first pick). Guess: a count of 2 or more
+            // keeps the first frame.
+            let frame = if count < 2 { i32::from(count) } else { 0 };
+            self.draw_strip(canvas, &d.item, 2, frame, x, y);
+            let mut t = text.clone();
+            text::align_lines(&mut t, style, d.alignment);
+            let mut b = self.text_bitmap(&t, l.frame.0, l.frame.1, d.text_pos, t.glyphs.len());
+            let color = item_color(d, s.hover == Some(i), count);
+            if color & 0xFFFFFF != 0xFFFFFF {
+                b.tint(rgb(color));
             }
             blit_bitmap(canvas, &b, x, y);
             if let Some(icon) = &d.icon_name {

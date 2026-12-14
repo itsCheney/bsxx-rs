@@ -1,0 +1,126 @@
+//! The hero's names: what `\A` and `\B` in a message or a speaker name
+//! stand for.
+
+/// Read: the engine keeps two strings from `bsxx.ini`. `\B` is the third
+/// string of the file (the given name) and `\A` the fourth (the family
+/// name); the defaults before a file is read are the words for "name" and
+/// "family name". Any other character after a backslash is left alone (the
+/// text drawing handles `\n` and the like).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeroNames {
+    /// The text of `\B`.
+    pub given: String,
+    /// The text of `\A`.
+    pub family: String,
+}
+
+impl Default for HeroNames {
+    fn default() -> HeroNames {
+        HeroNames {
+            given: "名前".to_string(),
+            family: "苗字".to_string(),
+        }
+    }
+}
+
+impl HeroNames {
+    /// The names of a `bsxx.ini`; the defaults when the file is missing or
+    /// short.
+    pub fn from_ini(bytes: Option<&[u8]>) -> HeroNames {
+        match bytes.and_then(|b| bsxx_format::ini::Ini::parse(b).ok()) {
+            Some(i) => HeroNames {
+                given: i.given_name,
+                family: i.family_name,
+            },
+            None => HeroNames::default(),
+        }
+    }
+
+    /// Replaces `\A` and `\B`. The replacement is not scanned again.
+    pub fn expand(&self, text: &str) -> String {
+        if !text.contains('\\') {
+            return text.to_string();
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                match chars.peek() {
+                    Some('A') => {
+                        chars.next();
+                        out.push_str(&self.family);
+                        continue;
+                    }
+                    Some('B') => {
+                        chars.next();
+                        out.push_str(&self.given);
+                        continue;
+                    }
+                    Some(&n) => {
+                        // Keep the pair together, so `\\B`-like text is
+                        // not misread: the engine skips both characters.
+                        chars.next();
+                        out.push(c);
+                        out.push(n);
+                        continue;
+                    }
+                    None => {}
+                }
+            }
+            out.push(c);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> HeroNames {
+        HeroNames {
+            given: "Taro".into(),
+            family: "Yamada".into(),
+        }
+    }
+
+    #[test]
+    fn expands_both_macros() {
+        assert_eq!(names().expand("\\B"), "Taro");
+        assert_eq!(names().expand("[\\A \\B]\\n"), "[Yamada Taro]\\n");
+    }
+
+    #[test]
+    fn other_escapes_and_plain_text_stay() {
+        assert_eq!(names().expand("a\\nb\\sc"), "a\\nb\\sc");
+        assert_eq!(names().expand("no escapes"), "no escapes");
+        assert_eq!(names().expand("end\\"), "end\\");
+    }
+
+    #[test]
+    fn a_skipped_pair_hides_the_next_letter() {
+        // `\\` is a pair of its own, so the B after it is plain text.
+        assert_eq!(names().expand("\\\\B"), "\\\\B");
+    }
+
+    #[test]
+    fn the_replacement_is_not_scanned() {
+        let n = HeroNames {
+            given: "\\A".into(),
+            family: "x".into(),
+        };
+        assert_eq!(n.expand("\\B"), "\\A");
+    }
+
+    #[test]
+    fn the_ini_gives_the_names_and_a_short_file_the_defaults() {
+        let mut d = Vec::new();
+        for s in ["I", "T", "Taro", "Yamada"] {
+            d.extend(s.encode_utf16().flat_map(|u| u.to_le_bytes()));
+            d.extend([0, 0]);
+        }
+        assert_eq!(HeroNames::from_ini(Some(&d)), names());
+        assert_eq!(HeroNames::from_ini(Some(&d[..4])), HeroNames::default());
+        assert_eq!(HeroNames::from_ini(None), HeroNames::default());
+    }
+}

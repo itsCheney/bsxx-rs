@@ -21,6 +21,7 @@ pub mod effects;
 pub mod kernels;
 pub mod keyframes;
 pub mod layers;
+pub mod names;
 pub mod picture;
 pub mod saves;
 pub mod screens;

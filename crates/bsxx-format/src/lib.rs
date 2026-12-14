@@ -6,6 +6,7 @@
 //! - [`chart`]: `chart.db`, the scene chart of 館.
 //! - [`scenedat`]: `scene.dat`, the scene list of the museum.
 //! - [`script`]: compiled `BSXScript 3.x` scripts.
+//! - [`ini`]: `bsxx.ini`, the game id, title and the hero's names.
 //! - [`iso`]: ISO 9660 disc images, read in place.
 //! - [`cfg`], [`layout`], [`anime`], [`link`]: the text files (`bsxx.cfg`,
 //!   brace layouts and lists, keyframe animations, `.link`).
@@ -23,6 +24,7 @@ pub mod cgdat;
 pub mod chart;
 mod expr;
 pub mod game;
+pub mod ini;
 pub mod iso;
 pub mod layout;
 pub mod link;
