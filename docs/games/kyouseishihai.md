@@ -31,3 +31,14 @@ Static check against 侵蝕, from the engine, `bsxx.cfg`, the layout files, a `c
 - **Unused keys.** As for 侵蝕, plus the status entries above.
 
 **Verdict: expected to run like 侵蝕 except for the status screen; unknown until the script can be run.** Needs: the status screen (layout reader exists; a screen that draws the base and the conditional slots and a back button), and a check that the disc build's different compile does not change what the opcodes do. A run check needs `bsxx.dat`, the pictures and the archives of this game (the disc image), then the same `bsxx-tool snap` run and a trace of `kss.exe` under Wine (the probe point is at another address, see the builds page).
+
+### Run check
+
+Run with the release `bsxx-tool` on `kss.iso` in place (1024x768), IPAGothic as the font. The script is read from the image (`bsxx.dat` inside it); the disc build starts without the launcher.
+
+- **Script.** `bsxx-tool run kss.iso/bsxx.dat 3000000` ran 3,000,000 engine opcodes headless (about 15 s) with no VM error and no unknown opcode. The only `system` calls are `title`, `op`, `staffroll`, `custom map`, `ActionType1` and `is animeted`. It ends in the day loop (morning, map, night). Opcodes seen are those of 侵蝕, so the disc compile showed no difference in these runs (not compared against the original).
+- **Boot, title.** Warning page, title picture with six buttons.
+- **Story.** `--title 1` reaches a sickroom background with the day-start messages; the first map is reached after fewer than 20 clicks (the opening is short), so 20 and 60 clicks show the map scene itself.
+- **Config, load, museum.** All draw with their buttons; the load screen has 30 slots per page. The museum CG and scene modes show the character tabs and counters at 0.
+- **Map.** `--title 1 --until map --ms 2500` reaches the map: school building picture, five character cards in the middle, two at the right, the title card, rest and go-home buttons. No missing pictures were reported.
+- **Failures.** The status screen is missing as known: the game menu status button and F6 do nothing. The note `unsupported: image_load_ex for kind 0x2` appears before the map; the layers are loaded (`plate_base`, `plate` and the `map_chNN_disable` pieces use kind 2 here) and the map looks complete, but what the original does with them is not known.

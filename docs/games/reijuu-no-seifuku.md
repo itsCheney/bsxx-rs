@@ -29,3 +29,14 @@ Static check against 侵蝕, from the engine and the text files. There is no scr
 - **Screens.** The same set as 侵蝕. In the runtime: title, config, save and load (35 per page), custom map, backlog, museum, dress. Not in the runtime: free-sight, status (no layout, so nothing to show), the clickable game menu and the CG viewer's background voice stop, plain `map` (empty section). `boot.lua` is the same file as in 侵蝕, the only Lua file; so no Lua `state` screen can exist (the archive has no other Lua).
 
 **Verdict: expected to run like 侵蝕, with a gap in the keyframe rotation; unknown until the script can be run.** The cfg keys it adds are small. Needs: rotation in keyframe scripts (for the title and chapter cards), the CG viewer's bgv stop. A run check needs `bsxx.dat`, the archives and pictures (the folder has no data on disk besides the exe), then `bsxx-tool snap` and a trace compare; the probe spec of 侵蝕 can be reused as is.
+
+### Run check
+
+Run with the release `bsxx-tool` on `reijuu-orig` (the original script and cfg; 1024x768), IPAGothic as the font.
+
+- **Script.** `bsxx-tool run bsxx.dat 3000000` ran 3,000,000 engine opcodes headless (about 24 s) with no VM error and no unknown opcode. The `system` calls are the usual set; it ends in the day loop (morning, map, night). The header, opcodes and the named commands are those of 侵蝕, so the static check held.
+- **Boot, title.** Warning page, then the title picture with its six buttons. The buttons draw in the cfg's places.
+- **Story.** `--title 1` plus 20 and 60 clicks: a room background, a character picture and the message window draw correctly; text is fine.
+- **Config, load, museum.** All draw with their buttons. The load screen has 35 slots per page and the museum tabs and counters show. The CG viewer's background voice stop was not exercised.
+- **Map.** `--title 1 --until map` (also with `--ms 30000`) reaches the first map: a city picture, seven character cards (one apart from the others), the rest and go-home buttons. Failure: the top 150 pixels show a street picture (an earlier scene or one of the strips) instead of the map base, which is a full 1024x768 opaque picture. The picture does not change over 30 s. Guess: the three `place?_base?` strips (kind 2 layers, 1024x150, loaded with `image_load_ex` at y 171, 323 and 475, which prints `unsupported: image_load_ex for kind 0x2`) or a layer under them is drawn at the wrong place or without its animation. Not resolved.
+- **Keyframe rotation.** The title, chapter and logo cards were not reached in these runs, so the missing rotation is untested.

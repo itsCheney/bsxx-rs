@@ -34,3 +34,14 @@ Static check against 侵蝕, from the engine, `bsxx.cfg`, the layout files and t
 - **Unused keys.** As for 侵蝕 (see the first game's list). One line of `[system button]` (`quick load`) lacks a comma; the runtime does not read that section.
 
 **Verdict: expected to run like 侵蝕.** No addition found. Unknown: what the engine does with the three header-only compositions of `GraphicsBU04.bsa` (a hair picture of a character body); a run check will show whether they are asked for. A run check needs this game's archives (only `bsxx.dat` and the exe are on disk): `bsxx-tool snap --title 1 --until map`, then click-throughs and a trace compare.
+
+### Run check
+
+Run with the release `bsxx-tool` on the extracted `Files` folder (1024x768), IPAGothic as the font.
+
+- **Script.** `bsxx-tool run bsxx.dat 3000000` ran 3,000,000 engine opcodes headless (about 20 s) with no VM error and no unknown opcode; it ends in the day loop (morning, map, night) because the headless run never picks a map icon. The only `system` calls are the eight of the static check.
+- **Boot, title.** Warning page, then the title picture with its six buttons.
+- **Story.** `--title 1` plus 20 and 60 clicks: corridor and office backgrounds, a character picture and the message window draw correctly; text is fine.
+- **Config, load, museum.** All three draw with their buttons and tabs. The load screen has 30 slots per page as in the cfg. The museum CG and scene modes show character tabs and counters at 0.
+- **Map.** `--title 1 --until map --ms 2500` reaches the first map: the school building picture, several character cards, the rest and go-home buttons. Nothing missing was reported. This game gives no `image_load_ex` kind 2 note.
+- **Failures.** None seen. The three header-only compositions of `GraphicsBU04.bsa` were not asked for in these runs (not proof for the dress screen, which was not opened).
