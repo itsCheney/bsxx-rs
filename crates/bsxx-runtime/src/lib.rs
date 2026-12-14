@@ -13,6 +13,7 @@
 
 pub mod actions;
 pub mod bustup;
+pub mod chart;
 pub mod clock;
 pub mod compose;
 pub mod dress;

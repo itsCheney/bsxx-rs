@@ -153,17 +153,6 @@ impl HitMask {
         }
         self.hit[y as usize * self.width as usize + x as usize]
     }
-
-    /// Guess: without a mask picture the pixels that are not transparent
-    /// count (the original builds a mask from the picture in some way not
-    /// known).
-    pub fn from_part(p: &Part) -> HitMask {
-        HitMask {
-            width: p.width,
-            height: p.height,
-            hit: p.rgba.chunks_exact(4).map(|px| px[3] != 0).collect(),
-        }
-    }
 }
 
 /// Pictures held in memory, for tests.

@@ -3,6 +3,7 @@
 //! - [`bsa`]: `BSAr` resource archives, a tree of folders and files.
 //! - [`bsg`]: `BSS-Graphics` images and `BSS-Composition` containers.
 //! - [`cgdat`]: `cg.dat`, the CG list of the gallery.
+//! - [`chart`]: `chart.db`, the scene chart of 館.
 //! - [`scenedat`]: `scene.dat`, the scene list of the museum.
 //! - [`script`]: compiled `BSXScript 3.x` scripts.
 //! - [`iso`]: ISO 9660 disc images, read in place.
@@ -19,6 +20,7 @@ pub mod bsg;
 mod bytes;
 pub mod cfg;
 pub mod cgdat;
+pub mod chart;
 mod expr;
 pub mod game;
 pub mod iso;

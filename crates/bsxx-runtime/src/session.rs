@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 mod dress;
+mod gaps;
 mod hide;
 mod map;
 mod menu;
@@ -149,6 +150,9 @@ pub struct Options {
     /// The costume tables and the dress stage (kept in saves; the dress
     /// screen edits them).
     pub dress: crate::dress::DressState,
+    /// How long a movie (`system "op"`, `staffroll`) holds the script when
+    /// there is no player, in ms. 0 ends it at once.
+    pub movie_ms: u64,
 }
 
 impl Options {
@@ -184,6 +188,7 @@ impl Options {
             scene_seen_names: Vec::new(),
             museum: Default::default(),
             dress: crate::dress::DressState::default(),
+            movie_ms: 0,
         }
     }
 }
@@ -385,6 +390,11 @@ pub struct Session {
     menu: menu::MenuState,
     /// The windows are hidden until the next click.
     ui_hidden: bool,
+    /// The scene chart of 館, when the game has `chart.db`.
+    chart: Option<crate::chart::ChartState>,
+    /// A script switched the automatic save off (the flag bit `auto save`
+    /// looks at). Cleared by a reset.
+    pub auto_save_off: bool,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -409,6 +419,13 @@ pub fn auto_wait_ms(len: usize, speed: i32, factor: f64, voice_ms: u64) -> u64 {
         .floor()
         .max(0.0) as u64;
     text.max(voice_ms)
+}
+
+/// The key of a character layer: `bu` and characters 2 and 3 of the name.
+fn bustup_key(name: &str) -> String {
+    let mut key = String::from("bu");
+    key.extend(name.chars().skip(2).take(2));
+    key
 }
 
 fn vm_error(what: impl std::fmt::Display) -> Error {
@@ -476,8 +493,11 @@ impl Session {
             pointer: (-1, -1),
             menu: Default::default(),
             ui_hidden: false,
+            chart: None,
+            auto_save_off: false,
             config,
         };
+        s.chart = s.load_chart();
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
         if let Some(v) = s
             .game_cfg
@@ -1012,46 +1032,11 @@ impl Session {
         }
         self.sync_museum_flags();
         let value = match what.to_lowercase().as_str() {
-            "cg" => self
-                .assets
-                .file("cg.dat")
-                .and_then(|b| bsxx_format::cgdat::CgDat::parse(&b).ok())
-                .map(|d| {
-                    let seen = crate::screens::cg::merged_seen(
-                        &d,
-                        &self.options.cg_seen,
-                        &self.options.cg_seen_names,
-                    );
-                    d.percent(&seen)
-                }),
-            "scene" => self
-                .assets
-                .file("scene.dat")
-                .and_then(|b| bsxx_format::scenedat::SceneDat::parse(&b).ok())
-                .map(|d| {
-                    let seen = crate::screens::scene::merged_seen(
-                        &d,
-                        &self.options.scene_seen,
-                        &self.options.scene_seen_names,
-                    );
-                    d.percent(&seen)
-                }),
+            "cg" => self.cg_percent(),
+            "scene" => self.scene_percent(),
             _ => return false,
         };
-        let want = var.trim_start_matches(['#', '@']);
-        let sc = self.vm.script();
-        let find = |table: usize| {
-            (0..sc.string_count(table)).find(|&i| {
-                sc.string(table, i)
-                    .is_ok_and(|n| n.trim_start_matches(['#', '@']) == want)
-            })
-        };
-        let value = value.unwrap_or(0) as i32;
-        if let Some(i) = find(bsxx_format::script::VARIABLE_TABLE) {
-            self.vm.variables[i] = value;
-        } else if let Some(i) = find(bsxx_format::script::GLOBAL_TABLE) {
-            self.vm.globals[i] = value;
-        } else {
+        if !self.set_var_named(var, value.unwrap_or(0) as i32) {
             self.report(format!("get {what}: no variable {var:?}"));
         }
         true
@@ -1135,6 +1120,9 @@ impl Session {
                         match done {
                             Ok(()) => {
                                 self.reset_engine();
+                                if name == crate::screens::title::LABEL_TITLE {
+                                    self.go_to_title();
+                                }
                                 self.after_jump();
                             }
                             Err(e) => self.report(format!("screen reset: {e}")),
@@ -1145,6 +1133,7 @@ impl Session {
                         match self.vm.reset() {
                             Ok(()) => {
                                 self.reset_engine();
+                                self.go_to_title();
                                 self.after_jump();
                             }
                             Err(e) => self.report(format!("screen reset: {e}")),
@@ -1227,24 +1216,6 @@ impl Session {
             self.wait = Wait::Message;
             self.set_auto_deadline();
         }
-    }
-
-    /// What opcode 0x00 does on the engine side, after the VM is reset.
-    fn reset_engine(&mut self) {
-        // Guess: a reset clears the layers, tasks and windows.
-        self.report("reset");
-        self.layers.clear();
-        self.tasks.clear();
-        self.windows = [false; 4];
-        if let Some(side) = &mut self.sound {
-            side.sound.stop_voices();
-            side.sound.stop_se();
-        }
-        if let Some(ui) = &mut self.ui {
-            ui.clear_message();
-            ui.clear_select();
-        }
-        self.events.push(Event::Reset);
     }
 
     /// Whether message text is still being shown glyph by glyph.
@@ -1662,6 +1633,8 @@ impl Session {
         }
         let kind = kind as u32;
         match kind {
+            // The screen effect keys: not a picture kind, nothing happens.
+            0xE0.. => {}
             0 => {
                 if let Some(p) = self.layers.find_name(name) {
                     self.free_slot(p);
@@ -1698,11 +1671,14 @@ impl Session {
                     self.report(format!("bustup name {name:?} is shorter than 4 characters"));
                     return;
                 }
-                let key: String = name.chars().take(4).collect();
-                let same =
-                    self.layers.slots.iter().position(|s| {
-                        s.kind == 3 && s.name.chars().take(4).collect::<String>() == key
-                    });
+                // One layer per character: the key is `bu` and the two
+                // digits of the character number.
+                let key = bustup_key(name);
+                let same = self
+                    .layers
+                    .slots
+                    .iter()
+                    .position(|s| s.kind == 3 && !s.is_free() && bustup_key(&s.name) == key);
                 let p = match same {
                     Some(p) => {
                         self.layers.slots[p].name = name.to_string();
@@ -2265,6 +2241,7 @@ impl Session {
             Fetched::Label(_) => {}
             Fetched::Reset => {
                 self.reset_engine();
+                self.go_to_title();
             }
             Fetched::Quit | Fetched::Close => {
                 self.quit = true;
@@ -2320,10 +2297,18 @@ impl Session {
                 let (a3, a4) = (self.vm.arg(3)?, self.vm.arg(4)?);
                 match name {
                     Some(n) => {
-                        if !matches!(kind, 2 | 0xE) && kind != map::KIND_BUTTON as i32 {
-                            self.report(format!("image_load_ex for kind {kind:#x}"));
-                        }
                         self.load_layer(kind, &n, a3, a4);
+                        // A character picture takes them as its position.
+                        if kind == 3 && n.chars().count() >= 4 {
+                            let key = bustup_key(&n);
+                            let at = self.layers.slots.iter().position(|s| {
+                                s.kind == 3 && !s.is_free() && bustup_key(&s.name) == key
+                            });
+                            if let Some(p) = at {
+                                let s = &mut self.layers.slots[p];
+                                (s.x, s.y) = (a3, a4);
+                            }
+                        }
                         // Picture layers of kind 2 take the two extra
                         // numbers as their position (Read for 2: the
                         // scripts of the games place strips and icons with
@@ -2508,6 +2493,9 @@ impl Session {
                 Some(cmd) => {
                     if cmd.trim().eq_ignore_ascii_case("custom map") {
                         self.custom_map();
+                        return Ok(());
+                    }
+                    if self.old_command(&cmd) {
                         return Ok(());
                     }
                     if self.open_named(&cmd) || self.percent_command(&cmd) {

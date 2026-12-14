@@ -115,6 +115,8 @@ In `define.bsa`: `museum_buex_layout`, `bgv_layout` (all games), `system_config_
 
 `scene_name.db` is an object of `"label name": "display name"` members, one per script label that starts a named scene (286 in 侵蝕, `L01_003`: `無敵の掌握能力`; keys end in `_EV` for some). The key is the whole label name, compared exactly. A save slot's caption `【name】より` comes from it ([saves.md](saves.md), [runtime.md](runtime.md#scene-caption)). `bsxx_format::layout::SceneNames` reads it. The cfg key `[main window] scene name db = scene_name` names it without the extension.
 
+<a id="chart-db"></a>`chart.db` (館; `[main window] chart db = chart`) is `{ page: [ ... ] }`. A page is `{ block: [...] line: [...] }`. A block is `{ id:0x0100NN00, pos:[x, y], label:"L00_001", property:{ "thumb": ... } }`: a scene of the script (`label`), its place on the page, and the pictures of its thumbnail (one name, or a list; a picture may carry `,x` after its name). A line is `{ id:0x0200NN00, source:{ id, pos }, destination:{ id, pos } }`: the `id` of an end is the block id with a connector number in the low byte. 館 has 8 pages, 222 blocks and 247 lines. `bsxx_format::chart::Chart` reads it. In a slot the chart state is the last item (current page, current id, a count and one flag byte per block and line); the runtime does not read or write it yet.
+
 `bgm_select` is `{ set: [ ["bgm07", "bgm13"] ... ] }`: one row per music room entry, one name per mode.
 
 ### Animation files

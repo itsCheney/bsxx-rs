@@ -9,6 +9,7 @@ use bsxx_format::script::Script;
 use bsxx_vm::Vm;
 
 mod dress;
+mod gaps;
 mod hide;
 mod map_phase;
 mod menu;

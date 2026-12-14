@@ -137,7 +137,7 @@ impl Session {
 
     /// Writes slot 0 with the picture of the screen as the phase will show
     /// it. Needs the save folder.
-    fn auto_save(&mut self) {
+    pub(super) fn auto_save(&mut self) {
         if self.options.save_dir.is_none() {
             return;
         }
@@ -190,8 +190,9 @@ impl Session {
                 entered |= !b.hover;
             }
             b.hover = hit;
+            // A frame the script set (2, the dim one) stays.
             let frame = u32::from(hit);
-            if s.frame != frame {
+            if s.frame < 2 && s.frame != frame {
                 s.frame = frame;
                 changed = true;
             }
@@ -250,9 +251,9 @@ impl Session {
                 self.report(format!("button object {name:?}: definition file"));
                 None
             }
-            (Some(v), _) => match v.trim().parse::<i32>() {
-                Ok(n) => Some(n),
-                Err(_) => {
+            (Some(v), _) => match parse_button_value(v) {
+                Some(vf) => Some(vf),
+                None => {
                     self.report(format!("button object {name:?}: value {v:?}"));
                     None
                 }
@@ -261,23 +262,23 @@ impl Session {
                 self.report(format!("button object {name:?} is not in bsxx.cfg"));
                 None
             }
-            (None, false) => Some(0),
+            (None, false) => Some((0, 2)),
         };
-        let Some(value) = value else {
+        let Some((value, frames)) = value else {
             let s = &mut self.layers.slots[pos];
             s.picture = None;
             s.state = State::Failed;
             return;
         };
-        let strip = split_strip(&pic);
+        let strip = split_strip(&pic, frames);
+        // Without a mask picture the whole cell is a hit.
         let mask = self
             .assets
             .hit_mask(&format!("{name}_hit"))
-            .or_else(|| strip.first().map(HitMask::from_part))
-            .unwrap_or(HitMask {
-                width: 0,
-                height: 0,
-                hit: Vec::new(),
+            .unwrap_or_else(|| HitMask {
+                width: strip.width,
+                height: strip.height,
+                hit: vec![true; strip.width as usize * strip.height as usize],
             });
         self.layers.slots[pos].picture = Some(Rc::new(strip));
         self.buttons.insert(
@@ -301,13 +302,26 @@ impl Session {
     }
 }
 
-/// A picture of one part cut into two frames, top and bottom, as two parts
+/// `value` or `value, n` of `[button object]`: the select value and the
+/// number of frames (2 when absent; 0 counts as 1).
+fn parse_button_value(v: &str) -> Option<(i32, u32)> {
+    let mut it = v.split(',');
+    let value = it.next()?.trim().parse::<i32>().ok()?;
+    let frames = match it.next() {
+        None => 2,
+        Some(n) => n.trim().parse::<u32>().ok()?.max(1),
+    };
+    it.next().is_none().then_some((value, frames))
+}
+
+/// A picture of one part cut into `frames` cells of equal height, as parts
 /// of the same place; a picture of several parts is kept.
-fn split_strip(p: &Picture) -> Picture {
+fn split_strip(p: &Picture, frames: u32) -> Picture {
     let [one] = p.parts.as_slice() else {
         return p.clone();
     };
-    let h = one.height / 2;
+    let n = frames.clamp(1, one.height.max(1));
+    let h = one.height / n;
     let row = one.width as usize * 4;
     let part = |k: usize| Part {
         height: h,
@@ -317,6 +331,21 @@ fn split_strip(p: &Picture) -> Picture {
     Picture {
         width: p.width,
         height: h,
-        parts: vec![part(0), part(1)],
+        parts: (0..n as usize).map(part).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_button_value as parse;
+
+    #[test]
+    fn button_values_parse() {
+        assert_eq!(parse("5"), Some((5, 2)));
+        assert_eq!(parse("11, 3"), Some((11, 3)));
+        assert_eq!(parse("-1,2"), Some((-1, 2)));
+        assert_eq!(parse("4, 0"), Some((4, 1)));
+        assert_eq!(parse("4, x"), None);
+        assert_eq!(parse("4, 2, 1"), None);
     }
 }
