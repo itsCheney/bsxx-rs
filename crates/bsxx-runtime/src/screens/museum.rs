@@ -3,9 +3,10 @@
 //! A frame with five mode buttons (BGM, background voices, CG, scenes,
 //! standing pictures) and a button back to the title; the mode's own page is
 //! drawn inside it. Which buttons work is a bit mask in the script's `@`
-//! variable that `mode state` of `[museum phase]` names. Only the CG mode is
-//! done here; the others show their picture and report that they are not
-//! done.
+//! variable that `mode state` of `[museum phase]` names.
+//!
+//! The CG mode is the gallery of `cg.rs`; the other modes are rooms
+//! ([`Room`]) of their own modules: `bgm`, `bgv`, `scene` and `bu`.
 
 use super::button::{self, Strip, SysSound};
 use super::cg::{inside, strip_entry, Gallery, GalleryHit, Placed, Viewer};
@@ -24,7 +25,11 @@ const MODE_SECTIONS: [&str; MODES] = [
     "museum phase - scene",
     "museum phase - bu",
 ];
+pub const MODE_BGM: usize = 0;
+pub const MODE_BGV: usize = 1;
 pub const MODE_CG: usize = 2;
+pub const MODE_SCENE: usize = 3;
+pub const MODE_BU: usize = 4;
 /// Hit ids of the original's tables: mode buttons from here, and the way
 /// back to the title.
 pub const HIT_MODE0: u8 = 0x6b;
@@ -37,6 +42,75 @@ const SELECTED: usize = 2;
 const LOCKED: usize = 3;
 
 const FADE_MS: u64 = 500;
+
+/// What the museum keeps between visits (the original keeps it in the
+/// museum object for the whole run; nothing of it is saved).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MuseumMemory {
+    /// The mode shown last.
+    pub mode: usize,
+    pub cg_page: usize,
+    pub scene_page: usize,
+    /// The scene switch: false plays at once, true adds to the playlist.
+    pub scene_add: bool,
+    /// The queued scenes, as positions in `scene.dat`.
+    pub playlist: Vec<usize>,
+    pub playlist_page: usize,
+    /// The BGM room's current track (0 based) and whether it plays.
+    pub track: Option<usize>,
+    pub playing: bool,
+}
+
+/// One mode's page, other than the CG gallery. A room draws inside the
+/// museum's frame and answers to hit ids of its own.
+pub trait Room {
+    /// The id of what is under a point.
+    fn hit(&self, x: i32, y: i32) -> Option<u32>;
+
+    /// A click on the thing with this id.
+    fn click(&mut self, ctx: &mut ScreenCtx, id: u32);
+
+    /// Whether the room covers the museum's own buttons (an overlay).
+    fn modal(&self) -> bool {
+        false
+    }
+
+    /// The pointer went down at a point; returns whether the room holds the
+    /// pointer from now on (a slider). Moves then come to [`Room::drag`].
+    fn press(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32) -> bool {
+        let _ = (ctx, x, y);
+        false
+    }
+
+    fn drag(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32) {
+        let _ = (ctx, x, y);
+    }
+
+    /// The wheel turned over a point; positive is up.
+    fn wheel(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32, delta: i32) {
+        let _ = (ctx, x, y, delta);
+    }
+
+    /// The way back (right click, Tab, Escape); true when the room used it
+    /// and the museum stays.
+    fn back(&mut self, ctx: &mut ScreenCtx) -> bool {
+        let _ = ctx;
+        false
+    }
+
+    /// Whether the room has been left (the museum then goes back to its
+    /// first mode).
+    fn finished(&self) -> bool {
+        false
+    }
+
+    /// The museum closes: stop what plays.
+    fn leave(&mut self, ctx: &mut ScreenCtx) {
+        let _ = ctx;
+    }
+
+    fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas, hover: Option<u32>);
+}
 
 /// The value of the script's `@` variable of this name (with or without the
 /// `@`); 0 when there is no such variable.
@@ -63,6 +137,8 @@ enum Hit {
     Mode(usize),
     Back,
     Gallery(GalleryHit),
+    /// Something of the current room.
+    Room(u32),
 }
 
 struct ModeButton {
@@ -86,14 +162,19 @@ pub struct Museum {
     mode: usize,
     looks: Vec<Option<ModeLook>>,
     gallery: Option<Gallery>,
+    room: Option<Box<dyn Room>>,
     hover: Option<Hit>,
     press: Option<Hit>,
+    /// A room holds the pointer (a slider is being dragged).
+    held: bool,
+    /// Where the pointer was last.
+    pointer: (i32, i32),
     opened_ms: u64,
 }
 
 impl Museum {
-    /// Opens the museum on the BGM mode (Read: the first mode). `None` when
-    /// the game has no `[museum phase]`.
+    /// Opens the museum on the mode it was left on (the BGM mode the first
+    /// time, Read). `None` when the game has no `[museum phase]`.
     pub fn open(ctx: &mut ScreenCtx) -> Option<Museum> {
         let cfg = ctx.cfg?;
         let sec = cfg.section("museum phase")?;
@@ -126,16 +207,25 @@ impl Museum {
             mode: 0,
             looks: (0..MODES).map(|_| None).collect(),
             gallery: None,
+            room: None,
             hover: None,
             press: None,
+            held: false,
+            pointer: (0, 0),
             opened_ms: ctx.now_ms,
         };
-        m.enter_mode(ctx, 0);
+        let last = ctx.options.museum.mode.min(MODES - 1);
+        let first = if m.unlocked(last) { last } else { 0 };
+        m.enter_mode(ctx, first);
         Some(m)
     }
 
     pub fn mode(&self) -> usize {
         self.mode
+    }
+
+    fn unlocked(&self, k: usize) -> bool {
+        matches!(self.buttons.get(k), Some(Some(b)) if mode_unlocked(self.state, b.bit))
     }
 
     /// The frame a mode button shows (Read): locked ones stay on frame 3.
@@ -156,6 +246,8 @@ impl Museum {
 
     fn enter_mode(&mut self, ctx: &mut ScreenCtx, k: usize) {
         self.mode = k;
+        ctx.options.museum.mode = k;
+        self.room = None;
         if self.looks[k].is_none() {
             let (w, h) = ctx.size;
             let base = ctx
@@ -165,16 +257,27 @@ impl Museum {
                 .and_then(|n| load_picture(ctx.assets, n, w, h));
             self.looks[k] = Some(ModeLook { base });
         }
-        if k == MODE_CG {
-            if self.gallery.is_none() {
-                self.gallery = Gallery::open(ctx);
+        match k {
+            MODE_CG => {
+                if self.gallery.is_none() {
+                    self.gallery = Gallery::open(ctx);
+                }
             }
-        } else {
-            ctx.report(format!("museum: {} mode", MODE_NAMES[k]));
+            MODE_BGM => self.room = super::bgm::BgmRoom::open(ctx).map(|r| Box::new(r) as _),
+            MODE_BGV => self.room = super::bgv::BgvRoom::open(ctx).map(|r| Box::new(r) as _),
+            MODE_SCENE => self.room = scene_room(ctx),
+            _ => self.room = super::bu::BuRoom::open(ctx).map(|r| Box::new(r) as _),
         }
     }
 
+    fn modal(&self) -> bool {
+        self.room.as_ref().is_some_and(|r| r.modal())
+    }
+
     fn hit_at(&self, x: i32, y: i32) -> Option<Hit> {
+        if self.modal() {
+            return self.room.as_ref()?.hit(x, y).map(Hit::Room);
+        }
         for (k, b) in self.buttons.iter().enumerate() {
             if let Some(b) = b {
                 if inside(x, y, b.x, b.y, b.strip.width, b.strip.height) {
@@ -190,26 +293,47 @@ impl Museum {
         if self.mode == MODE_CG {
             return self.gallery.as_ref()?.hit(x, y).map(Hit::Gallery);
         }
-        None
+        self.room.as_ref()?.hit(x, y).map(Hit::Room)
+    }
+
+    /// A room that was left (the bu editor's way back) hands the page to
+    /// the first mode (Read).
+    fn check_finished(&mut self, ctx: &mut ScreenCtx) {
+        if self.room.as_ref().is_some_and(|r| r.finished()) {
+            self.enter_mode(ctx, MODE_BGM);
+        }
+    }
+
+    /// Leaves the museum for what is below it.
+    fn leave(&mut self, ctx: &mut ScreenCtx) {
+        if let Some(r) = &mut self.room {
+            r.leave(ctx);
+        }
+        ctx.close(ScreenResult::Resume);
     }
 
     fn fire(&mut self, ctx: &mut ScreenCtx, hit: Hit) {
         match hit {
             Hit::Back => {
                 button::play(ctx, SysSound::Done);
-                ctx.close(ScreenResult::Resume);
+                self.leave(ctx);
             }
             Hit::Mode(k) => {
-                let unlocked =
-                    matches!(&self.buttons[k], Some(b) if mode_unlocked(self.state, b.bit));
-                if unlocked && k != self.mode {
+                if self.unlocked(k) && k != self.mode {
                     button::play(ctx, SysSound::Done);
                     self.enter_mode(ctx, k);
                 }
             }
+            Hit::Room(id) => {
+                if let Some(r) = &mut self.room {
+                    r.click(ctx, id);
+                }
+                self.check_finished(ctx);
+            }
             Hit::Gallery(GalleryHit::Page(i)) => {
                 if let Some(g) = &mut self.gallery {
                     g.set_page(ctx, i);
+                    ctx.options.museum.cg_page = g.page;
                 }
             }
             Hit::Gallery(GalleryHit::Thumb(slot)) => {
@@ -224,10 +348,28 @@ impl Museum {
         }
     }
 
-    fn paint(&self, canvas: &mut Canvas) {
+    fn paint_buttons(&self, canvas: &mut Canvas) {
+        for (k, b) in self.buttons.iter().enumerate() {
+            if let Some(b) = b {
+                let hover = self.hover == Some(Hit::Mode(k));
+                b.strip
+                    .draw(canvas, b.x, b.y, self.button_frame(k, hover), 255);
+            }
+        }
+        if let Some(b) = &self.back {
+            let frame = usize::from(self.hover == Some(Hit::Back));
+            b.item.draw(canvas, b.x, b.y, frame, 255);
+        }
+    }
+
+    fn paint(&self, ctx: &DrawCtx, canvas: &mut Canvas) {
         if let Some(b) = &self.base {
             blit(canvas, b, 0, 0, 255);
         }
+        let room_hover = match self.hover {
+            Some(Hit::Room(id)) => Some(id),
+            _ => None,
+        };
         if self.mode == MODE_CG {
             if let Some(g) = &self.gallery {
                 g.draw(
@@ -243,18 +385,24 @@ impl Museum {
                 blit(canvas, b, 0, 0, 255);
             }
         }
-        for (k, b) in self.buttons.iter().enumerate() {
-            if let Some(b) = b {
-                let hover = self.hover == Some(Hit::Mode(k));
-                b.strip
-                    .draw(canvas, b.x, b.y, self.button_frame(k, hover), 255);
+        let modal = self.modal();
+        if !modal {
+            if let Some(r) = &self.room {
+                r.draw(ctx, canvas, room_hover);
             }
         }
-        if let Some(b) = &self.back {
-            let frame = usize::from(self.hover == Some(Hit::Back));
-            b.item.draw(canvas, b.x, b.y, frame, 255);
+        self.paint_buttons(canvas);
+        if modal {
+            if let Some(r) = &self.room {
+                r.draw(ctx, canvas, room_hover);
+            }
         }
     }
+}
+
+/// The scene mode's room, if the game has the data for it.
+fn scene_room(ctx: &mut ScreenCtx) -> Option<Box<dyn Room>> {
+    super::scene::SceneGallery::open(ctx).map(|r| Box::new(r) as _)
 }
 
 impl Screen for Museum {
@@ -269,6 +417,12 @@ impl Screen for Museum {
     fn input(&mut self, ctx: &mut ScreenCtx, ev: Input) {
         match ev {
             Input::Move(x, y) => {
+                self.pointer = (x, y);
+                if self.held {
+                    if let Some(r) = &mut self.room {
+                        r.drag(ctx, x, y);
+                    }
+                }
                 let at = self.hit_at(x, y);
                 if at != self.hover && at.is_some() {
                     button::play(ctx, SysSound::Check);
@@ -276,11 +430,16 @@ impl Screen for Museum {
                 self.hover = at;
             }
             Input::Down(x, y) => {
+                self.pointer = (x, y);
                 self.hover = self.hit_at(x, y);
                 self.press = self.hover;
+                if let Some(r) = &mut self.room {
+                    self.held = r.press(ctx, x, y);
+                }
             }
             Input::Up(x, y) => {
                 self.hover = self.hit_at(x, y);
+                self.held = false;
                 let down = self.press.take();
                 if let (Some(d), Some(h)) = (down, self.hover) {
                     if d == h {
@@ -288,8 +447,20 @@ impl Screen for Museum {
                     }
                 }
             }
+            Input::Wheel(d) => {
+                // Guess: the wheel goes to the room under the pointer, which
+                // is the last one the pointer was at.
+                let (x, y) = self.pointer;
+                if let Some(r) = &mut self.room {
+                    r.wheel(ctx, x, y, d);
+                }
+            }
             Input::RightDown(..) | Input::Key(KeyCode::Tab) | Input::Key(KeyCode::Escape) => {
-                ctx.close(ScreenResult::Resume);
+                if self.room.as_mut().is_some_and(|r| r.back(ctx)) {
+                    self.check_finished(ctx);
+                    return;
+                }
+                self.leave(ctx);
             }
             _ => {}
         }
@@ -298,20 +469,19 @@ impl Screen for Museum {
     fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas) {
         let elapsed = ctx.now_ms.saturating_sub(self.opened_ms);
         if elapsed >= FADE_MS {
-            self.paint(canvas);
+            self.paint(ctx, canvas);
             return;
         }
         // Cross-fade from what is under the museum.
         let mut shown = canvas.clone();
-        self.paint(&mut shown);
+        self.paint(ctx, &mut shown);
         let t = (elapsed * 255 / FADE_MS) as u32;
         for (d, s) in canvas.rgba.iter_mut().zip(&shown.rgba) {
             *d = ((*d as u32 * (255 - t) + *s as u32 * t + 127) / 255) as u8;
         }
     }
 
-    /// The buttons: the five modes, the way back, then in the CG mode the
-    /// six page tabs and the thumbnails.
+    /// The buttons: the five modes, then the way back.
     fn buttons(&self) -> Vec<(i32, i32)> {
         let mut out: Vec<(i32, i32)> = self
             .buttons

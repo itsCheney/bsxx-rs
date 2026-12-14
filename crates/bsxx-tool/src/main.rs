@@ -50,7 +50,8 @@ usage: bsxx-tool <command> ...
                                      --trace writes the calls as a trace
   snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
        [--until map] [--mouse X,Y] [--click X,Y] [--title N] [--museum N]
-       [--wheel N] [--font file] [--wav out.wav] -o out.png
+       [--museum-click X,Y] [--museum-mouse X,Y] [--wheel N]
+       [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
@@ -1044,6 +1045,8 @@ fn snap(a: &[&str]) -> Res {
     let (mut wav, mut load) = (None, None);
     let mut title_button = None::<usize>;
     let mut museum_button = None::<usize>;
+    let mut museum_clicks: Vec<(i32, i32)> = Vec::new();
+    let mut museum_mouse = None::<(i32, i32)>;
     let mut wheel = 0i32;
     let mut until_map = false;
     let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
@@ -1062,6 +1065,16 @@ fn snap(a: &[&str]) -> Res {
             "--load" => load = Some(value()?),
             "--title" => title_button = Some(value()?.parse()?),
             "--museum" => museum_button = Some(value()?.parse()?),
+            "--museum-click" | "--museum-mouse" => {
+                let v = value()?;
+                let (x, y) = v.split_once(',').ok_or(format!("{arg} is X,Y"))?;
+                let p = (x.trim().parse()?, y.trim().parse()?);
+                if arg == "--museum-mouse" {
+                    museum_mouse = Some(p);
+                } else {
+                    museum_clicks.push(p);
+                }
+            }
             "--wheel" => wheel = value()?.parse()?,
             "--open" => open = Some(value()?),
             "--until" => match value()? {
@@ -1236,6 +1249,16 @@ fn snap(a: &[&str]) -> Res {
                 s.input(bsxx_runtime::screens::Input::Move(x, y));
                 s.input(bsxx_runtime::screens::Input::Down(x, y));
                 s.input(bsxx_runtime::screens::Input::Up(x, y));
+                // Then the clicks inside the museum, in order, and the
+                // pointer's last place.
+                for (x, y) in std::mem::take(&mut museum_clicks) {
+                    s.input(bsxx_runtime::screens::Input::Move(x, y));
+                    s.input(bsxx_runtime::screens::Input::Down(x, y));
+                    s.input(bsxx_runtime::screens::Input::Up(x, y));
+                }
+                if let Some((x, y)) = museum_mouse.take() {
+                    s.input(bsxx_runtime::screens::Input::Move(x, y));
+                }
             }
             Stop::Message | Stop::Forever | Stop::Screen => {
                 s.click();

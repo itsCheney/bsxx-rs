@@ -103,6 +103,19 @@ impl Asm {
         self
     }
 
+    /// Opcode 0x36, which carries its number in the code: a negative number
+    /// ends a replay, a positive one is a string of the constant table.
+    fn scene_mark(&mut self, v: i32) -> &mut Asm {
+        self.code.push(0x36);
+        self.code.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+
+    fn scene_mark_name(&mut self, name: &str) -> &mut Asm {
+        let i = self.string(name);
+        self.scene_mark(i)
+    }
+
     pub(crate) fn build(&self) -> Script {
         let mut out = vec![0u8; 0xA8];
         out[..16].copy_from_slice(b"BSXScript 3.3\0\0\0");
@@ -3187,5 +3200,96 @@ mod canvas_tests {
         };
         let p = Picture::from_frames(f);
         assert_eq!((p.width, p.height), (5, 6));
+    }
+}
+
+// ---- the museum's scene replay ----
+
+mod replay {
+    use super::*;
+    use crate::screens::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
+
+    /// A screen that asks for a replay at the first click and is otherwise
+    /// blank; another one stands for the title below it.
+    struct Starter(&'static str, Vec<&'static str>);
+
+    impl Screen for Starter {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn frame(&mut self, _: &mut ScreenCtx) -> ScreenStep {
+            ScreenStep::Continue
+        }
+        fn input(&mut self, ctx: &mut ScreenCtx, ev: Input) {
+            if matches!(ev, Input::Up(..)) && !self.1.is_empty() {
+                ctx.close(ScreenResult::Replay(
+                    self.1.iter().map(|s| s.to_string()).collect(),
+                ));
+            }
+        }
+        fn draw(&self, _: &DrawCtx, _: &mut Canvas) {}
+    }
+
+    fn scenes() -> Session {
+        let mut a = Asm::new();
+        a.message("boot text");
+        a.quit();
+        a.label("SC1");
+        a.message("first");
+        a.scene_mark_name("SC1");
+        a.scene_mark(-1);
+        a.label("SC2");
+        a.message("second");
+        a.scene_mark(-1);
+        session(&a, MemAssets::new())
+    }
+
+    #[test]
+    fn scenes_run_one_after_the_other_and_the_screens_come_back() {
+        let mut s = scenes();
+        s.open_screen(Box::new(Starter("title", vec![])));
+        s.open_screen(Box::new(Starter("museum", vec!["SC1", "SC2"])));
+        s.input(Input::Down(1, 1));
+        s.input(Input::Up(1, 1));
+        // The screens are put aside while the script runs.
+        assert!(!s.screen_open());
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+        assert!(matches!(s.message.as_ref(), Some((_, t)) if t == "first"));
+        s.click();
+        // The mark of the first scene is kept by name, and its end starts
+        // the second.
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+        assert_eq!(s.options.scene_seen_names, ["SC1"]);
+        assert!(matches!(s.message.as_ref(), Some((_, t)) if t == "second"));
+        s.click();
+        // The end of the last one gives the screens back (the game has no
+        // museum settings here, so only the title is left).
+        s.run_until_blocked(100).unwrap();
+        assert_eq!(s.screen_names(), ["title"]);
+        assert!(s.message.is_none());
+    }
+
+    #[test]
+    fn a_right_click_leaves_a_replay() {
+        let mut s = scenes();
+        s.open_screen(Box::new(Starter("museum", vec!["SC2", "SC1"])));
+        s.input(Input::Up(0, 0));
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+        s.input(Input::RightDown(0, 0));
+        assert_eq!(s.screen_names(), Vec::<String>::new());
+        // Nothing is left to run: the VM stands at the quit of the second
+        // scene's end, and a right click without a replay does nothing.
+        s.input(Input::RightDown(0, 0));
+        assert!(!s.screen_open());
+    }
+
+    #[test]
+    fn a_missing_label_is_reported_and_skipped() {
+        let mut s = scenes();
+        s.open_screen(Box::new(Starter("title", vec![])));
+        s.open_screen(Box::new(Starter("museum", vec!["nowhere", "SC2"])));
+        s.input(Input::Up(0, 0));
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+        assert!(matches!(s.message.as_ref(), Some((_, t)) if t == "second"));
     }
 }

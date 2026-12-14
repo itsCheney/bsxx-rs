@@ -338,6 +338,21 @@ pub fn strip_entry(ctx: &mut ScreenCtx, sec: &Section, key: &str) -> Option<Plac
     })
 }
 
+/// A picture from a brace-file node holding `name`, `max_state` (the frame
+/// count) and `pos`.
+pub fn layout_strip(ctx: &mut ScreenCtx, v: &bsxx_format::layout::Value) -> Option<Placed<Strip>> {
+    let name = v.get("name")?.as_str()?;
+    let (x, y) = v.get("pos")?.as_point()?;
+    let frames = v.get("max_state").and_then(|f| f.as_i64()).unwrap_or(1) as usize;
+    let (w, h) = ctx.size;
+    let pic = load_picture(ctx.assets, name, w, h)?;
+    Some(Placed {
+        item: Strip::split(&pic, frames.max(1))?,
+        x: x as i32,
+        y: y as i32,
+    })
+}
+
 // ---- the viewer ----
 
 /// A place in the gallery: page, CG, variant.

@@ -136,6 +136,12 @@ pub struct Options {
     pub cg_seen: Vec<u8>,
     /// Names the script marked as seen (opcode 0x25) in this run.
     pub cg_seen_names: Vec<String>,
+    /// The scene seen flags of the common file (one byte per line of
+    /// `scene.dat`) and the scenes the script marked in this run.
+    pub scene_seen: Vec<u8>,
+    pub scene_seen_names: Vec<String>,
+    /// What the museum remembers between visits.
+    pub museum: crate::screens::museum::MuseumMemory,
 }
 
 impl Options {
@@ -167,6 +173,9 @@ impl Options {
             save_time: None,
             cg_seen: Vec::new(),
             cg_seen_names: Vec::new(),
+            scene_seen: Vec::new(),
+            scene_seen_names: Vec::new(),
+            museum: Default::default(),
         }
     }
 }
@@ -354,6 +363,8 @@ pub struct Session {
     game_cfg: Option<bsxx_format::cfg::Config>,
     /// Open screens, the top one last.
     screens: Vec<Box<dyn Screen>>,
+    /// A scene replay of the museum that is running.
+    replay: Option<Replay>,
     /// What a loaded save held that the runtime has no state for.
     pub(crate) saves: crate::saves::SaveRest,
     /// The custom map phase, while it runs.
@@ -362,6 +373,15 @@ pub struct Session {
     buttons: BTreeMap<u64, map::Button>,
     /// The pointer in screen pixels, -1 when unknown.
     pointer: (i32, i32),
+}
+
+/// A scene replay: the script runs from the label of a scene while the
+/// screens that were open are put aside.
+struct Replay {
+    /// Labels of the scenes still to play after this one.
+    queue: std::collections::VecDeque<String>,
+    /// The screens under the museum (the title, if the museum came from it).
+    below: Vec<Box<dyn Screen>>,
 }
 
 /// The optional sound side: the sound state, and what it mixed so far.
@@ -437,6 +457,7 @@ impl Session {
             sound: None,
             game_cfg,
             screens: Vec::new(),
+            replay: None,
             saves: Default::default(),
             map: None,
             buttons: BTreeMap::new(),
@@ -740,6 +761,7 @@ impl Session {
     /// Opens the screen of a named command (`open load`) if the engine has
     /// one; returns whether it did.
     pub fn open_named(&mut self, cmd: &str) -> bool {
+        self.sync_museum_flags();
         let (opened, notes) = {
             let mut ctx = self.screen_ctx();
             let r = crate::screens::open_for(cmd, &mut ctx);
@@ -804,6 +826,19 @@ impl Session {
     pub fn input(&mut self, ev: Input) {
         if self.screens.is_empty() {
             self.map_input(ev);
+            // During a scene replay the way back is a right click, Tab or
+            // Escape (Read).
+            if self.replay.is_some()
+                && matches!(
+                    ev,
+                    Input::RightDown(..)
+                        | Input::Key(crate::screens::KeyCode::Tab)
+                        | Input::Key(crate::screens::KeyCode::Escape)
+                )
+            {
+                self.end_replay();
+                return;
+            }
             let up = matches!(ev, Input::Wheel(d) if d > 0)
                 || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
             if up && matches!(self.wait, Wait::Message | Wait::Select) {
@@ -811,11 +846,11 @@ impl Session {
             }
             return;
         }
-        // The museum reads the CG flags of the common file when a click
+        // The museum reads the seen flags of the common file when a click
         // may open the gallery or a picture.
         if matches!(ev, Input::Up(..)) && self.screens.last().is_some_and(|s| s.name() == "museum")
         {
-            self.options.cg_seen = self.save_common().cg_seen;
+            self.sync_museum_flags();
         }
         if let Some(step) = self.with_top(|sc, ctx| {
             sc.input(ctx, ev);
@@ -823,6 +858,118 @@ impl Session {
         }) {
             self.apply_step(step);
         }
+    }
+
+    /// Hands the CG and scene seen flags of the common file to the options,
+    /// where the museum reads them.
+    fn sync_museum_flags(&mut self) {
+        let c = self.save_common();
+        self.options.cg_seen = c.cg_seen;
+        self.options.scene_seen = c.scene_seen;
+    }
+
+    /// Starts the scenes of the museum: the screens are put aside, the VM
+    /// starts over at the label of the first scene and the script runs.
+    fn start_replay(&mut self, labels: Vec<String>) {
+        let below = std::mem::take(&mut self.screens);
+        self.replay = Some(Replay {
+            queue: labels.into(),
+            below,
+        });
+        self.next_replay();
+    }
+
+    /// Starts the next queued scene, or ends the replay when none is left.
+    fn next_replay(&mut self) {
+        let Some(label) = self.replay.as_mut().and_then(|r| r.queue.pop_front()) else {
+            self.end_replay();
+            return;
+        };
+        // Per-run state starts over: the `#` variables, the stack and the
+        // log; the `@` variables stay (Read).
+        let done = self.vm.reset().and_then(|()| self.vm.jump_to_label(&label));
+        if let Err(e) = done {
+            self.report(format!("scene replay: {e}"));
+            self.next_replay();
+            return;
+        }
+        self.clear_scene();
+        self.windows = [false; 4];
+        if let Some(side) = &mut self.sound {
+            side.sound.reset();
+        }
+        self.after_jump();
+    }
+
+    /// Back to the museum: the sound stops, the scene is cleared and the
+    /// museum opens again on the page it was left on.
+    fn end_replay(&mut self) {
+        let Some(r) = self.replay.take() else { return };
+        self.clear_scene();
+        self.windows = [false; 4];
+        if let Some(side) = &mut self.sound {
+            side.sound.reset();
+        }
+        self.screens = r.below;
+        self.open_named("open museum");
+    }
+
+    /// What `get cg NAME` and `get scene NAME` of a named command do: the
+    /// share of unlocked pictures or scenes, in percent, goes into the
+    /// variable. Guess: the command is `get <what> <variable>`.
+    fn percent_command(&mut self, cmd: &str) -> bool {
+        let words: Vec<&str> = cmd.split_whitespace().collect();
+        let [get, what, var] = words[..] else {
+            return false;
+        };
+        if !get.eq_ignore_ascii_case("get") {
+            return false;
+        }
+        self.sync_museum_flags();
+        let value = match what.to_lowercase().as_str() {
+            "cg" => self
+                .assets
+                .file("cg.dat")
+                .and_then(|b| bsxx_format::cgdat::CgDat::parse(&b).ok())
+                .map(|d| {
+                    let seen = crate::screens::cg::merged_seen(
+                        &d,
+                        &self.options.cg_seen,
+                        &self.options.cg_seen_names,
+                    );
+                    d.percent(&seen)
+                }),
+            "scene" => self
+                .assets
+                .file("scene.dat")
+                .and_then(|b| bsxx_format::scenedat::SceneDat::parse(&b).ok())
+                .map(|d| {
+                    let seen = crate::screens::scene::merged_seen(
+                        &d,
+                        &self.options.scene_seen,
+                        &self.options.scene_seen_names,
+                    );
+                    d.percent(&seen)
+                }),
+            _ => return false,
+        };
+        let want = var.trim_start_matches(['#', '@']);
+        let sc = self.vm.script();
+        let find = |table: usize| {
+            (0..sc.string_count(table)).find(|&i| {
+                sc.string(table, i)
+                    .is_ok_and(|n| n.trim_start_matches(['#', '@']) == want)
+            })
+        };
+        let value = value.unwrap_or(0) as i32;
+        if let Some(i) = find(bsxx_format::script::VARIABLE_TABLE) {
+            self.vm.variables[i] = value;
+        } else if let Some(i) = find(bsxx_format::script::GLOBAL_TABLE) {
+            self.vm.globals[i] = value;
+        } else {
+            self.report(format!("get {what}: no variable {var:?}"));
+        }
+        true
     }
 
     /// Takes the top screen off the stack, runs `f` on it with a context,
@@ -874,6 +1021,7 @@ impl Session {
                 match r {
                     ScreenResult::Resume => {}
                     ScreenResult::Open(n) => self.push_screen(n),
+                    ScreenResult::Replay(labels) => self.start_replay(labels),
                     ScreenResult::JumpLabel(name) => {
                         self.screens.clear();
                         if let Err(e) = self.vm.jump_to_label(&name) {
@@ -2231,6 +2379,17 @@ impl Session {
                     .get(..4)
                     .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                     .unwrap_or(0);
+                if n < 0 {
+                    // The end of a replayed scene: the next one, or back
+                    // to the museum (Read).
+                    if self.replay.is_some() {
+                        self.next_replay();
+                    }
+                } else if let Some(name) = self.vm.string(n) {
+                    if !self.options.scene_seen_names.contains(&name) {
+                        self.options.scene_seen_names.push(name);
+                    }
+                }
                 self.events.push(Event::SceneMark(n));
             }
             0x37 => match self.arg_text(1)? {
@@ -2239,7 +2398,7 @@ impl Session {
                         self.custom_map();
                         return Ok(());
                     }
-                    if self.open_named(&cmd) {
+                    if self.open_named(&cmd) || self.percent_command(&cmd) {
                         return Ok(());
                     }
                     let handled = match self.host.as_mut() {

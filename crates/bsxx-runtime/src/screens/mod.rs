@@ -8,6 +8,9 @@
 //! the registry of named commands.
 
 pub mod backlog;
+pub mod bgm;
+pub mod bgv;
+pub mod bu;
 pub mod button;
 pub mod cg;
 pub mod config;
@@ -15,6 +18,7 @@ pub mod dialog;
 pub mod draw;
 pub mod museum;
 pub mod saveload;
+pub mod scene;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod title;
@@ -83,6 +87,10 @@ pub enum ScreenResult {
     Quit,
     /// Replace this screen with another one at the same place of the stack.
     Open(Box<dyn Screen>),
+    /// Put the screens aside and run the script from these labels one after
+    /// the other (the museum's scene replay). When the last one ends, the
+    /// museum opens again.
+    Replay(Vec<String>),
 }
 
 /// What a screen may use while it runs.

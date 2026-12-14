@@ -171,3 +171,9 @@ How these fit together is in [../sound.md](../sound.md).
 | Scene name db: system initialiser that reads the key, loader, lookup | 0x44D6E0, 0x481BF0, 0x481DF0 |
 | Label mark opcode sets the current label; label call and return | 0x44A120; 0x44BDC0, 0x44B2C0 |
 | Text draw at an anchor with alignment, font creation | 0x446280, 0x443040 |
+| Scene list: seen write and read, percent | 0x486450, 0x486530, vtable slot 0x38 |
+| Scene replay: start next queued scene, enqueue or play, end of replay (opcode 0x36 negative), return from replay | 0x4C63C0, 0x4C6990, 0x40DF30, 0x413F50 |
+| Scene playlist overlay: open, draw, click, step | 0x4C7C60, 0x4C7D30, 0x4C8290, 0x4C8AC0 |
+| BGM room: select track, set volume | 0x4C5960, 0x4C5B00 |
+| bgv layout object: init, hover, draw, click | 0x49B990, 0x49C780, 0x49D390, 0x49D900 |
+| bu editor: start, exit, wheel; strip percent | 0x4A15B0, 0x4A2660, 0x4A2810, 0x44F0A0 |
