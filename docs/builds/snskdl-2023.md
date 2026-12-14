@@ -198,6 +198,8 @@ How these fit together is in [../sound.md](../sound.md).
 | bu editor: start, exit, wheel; strip percent | 0x4A15B0, 0x4A2660, 0x4A2810, 0x44F0A0 |
 | bu editor: switch sub screen (0 voice setting, 1 background, 2 characters, 3 message, 4 data store), click dispatch by sub screen | 0x4A2DB0, 0x4A2660 |
 | bu editor sub screens: background select load, characters load, message edit load, data store load | 0x4A4C00, 0x4A74F0, 0x4AA720, 0x4AD7D0 |
+| bu data store: click, draw, thumbnail read, store (write a slot file), load (wrapper), state read, text records (read, write), image output | 0x4AE6D0, 0x4AE430, 0x4AEA30, 0x4B0070, 0x4AEC20, 0x4AF000, 0x4AFEC0, 0x4B0780, 0x4B08D0 |
+| Dress state of the system object: write, read (the last part of a data store file and of a slot) | 0x450830, 0x450A60 |
 | Dress screen: vtable, init, hover, click and close, load buttons, load costume records, preview, leave a character | 0x577A94, 0x4E77D0, 0x4E79B0, 0x4E7C30, 0x4E7D10, 0x4E8280, 0x4E8BE0, 0x4EB330 |
 | Core openers: config, status, backlog, free sight, dress | 0x40D230, 0x40D2F0, 0x40D3A0, 0x40D3F0, 0x40D650 |
 | Open a screen by mode (button or key), scripted open, result dispatcher | 0x412640, 0x412870, 0x4129F0 |

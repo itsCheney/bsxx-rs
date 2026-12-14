@@ -2,6 +2,7 @@
 //!
 //! - [`bsa`]: `BSAr` resource archives, a tree of folders and files.
 //! - [`bsg`]: `BSS-Graphics` images and `BSS-Composition` containers.
+//! - [`budata`]: `buex_ds%02d.dat`, a stored arrangement of the museum's bu mode.
 //! - [`cgdat`]: `cg.dat`, the CG list of the gallery.
 //! - [`chart`]: `chart.db`, the scene chart of 館.
 //! - [`scenedat`]: `scene.dat`, the scene list of the museum.
@@ -18,6 +19,7 @@
 pub mod anime;
 pub mod bsa;
 pub mod bsg;
+pub mod budata;
 mod bytes;
 pub mod cfg;
 pub mod cgdat;

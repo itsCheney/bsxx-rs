@@ -11,6 +11,7 @@ pub mod backlog;
 pub mod bgm;
 pub mod bgv;
 pub mod bu;
+pub mod bu_store;
 pub mod button;
 pub mod cg;
 pub mod config;

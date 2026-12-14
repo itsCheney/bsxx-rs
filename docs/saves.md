@@ -18,7 +18,7 @@ The game creates `save\` at start-up. If that fails, it tells the player that no
 | --- | --- |
 | `save\common.dat` | Shared state. One file. |
 | `save\no%03d` | One slot per file, no extension. Thumbnail and text are inside. |
-| `save\buex_ds%02d.dat` | Raw pixels of an extra drawing surface, width x height x 4 bytes. Not decoded. |
+| `save\buex_ds%02d.dat` | One stored arrangement of the museum's bu mode (the data store screen). See [below](#data-store-files). |
 
 Slot numbers (Files): the manual slot n is the file `no%03d` with n starting at 1, so `no001` is the first slot on the data screen. The quick save is `no-01` (slot -1). The auto save is slot 0 (`no000`, the top-left cell of the data screen). The game writes it every time the custom map phase begins; the runtime does the same. Files: 侵蝕 wrote `no000` on entering the first day map, and a manual save on the map (`no005`) holds UI mode 9 and the map's button objects (kind 0xA0, two-frame icons with their positions), which the reader decodes like any other layer. Files are rewritten in place, with no backup. (Read)
 
@@ -253,3 +253,22 @@ The game folder ships a `bsxx.ini`, and the game loads it from the data folder a
 2. The registry title, such as `侵蝕　DL版`.
 3. The hero's given name, then the family name. They are what the message macros `\B` and `\A` stand for (Read; see [runtime.md](runtime.md#windows-and-text)).
 4. Bytes `01 03 01 00`, then u16 2000 and u16 0. What they mean is not known.
+
+## Data store files
+
+`save\buex_ds00.dat` to `buex_ds35.dat`: one file for each cell of the data store grid in the museum's bu mode (36 cells, the number of `thumb_pos` entries in `museum_buex_layout`). A cell is empty when its file is missing or does not read. There is no hash and no length field. (Read from the code; no real file has been seen, so the thumbnail size and the meaning of most words are not checked on files.)
+
+The file is the editor's state in a fixed order, and `bsxx_format::budata` reads and writes it byte for byte:
+
+| Part | Content |
+| --- | --- |
+| thumbnail | width x height x 4 bytes, the same size as a slot thumbnail (Guess: the engine takes it from the same two fields, which was not followed to the config) |
+| backdrop | 4 bytes: a flag (1 for a gallery CG), then page, index and variant; for a plain picture the page and the place in the page (Read for the four bytes, Guess for their meaning) |
+| `--order--` | `u32 n`, then n character entries: 3 words, `u32 m`, m words (the switches of the character; the editor checks there are at least six) |
+| `--mesgwnd--` | one word, then two text records |
+| `--freemsg--` | `u32 n`, then n free messages: 2 words, 16 bytes, 2 words, a text record |
+| `--buinfo--` | the option word of the system object, the three dress counters, `u32 g`, then g tables of `u32 n` and n stage bytes (the same form as the dress part of a slot) |
+
+The section names are plain ASCII with no terminator. A text record is seven words, then `u32 n` and n strings, each a `u32` length in UTF-16 units and the units. The file ends with the last table.
+
+What the runtime does with it: the room writes the thumbnail of the stage, the backdrop bytes, one character entry for each of the five characters with the head words (character number, shown flag, 0; Guess) and six zero switches, empty message parts, a zero option word, and the live dress counters and stage bytes. Loading a slot takes the backdrop, the shown flags and the dress state back. The message parts are not modelled, so a file from the game keeps its message text only as far as the reader holds it.
