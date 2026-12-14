@@ -205,6 +205,16 @@ impl Bitmap {
         }
     }
 
+    /// Tints with an `0xAARRGGBB` colour: the colour of every pixel is
+    /// multiplied by it and the alpha by its alpha byte over 256.
+    pub fn tint_argb(&mut self, argb: u32) {
+        let a = argb >> 24;
+        self.tint([(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]);
+        for p in self.rgba.chunks_exact_mut(4) {
+            p[3] = (p[3] as u32 * a >> 8) as u8;
+        }
+    }
+
     /// Multiplies the colour of every pixel by `tint`; alpha is kept.
     pub fn tint(&mut self, tint: [u8; 3]) {
         for p in self.rgba.chunks_exact_mut(4) {
@@ -283,23 +293,21 @@ impl Fonts {
     fn pick(&self, ch: char) -> Option<(&FontVec, char)> {
         let c = ch as u32;
         let eudc = self.eudc.as_ref();
+        // The private-use codes are drawn with the font file the cfg names
+        // (Read; one font context for all builds checked). 0xE040 to 0xE0FF
+        // are looked up 0x5000 higher, with no other try; 0xE000 to
+        // 0xE004 go through a table of five codes (hiragana a, i, u, e and
+        // none) when that font is set.
         if (0xE040..=0xE0FF).contains(&c) {
             let shifted = char::from_u32(c + 0x5000)?;
             let f = eudc?;
-            // Guess: if the file has no glyph at the shifted code point, the
-            // private-use code point itself is tried.
-            return if has(f, shifted) {
-                Some((f, shifted))
-            } else if has(f, ch) {
-                Some((f, ch))
-            } else {
-                None
-            };
+            return has(f, shifted).then_some((f, shifted));
         }
         if (0xE000..=0xE004).contains(&c) {
-            // Guess: the engine maps these through a table of its own; the
-            // code point is looked up in the file directly.
-            return eudc.filter(|f| has(f, ch)).map(|f| (f, ch));
+            const TABLE: [u32; 5] = [0x3042, 0x3044, 0x3046, 0x3048, 0];
+            let mapped = char::from_u32(TABLE[(c - 0xE000) as usize]).filter(|m| *m != '\0')?;
+            let f = eudc?;
+            return has(f, mapped).then_some((f, mapped));
         }
         if (0xE000..=0xF8FF).contains(&c) {
             return None;
@@ -612,6 +620,14 @@ mod tests {
         b.rgba = vec![255, 128, 0, 77];
         b.tint([255, 136, 34]);
         assert_eq!(b.pixel(0, 0), [255, 68, 0, 77]);
+    }
+
+    #[test]
+    fn tint_argb_scales_alpha_by_the_colour_alpha() {
+        let mut b = Bitmap::new(1, 1);
+        b.rgba = vec![255, 128, 0, 200];
+        b.tint_argb(0x80ff8822);
+        assert_eq!(b.pixel(0, 0), [255, 68, 0, 100]);
     }
 
     #[test]

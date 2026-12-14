@@ -30,19 +30,22 @@ impl Session {
     }
 
     /// The right button or Tab with no screen open. At a message or a
-    /// choice it hides the windows, or shows them when they are hidden
-    /// (Read). With auto or skip on it stops that instead (Guess: the
-    /// engine clears two mode bits here before it looks at the windows, and
-    /// takes them to be these). Returns whether the event was used.
+    /// choice or the map it hides the windows, or shows them when they are
+    /// hidden (Read). At a message it first clears skip, and when auto was
+    /// on it clears that too and stops there, with the windows left as they
+    /// are (Read); a choice and the map do not look at auto or skip.
+    /// Returns whether the event was used.
     pub(super) fn hide_toggle(&mut self) -> bool {
         if !self.hide_allowed() {
             return false;
         }
-        if self.auto || self.skip {
-            self.auto = false;
+        if self.wait == Wait::Message {
             self.skip = false;
-            self.auto_deadline = None;
-            return true;
+            if self.auto {
+                self.auto = false;
+                self.auto_deadline = None;
+                return true;
+            }
         }
         self.ui_hidden = !self.ui_hidden;
         true
@@ -64,9 +67,10 @@ impl Session {
     /// whether the key or button was taken. When the game names no layout
     /// file for it, or the file is not there, the engine opens nothing, but
     /// it has already stopped auto and skip and hidden the windows, so that
-    /// is what happens here: the next click shows them again (Read for the
-    /// order of steps; Guess that the screen is registered without a
-    /// layout).
+    /// is what happens here: the next click shows them again (Read: the
+    /// screen is registered at start whether or not its layout file exists,
+    /// and the open routine stops auto and skip, hides the windows and plays
+    /// `done` before the screen reads the layout).
     pub fn open_status(&mut self) -> bool {
         if !self.status_allowed() {
             return false;

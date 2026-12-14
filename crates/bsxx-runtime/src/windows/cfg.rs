@@ -125,11 +125,18 @@ pub struct InfoCfg {
     pub day_no: Option<StripAt>,
     pub day_unit: Option<StripAt>,
     pub day_sp: Option<StripAt>,
-    /// From this day on the special picture replaces digits and unit.
+    /// The week picture: one frame per week of the day count.
+    pub week_no: Option<StripAt>,
+    /// The weekday picture; with it the digits count weeks, not days.
+    pub week_day: Option<StripAt>,
+    /// Every day that is a multiple of this shows `day sp` alone (0 is
+    /// off).
     pub day_sp_border: i32,
     pub day_adjustment: i32,
-    /// Step from a digit to the next one on the left.
+    /// Step from a digit to the next one on the left (0 draws no digits).
     pub day_no_offset: i32,
+    /// The digits never show more than this (0 is no limit).
+    pub day_no_max: i32,
     /// The time values that show a picture (`time zone range`).
     pub time_range: (i32, i32),
     pub time_zone: Option<StripAt>,
@@ -223,9 +230,11 @@ fn load_font(sec: &Section) -> FontCfg {
         shadow: int(sec, "shadow").unwrap_or(0),
         fontface: text(sec, "fontface").unwrap_or_default(),
         eudcfontface: text(sec, "eudcfontface").unwrap_or_default(),
-        // Guess: the text is kept as typed, so a backslash and an `n` at its
-        // end are two characters of the set (the backslash is what matters:
-        // a line break written in a script may follow a full line).
+        // Read: the engine copies the characters as they are (a `$` and the
+        // next character become one private-use code), so a backslash and an
+        // `n` at the end of the line are two characters of the set (the
+        // backslash is what matters: a line break written in a script may
+        // follow a full line).
         prohibited: text(sec, "prohibited").unwrap_or_default(),
     }
 }
@@ -335,9 +344,12 @@ fn load_info(sec: &Section) -> InfoCfg {
         day_no: strip_at(sec, "day no"),
         day_unit: strip_at(sec, "day unit"),
         day_sp: strip_at(sec, "day sp"),
+        week_no: strip_at(sec, "week no"),
+        week_day: strip_at(sec, "week day"),
         day_sp_border: int(sec, "day sp border").unwrap_or(0),
         day_adjustment: int(sec, "day adjustment").unwrap_or(0),
         day_no_offset: int(sec, "day no offset").unwrap_or(0),
+        day_no_max: int(sec, "day no max").unwrap_or(0),
         time_range: (
             range.first().copied().unwrap_or(0),
             range.get(1).copied().unwrap_or(0),

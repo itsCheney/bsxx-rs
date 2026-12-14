@@ -95,7 +95,7 @@ impl Default for Config {
 /// defaults of [`Config`] and screens may write them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
-    /// A glyph is shown every `(int)(message_speed * text_speed)` ms; 0
+    /// A glyph is shown every `round(message_speed * text_speed)` ms; 0
     /// shows all text at once.
     pub text_speed: f32,
     pub auto_factor: f64,
@@ -1992,13 +1992,25 @@ impl Session {
             return true;
         }
         if self.wait == Wait::Message && self.ui_revealing() {
-            // Guess: a click while the text is being shown shows all of it
-            // and does not end the wait.
+            // Read: a click while the text is being shown stops skip and
+            // auto, shows all of the text and does not end the wait.
+            self.skip = false;
+            self.auto = false;
+            self.auto_deadline = None;
             if let Some(ui) = &mut self.ui {
                 ui.flush(self.now_ms);
             }
-            self.set_auto_deadline();
             return true;
+        }
+        if self.wait == Wait::Message {
+            // Read: a click at a message wait stops skip; when auto was on
+            // it stops that too and is used up by it.
+            self.skip = false;
+            if self.auto {
+                self.auto = false;
+                self.auto_deadline = None;
+                return true;
+            }
         }
         match self.wait {
             Wait::Message | Wait::Forever => {

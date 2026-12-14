@@ -109,9 +109,11 @@ impl Session {
         matches!(self.wait, Wait::Message | Wait::Select | Wait::Map)
     }
 
-    /// Whether the button can be used now. Guess: the conditions follow
-    /// the open gates of the screens (the modes in which the engine opens
-    /// them); skip needs a message, the voice button a voice that played.
+    /// Whether the button can be used now. The open gates of the screens are
+    /// read (the engine opens them at a message, a choice or the map, and
+    /// in a few other modes that are not modelled); the rule that picks the
+    /// disabled frame of a button was not found, so the conditions are a
+    /// Guess: skip needs a message, the voice button a voice that played.
     fn button_usable(&self, action: Action) -> bool {
         if !self.screens.is_empty() {
             return false;
@@ -132,7 +134,7 @@ impl Session {
     }
 
     fn hold_on(&self) -> bool {
-        // Guess: the menu starts out held.
+        // Read: the window's hold byte is set to 1 when the window is made.
         self.options.flags.get(HOLD_FLAG).copied().unwrap_or(true)
     }
 

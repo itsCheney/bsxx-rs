@@ -165,6 +165,12 @@ How these fit together is in [../sound.md](../sound.md).
 | Custom map phase object: vtable; begin, hover update, click, draw | 0x5771C4; 0x45C1C0, 0x45C280, 0x45C3D0, 0x4FA300 |
 | Plain map phase begin (key list of `[map phase]`) | 0x4BE5E0 |
 | Day and time block of the info window and slot viewer: cfg loader, draw | 0x4BE1F0, 0x4BE340 |
+| Window factories (message, game menu, information, extra) and their failure messages; screen registration | 0x424D00, 0x424E40, 0x424F80, 0x4250C0; 0x416830 (window setup), 0x416F70 (screens) |
+| Window base constructor (hold byte starts at 1), window list draw | 0x41A730, 0x41AA30 |
+| Select item: init (frame and colour from the already-chosen flag), draw | 0x405E80, 0x406050 |
+| Glyph code select (private-use codes) | 0x4989A0 |
+| Per-frame auto countdown and click wait; message wait begin | 0x40B330; 0x411A80 |
+| Blit mode above 11 with a colour (name tint) | 0x4975C0 |
 | Button object: vtable, load by name, update, hover test, click feedback, select value | 0x578934, 0x4FB1C0, 0x4FB480, 0x4FB700, 0x4FB7B0, 0x42A100 |
 | Layer kinds 0xA0 and 0xB0: creation | 0x42D390, 0x42D400 |
 | Slot viewer draw (scene caption), slot viewer loader | 0x4E1280, 0x4E0BD0 |

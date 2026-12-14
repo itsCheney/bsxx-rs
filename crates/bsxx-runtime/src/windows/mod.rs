@@ -4,7 +4,8 @@
 //!
 //! Windows are not part of the composed scene. They are drawn at the moment a
 //! picture of the screen is asked for, in the order message, game, information,
-//! extra (Guess: the order of their numbers), then the select window.
+//! extra (Read: the message window draws first and then the other windows in
+//! the order they were made), then the select window (Guess for its place).
 
 pub mod cfg;
 pub mod text;
@@ -15,6 +16,78 @@ use cfg::{IconCfg, PlainWindowCfg, StripAt, WindowsCfg};
 use std::collections::HashMap;
 use std::rc::Rc;
 use text::{Bitmap, Fonts, Layout, Style};
+
+/// The settings that decide how a day count is shown (`[information
+/// window]` and `[slot viewer]` read the same keys).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DayRule {
+    pub border: i32,
+    pub adjustment: i32,
+    pub max: i32,
+    /// Step between digits; 0 draws no digits.
+    pub step: i32,
+    /// The week picture is there.
+    pub week_no: bool,
+    /// The weekday picture is there.
+    pub week_day: bool,
+}
+
+/// What to draw for a day count: frames of the pictures, in drawing order
+/// (special, unit, week, weekday, digits).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DayPlan {
+    /// The special picture alone, with its frame.
+    pub sp: Option<i32>,
+    pub unit: bool,
+    pub week_no: Option<i32>,
+    pub week_day: Option<i32>,
+    /// The digit frames, ones first; each next one is `step` further.
+    pub digits: Vec<i32>,
+}
+
+/// Works out what a day count shows (Read in the 2014, 2020 and 2023
+/// builds). A negative count shows nothing. A multiple of the border (when
+/// the border is above 0) shows the special picture with frame
+/// `day / border` and nothing else. Otherwise a count above 0 shows the
+/// unit, then, with the adjustment added to `v`: the week picture (frame
+/// `v / 7`), the weekday picture (frame `v % 7`; the digits then count
+/// `v / 7 + 1`), and the digits of the number, cut at `max` when that is
+/// above 0.
+pub fn day_plan(day: i32, r: &DayRule) -> DayPlan {
+    let mut p = DayPlan::default();
+    if day < 0 {
+        return p;
+    }
+    if r.border > 0 && day % r.border == 0 {
+        p.sp = Some(day / r.border);
+        return p;
+    }
+    if day == 0 {
+        return p;
+    }
+    let mut v = day.saturating_add(r.adjustment);
+    p.unit = true;
+    if r.week_no {
+        p.week_no = Some(v / 7);
+    }
+    if r.week_day {
+        p.week_day = Some(v % 7);
+        v = v / 7 + 1;
+    }
+    if r.max > 0 && v > r.max {
+        v = r.max;
+    }
+    if r.step != 0 {
+        loop {
+            p.digits.push(v % 10);
+            if v / 10 == 0 {
+                break;
+            }
+            v /= 10;
+        }
+    }
+    p
+}
 
 /// What the session tells the windows when it draws them.
 #[derive(Debug, Clone, Copy)]
@@ -205,9 +278,16 @@ impl Windows {
             names.push(c.info.base.clone());
             names.push(c.extra.base.clone());
             let i = &c.info_extra;
-            for st in [&i.day_no, &i.day_unit, &i.day_sp, &i.time_zone]
-                .into_iter()
-                .flatten()
+            for st in [
+                &i.day_no,
+                &i.day_unit,
+                &i.day_sp,
+                &i.week_no,
+                &i.week_day,
+                &i.time_zone,
+            ]
+            .into_iter()
+            .flatten()
             {
                 names.push(st.name.clone());
             }
@@ -382,11 +462,15 @@ impl Windows {
     }
 
     fn interval(&self, factor: f32) -> u64 {
-        (self.cfg.message.speed as f32 * factor).max(0.0) as u64
+        // The engine rounds the product to the nearest whole number (ties
+        // to even) in the x87 unit (Read).
+        (self.cfg.message.speed as f64 * factor as f64)
+            .max(0.0)
+            .round_ties_even() as u64
     }
 
     /// One frame of the reveal: at most one glyph, once the time since the
-    /// last one is at least `(int)(speed * factor)` ms.
+    /// last one is at least `round(speed * factor)` ms.
     pub fn step(&mut self, now_ms: u64, factor: f32, skip: bool) {
         let interval = self.interval(factor);
         let Some(m) = &mut self.message else {
@@ -559,10 +643,10 @@ impl Windows {
         blit_bitmap(canvas, &t, bx, by);
         if !m.name.glyphs.is_empty() {
             let mut n = self.text_bitmap(&m.name, c.name.w, c.name.h, (0, 0), m.name.glyphs.len());
-            // Guess: the tint multiplies the colour and keeps the alpha; a
-            // colour of 0 means no tint.
-            if c.name_color & 0xFFFFFF != 0 {
-                n.tint(rgb(c.name_color));
+            // The tint multiplies the colour; its alpha byte scales the
+            // alpha (Read). A value of 0 in the cfg is taken as white.
+            if c.name_color != 0 {
+                n.tint_argb(c.name_color);
             }
             blit_bitmap(canvas, &n, bx + c.name.x, by + c.name.y);
         }
@@ -640,44 +724,58 @@ impl Windows {
     /// The day count and the time of day of the information window.
     fn draw_info(&self, canvas: &mut Canvas, st: &DrawState, origin: (i32, i32)) {
         let c = &self.cfg.info_extra;
-        let at = |s: &StripAt| (origin.0 + s.pos.0, origin.1 + s.pos.1);
-        if let (Some(t), Some(z)) = (st.time, &c.time_zone) {
-            let (lo, hi) = c.time_range;
-            if (lo..=hi).contains(&t) {
-                let (x, y) = at(z);
-                self.draw_strip(canvas, &z.name, z.frames, t - lo, x, y);
-            }
-        }
-        let Some(day) = st.day.map(|d| d + c.day_adjustment) else {
-            return;
+        // A frame outside the strip keeps the frame the picture had before
+        // (the first one at the start).
+        let put = |canvas: &mut Canvas, s: &StripAt, k: i32, dx: i32| {
+            let k = if (0..s.frames).contains(&k) { k } else { 0 };
+            let (x, y) = (origin.0 + s.pos.0 + dx, origin.1 + s.pos.1);
+            self.draw_strip(canvas, &s.name, s.frames, k, x, y);
         };
-        // Guess: from the border on, one special picture replaces the digits
-        // and the unit.
-        if c.day_sp_border > 0 && day >= c.day_sp_border {
-            if let Some(sp) = &c.day_sp {
-                let (x, y) = at(sp);
-                self.draw_strip(canvas, &sp.name, sp.frames, 0, x, y);
+        if let Some(day) = st.day.filter(|d| *d >= 0) {
+            let rule = DayRule {
+                border: c.day_sp_border,
+                adjustment: c.day_adjustment,
+                max: c.day_no_max,
+                step: c.day_no_offset,
+                week_no: c.week_no.is_some() && self.has(&c.week_no),
+                week_day: c.week_day.is_some() && self.has(&c.week_day),
+            };
+            let plan = day_plan(day, &rule);
+            if let (Some(k), Some(sp)) = (plan.sp, &c.day_sp) {
+                put(canvas, sp, k, 0);
             }
-            return;
-        }
-        if let Some(u) = &c.day_unit {
-            let (x, y) = at(u);
-            self.draw_strip(canvas, &u.name, u.frames, 0, x, y);
-        }
-        if let Some(n) = &c.day_no {
-            // Guess: the first digit sits at the given place and every
-            // digit before it one step (`day no offset`) to the left.
-            let (mut x, y) = at(n);
-            let mut rest = day.max(0);
-            loop {
-                self.draw_strip(canvas, &n.name, n.frames, rest % 10, x, y);
-                rest /= 10;
-                if rest == 0 {
-                    break;
+            if plan.unit {
+                if let Some(u) = &c.day_unit {
+                    put(canvas, u, 0, 0);
                 }
-                x += c.day_no_offset;
+            }
+            if let (Some(k), Some(w)) = (plan.week_no, &c.week_no) {
+                put(canvas, w, k, 0);
+            }
+            if let (Some(k), Some(w)) = (plan.week_day, &c.week_day) {
+                put(canvas, w, k, 0);
+            }
+            if let Some(n) = &c.day_no {
+                let mut x = 0;
+                for d in &plan.digits {
+                    put(canvas, n, *d, x);
+                    x += c.day_no_offset;
+                }
             }
         }
+        if let (Some(t), Some(z)) = (st.time.filter(|t| *t > 0), &c.time_zone) {
+            let (lo, hi) = c.time_range;
+            if lo == 0 && hi == 0 {
+                put(canvas, z, t, 0);
+            } else if (lo..=hi).contains(&t) {
+                put(canvas, z, t - lo, 0);
+            }
+        }
+    }
+
+    /// Whether the picture of a strip is there.
+    fn has(&self, s: &Option<StripAt>) -> bool {
+        s.as_ref().is_some_and(|s| self.pics.contains_key(&s.name))
     }
 
     fn draw_plain(&self, canvas: &mut Canvas, c: &PlainWindowCfg) {
@@ -728,8 +826,9 @@ impl Windows {
             let y = top + head + i * (hit.1 + d.interval);
             let x = (self.screen.0 - hit.0) / 2 - ((n - 1) * d.interval_width) / 2
                 + i * d.interval_width;
-            // Guess: the frame is the first one; which items get the second
-            // (already chosen) is not known.
+            // Read: the frame is 0, or 1 for an item that was chosen before
+            // (and the text takes `already color`). What marks an item as
+            // chosen before is not known, so the first frame is drawn.
             self.draw_strip(canvas, &d.item, 2, 0, x, y);
             let mut l = text.clone();
             text::align_lines(&mut l, style, d.alignment);
@@ -758,16 +857,23 @@ impl Windows {
                 crate::compose::blit(canvas, p, x, y, 255);
             }
             self.draw_buttons(canvas, 1, st);
-            // The lamps sit over the buttons, at the window's origin plus
-            // their own place (Guess: drawn after the buttons). Frame 1 is
-            // lit.
+            // The lamps sit at the window's origin plus their own place; the
+            // window's own draw puts them right after its base picture
+            // (Read). Whether the buttons come before or after them is not
+            // known (Guess: after). Frame 1 is lit.
             let origin = self.button_origin(1);
             self.draw_icon_at(canvas, &g.autoex, st.lamps[0] as i32, origin);
             self.draw_icon_at(canvas, &g.cut_in, st.lamps[1] as i32, origin);
             self.draw_icon_at(canvas, &g.hold, st.lamps[2] as i32, origin);
         }
-        if st.shown[2] {
-            self.draw_plain(canvas, &self.cfg.info);
+        // Without its base picture the window is not made (the 2020 and 2023
+        // builds log "unavailable" and go on; the 2014 build stops).
+        if st.shown[2] && self.pic(&self.cfg.info.base).is_some() {
+            // The base and the hold icon need a day count of 0 or more; the
+            // numbers and the time zone picture follow on their own.
+            if st.day.is_some_and(|d| d >= 0) {
+                self.draw_plain(canvas, &self.cfg.info);
+            }
             let origin = self.info_origin();
             self.draw_info(canvas, st, origin);
             self.draw_buttons(canvas, 2, st);

@@ -268,3 +268,168 @@ fn select_design_one_uses_its_own_gap() {
     assert!(is(px(&c, 27, 43), YELLOW));
     assert_eq!(px(&c, 27, 40), [0; 4]);
 }
+
+fn ramp(n: u8) -> Vec<[u8; 4]> {
+    (0..n).map(|i| [10 + 20 * i, 0, 200, 255]).collect()
+}
+
+fn ramp_at(i: u8) -> [u8; 4] {
+    [10 + 20 * i, 0, 200, 255]
+}
+
+const INFO_CFG: &str = "[information window]\nbase = ibase\nbase pos = 0, 0\n\
+date = #day\ntime = #time\nday no = dno, 10, 30, 5\nday no offset = -3\n\
+day unit = dun, 1, 40, 5\nday sp = dsp, 4, 20, 20\nday sp border = 1000\n\
+day adjustment = -1\nweek no = wno, 10, 0, 10\nweek day = wday, 7, 10, 10\n\
+time zone = tz, 4, 0, 30\ntime zone range = 1, 3\n";
+
+/// The information window with all its pictures, but those in `without`.
+fn info_windows(cfg: &str, without: &[&str]) -> Windows {
+    let mut a = MemAssets::new();
+    a.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+    let pics = [
+        ("ibase", Picture::solid(60, 40, [9, 9, 9, 255])),
+        ("dno", strip(2, 2, &ramp(10))),
+        ("dun", Picture::solid(3, 2, RED)),
+        ("dsp", strip(4, 4, &ramp(4))),
+        ("wno", strip(2, 2, &ramp(10))),
+        ("wday", strip(2, 2, &ramp(7))),
+        ("tz", strip(4, 2, &ramp(4))),
+    ];
+    for (n, p) in pics {
+        if !without.contains(&n) {
+            a.add(n, p);
+        }
+    }
+    Windows::load(&mut a, (64, 48), None).unwrap().0
+}
+
+fn info_state(day: Option<i32>, time: Option<i32>) -> DrawState<'static> {
+    let mut st = state(0, false, false, [false, false, true, false]);
+    st.day = day;
+    st.time = time;
+    st
+}
+
+#[test]
+fn info_digits_run_left_from_the_ones_digit() {
+    let w = info_windows(INFO_CFG, &["wno", "wday"]);
+    // Day 124 with adjustment -1 shows 123: ones at x 30, tens at 27,
+    // hundreds at 24, and the unit.
+    let c = draw(&w, &info_state(Some(124), None));
+    assert!(is(px(&c, 30, 5), ramp_at(3)));
+    assert!(is(px(&c, 27, 5), ramp_at(2)));
+    assert!(is(px(&c, 24, 5), ramp_at(1)));
+    assert!(is(px(&c, 40, 5), RED));
+    assert!(is(px(&c, 21, 5), [9, 9, 9, 255]));
+}
+
+#[test]
+fn info_without_offset_has_no_digits() {
+    let cfg = INFO_CFG.replace("day no offset = -3\n", "");
+    let w = info_windows(&cfg, &["wno", "wday"]);
+    let c = draw(&w, &info_state(Some(5), None));
+    assert!(is(px(&c, 40, 5), RED));
+    assert!(is(px(&c, 30, 5), [9, 9, 9, 255]));
+}
+
+#[test]
+fn info_week_and_weekday_frames_and_week_count() {
+    let w = info_windows(INFO_CFG, &[]);
+    // Day 16, adjusted 15: week frame 2, weekday frame 1, digits show
+    // the week count 15 / 7 + 1 = 3.
+    let c = draw(&w, &info_state(Some(16), None));
+    assert!(is(px(&c, 0, 10), ramp_at(2)));
+    assert!(is(px(&c, 10, 10), ramp_at(1)));
+    assert!(is(px(&c, 30, 5), ramp_at(3)));
+    assert!(is(px(&c, 27, 5), [9, 9, 9, 255]));
+}
+
+#[test]
+fn info_missing_weekday_picture_shows_the_day_and_the_week_frame() {
+    let w = info_windows(INFO_CFG, &["wday"]);
+    let c = draw(&w, &info_state(Some(16), None));
+    assert!(is(px(&c, 0, 10), ramp_at(2)));
+    assert!(is(px(&c, 10, 10), [9, 9, 9, 255]));
+    assert!(is(px(&c, 30, 5), ramp_at(5)));
+    assert!(is(px(&c, 27, 5), ramp_at(1)));
+}
+
+#[test]
+fn info_day_sp_replaces_everything_on_multiples_of_the_border() {
+    let w = info_windows(INFO_CFG, &[]);
+    let c = draw(&w, &info_state(Some(2000), None));
+    assert!(is(px(&c, 20, 20), ramp_at(2)));
+    assert!(is(px(&c, 40, 5), [9, 9, 9, 255]));
+    assert!(is(px(&c, 30, 5), [9, 9, 9, 255]));
+    // Day 0 is a multiple too, and shows frame 0.
+    let c = draw(&w, &info_state(Some(0), None));
+    assert!(is(px(&c, 20, 20), ramp_at(0)));
+}
+
+#[test]
+fn info_day_cap_and_hidden_cases() {
+    let cfg = format!("{INFO_CFG}day no max = 7\n");
+    let w = info_windows(&cfg, &["wno", "wday"]);
+    let c = draw(&w, &info_state(Some(99), None));
+    assert!(is(px(&c, 30, 5), ramp_at(7)));
+    assert!(is(px(&c, 27, 5), [9, 9, 9, 255]));
+    // No day variable or a negative one: not even the base.
+    for day in [None, Some(-1)] {
+        let c = draw(&w, &info_state(day, None));
+        assert_eq!(px(&c, 5, 5), [0; 4]);
+    }
+}
+
+#[test]
+fn info_time_zone_range_and_frame() {
+    let w = info_windows(INFO_CFG, &[]);
+    let c = draw(&w, &info_state(Some(3), Some(2)));
+    assert!(is(px(&c, 0, 30), ramp_at(1)));
+    // Outside the range, or 0: nothing.
+    for t in [0, 4] {
+        let c = draw(&w, &info_state(Some(3), Some(t)));
+        assert!(is(px(&c, 0, 30), [9, 9, 9, 255]));
+    }
+    // Without a range the time is the frame.
+    let cfg = INFO_CFG.replace("time zone range = 1, 3\n", "");
+    let w = info_windows(&cfg, &[]);
+    let c = draw(&w, &info_state(Some(3), Some(2)));
+    assert!(is(px(&c, 0, 30), ramp_at(2)));
+}
+
+#[test]
+fn info_without_its_base_picture_is_not_there() {
+    let w = info_windows(INFO_CFG, &["ibase"]);
+    let c = draw(&w, &info_state(Some(5), Some(2)));
+    assert!(c.rgba.iter().all(|b| *b == 0));
+}
+
+#[test]
+fn day_plan_follows_the_exe_rules() {
+    let r = DayRule {
+        border: 100,
+        adjustment: -1,
+        max: 0,
+        step: -2,
+        week_no: false,
+        week_day: false,
+    };
+    assert_eq!(day_plan(-1, &r), DayPlan::default());
+    assert_eq!(day_plan(0, &r).sp, Some(0));
+    assert_eq!(day_plan(300, &r).sp, Some(3));
+    let p = day_plan(8, &r);
+    assert!(p.unit && p.sp.is_none());
+    assert_eq!(p.digits, vec![7]);
+    // No border: day 0 shows nothing.
+    let r0 = DayRule { border: 0, ..r };
+    assert_eq!(day_plan(0, &r0), DayPlan::default());
+    let rw = DayRule {
+        week_no: true,
+        week_day: true,
+        ..r0
+    };
+    let p = day_plan(30, &rw);
+    assert_eq!((p.week_no, p.week_day), (Some(4), Some(1)));
+    assert_eq!(p.digits, vec![5]);
+}

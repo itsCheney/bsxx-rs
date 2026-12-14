@@ -64,6 +64,27 @@ fn the_right_button_stops_auto_and_skip_first() {
 }
 
 #[test]
+fn the_right_button_clears_skip_and_still_hides() {
+    let mut s = at_message(CFG, true);
+    s.skip = true;
+    s.input(Input::RightDown(1, 1));
+    assert!(!s.skip);
+    assert!(s.windows_hidden());
+}
+
+#[test]
+fn a_click_at_a_message_stops_auto_and_does_not_advance() {
+    let mut s = at_message(CFG, true);
+    s.auto = true;
+    s.skip = true;
+    assert!(s.click());
+    assert!(!s.auto && !s.skip);
+    assert_eq!(s.wait, Wait::Message);
+    assert!(s.click());
+    assert_eq!(s.wait, Wait::None);
+}
+
+#[test]
 fn f6_opens_the_status_screen() {
     let mut s = at_message(CFG, true);
     s.input(Input::Key(KeyCode::Other(0x75)));

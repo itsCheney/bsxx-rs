@@ -21,6 +21,7 @@ use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{Assets, Part, Picture};
 use crate::windows::text;
+use crate::windows::{day_plan, DayRule};
 use bsxx_format::cfg::{Config, Section};
 use bsxx_format::layout::SceneNames;
 use bsxx_vm::Vm;
@@ -149,6 +150,8 @@ struct Viewer {
     day_no: Strip,
     day_unit: Strip,
     day_sp: Strip,
+    week_no: Strip,
+    week_day: Strip,
     thumbnail: (i32, i32),
     /// x, y, width, height.
     text_area: [i32; 4],
@@ -311,6 +314,8 @@ impl Look {
         v.day_no = Strip::load(assets, sv, "day no");
         v.day_unit = Strip::load(assets, sv, "day unit");
         v.day_sp = Strip::load(assets, sv, "day sp");
+        v.week_no = Strip::load(assets, sv, "week no");
+        v.week_day = Strip::load(assets, sv, "week day");
         v.thumbnail = pair(sv, "thumbnail");
         let a = sv.map(|s| s.int_list("text area")).unwrap_or_default();
         for (i, d) in v.text_area.iter_mut().enumerate() {
@@ -1043,14 +1048,37 @@ impl SaveLoad {
             self.draw_chars(canvas, &info.date, v.date.0, v.date.1, FONT_SLASH);
             self.draw_chars(canvas, &info.time, v.time.0, v.time.1, FONT_COLON);
         }
-        let day = info.day.max(0);
-        let border = v.day_sp_border.max(1);
-        if day % border == 0 {
-            v.day_sp.draw(canvas, 0, (0, 0));
-        } else {
+        let rule = DayRule {
+            border: v.day_sp_border,
+            adjustment: v.day_adjustment,
+            max: v.day_no_max,
+            step: v.day_no_offset,
+            week_no: v.week_no.pic.is_some(),
+            week_day: v.week_day.pic.is_some(),
+        };
+        let plan = day_plan(info.day, &rule);
+        let frame = |s: &Strip, k: i32| {
+            if (0..s.frames as i32).contains(&k) {
+                k as u32
+            } else {
+                0
+            }
+        };
+        if let Some(k) = plan.sp {
+            v.day_sp.draw(canvas, frame(&v.day_sp, k), (0, 0));
+        }
+        if plan.unit {
             v.day_unit.draw(canvas, 0, (0, 0));
-            let n = (day + v.day_adjustment).clamp(0, v.day_no_max.max(0));
-            Self::draw_number(canvas, &v.day_no, n as u32, v.day_no.pos, v.day_no_offset);
+        }
+        if let Some(k) = plan.week_no {
+            v.week_no.draw(canvas, frame(&v.week_no, k), (0, 0));
+        }
+        if let Some(k) = plan.week_day {
+            v.week_day.draw(canvas, frame(&v.week_day, k), (0, 0));
+        }
+        for (i, d) in plan.digits.iter().enumerate() {
+            let off = (v.day_no_offset * i as i32, 0);
+            v.day_no.draw(canvas, frame(&v.day_no, *d), off);
         }
         if info.zone > 0 {
             v.time_zone.draw(canvas, info.zone as u32, (0, 0));
