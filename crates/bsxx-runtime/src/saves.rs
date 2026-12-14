@@ -472,7 +472,7 @@ impl Session {
                 text: String::new(),
                 raw,
             },
-            play_time: Some([0; 9]),
+            play_time: [0; 9],
             ui_mode: UI_MODE_NORMAL,
             unknown_text: Vec::new(),
             unknown_byte: 1,

@@ -190,7 +190,7 @@ The list sorts slots by the digits of date and time joined. When the date cannot
 
 System state (item 5), in order:
 
-1. 2022 engine only: the play-time block, 9 u32. Two of them are elapsed milliseconds that the loader re-bases; the rest are counters, meaning not known.
+1. The play-time block, 9 u32, in every generation (Read in the 2014 to 2020 programs). Two of them are elapsed milliseconds that the loader re-bases; the rest are counters, meaning not known.
 2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal. Files: 1 in every real slot (normal play). The runtime keeps the mode of a loaded file, stores 9 while the custom map phase runs and 1 after a slot of mode 9, and a load of mode 9 goes back into the phase (see [runtime.md](runtime.md#map-phase)).
 3. u32 length, then that many UTF-16 units: a text not known (perhaps a chapter name).
 4. u8, initial value 1.
@@ -210,7 +210,7 @@ VM state, with the `bsxx-vm` names:
 | `message_ring` | 50 x i32 code offsets, -1 = empty. A circular buffer: entries run on from ring start (the oldest), and when it is full a new message overwrites the oldest and ring start moves on by one (Read; the files are not full yet) |
 | `choices` | u32 count and 24-byte records, six u32 in this order: unknown, id (the choice number, an index into the choice flags), kind (-2, -1 or a label), value, target, extra (the message index). The unknown first word is -1 in a new record (Read; no file has a choice yet) |
 | `select_operand` | i32 |
-| `label` | i32, -1 = none. Not in the 2014-16 engine |
+| `label` | i32, -1 = none. Not in the 2014 to 2018 builds; written from 2020 on |
 | `pending` | u32 offset and a byte |
 
 Counts are checked against the script on load. The `@` variables, choice flags and read flags are not in slots; they live in `common.dat`.
@@ -227,14 +227,16 @@ The costume tables of common item 17 and slot item 5 are the dress state of [run
 
 ## Generations
 
-| | 2014-16 | 2018-20 | 2022+ |
+| | 2014-18 | 2020 | 2022+ |
 | --- | --- | --- | --- |
 | Seen | 放課後3 | 支配の教壇II (program only, no file) | 侵蝕, キョウセイ支配 |
 | Lua blocks (common 25, slot item 5.8) | no | no | yes |
-| Play-time block in slots | no | no | yes |
+| Play-time block in slots | yes | yes | yes |
 | Label in the VM state | no | yes | yes |
 
-`common.dat` is identical in the first two generations, so a guess cannot tell them apart and reports the older name. In the older engines the two optional tree blocks are guarded by flags in the system object; they are off in the files. (Files for 2014-16; Read for 2018-20.) The window, object and museum internals of the older builds were not compared with the 2022 build.
+The play-time block (every generation) and the label field (from 2020) of the 2014 to 2020 builds are Read (2014-20 programs) from the save writers of the old programs; no 2014 to 2020 slot file has been seen. See [builds/engine-2014-20.md](builds/engine-2014-20.md).
+
+`common.dat` has no Lua and no label field, so a guess cannot tell 2014-18 from 2020 and reports the older name. In the older engines the two optional tree blocks are guarded by flags in the system object; they are off in the files. (Files for 放課後3; Read for the 2014 to 2020 programs.) The window, object and museum internals of the older builds were not compared with the 2022 build.
 
 ## Not known
 

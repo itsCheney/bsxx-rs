@@ -18,14 +18,14 @@ use md5::{Digest, Md5};
 
 /// Engine generation, as far as it changes the save layout.
 ///
-/// `G2014` (builds of 2014 to 2016) has no Lua and a VM state without the
-/// label field. `G2018` (2018 to 2020) has no Lua but writes the label.
-/// `G2022` (2022 and later) adds the Lua blocks and the play-time block.
-/// `common.dat` is the same in `G2014` and `G2018`.
+/// `G2014` (2014 to 2018 builds) has no Lua and no label field in the VM
+/// state. `G2020` (支配の教壇II's 2020 build) has the label field but no Lua.
+/// `G2022` (2022 and later) adds the Lua blocks. Every generation has the
+/// 9-u32 play-time block at the start of the slot system state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SaveGeneration {
     G2014,
-    G2018,
+    G2020,
     G2022,
 }
 
@@ -40,11 +40,12 @@ impl SaveGeneration {
         self != SaveGeneration::G2014
     }
 
-    /// Parse `2014`, `2018`, `2022` or `g2014` and so on.
+    /// Parse `2014`, `2016`, `2018`, `2020`, `2022` or `g2014` and so on.
+    /// 2014, 2016 and 2018 are the no-label generation `G2014`.
     pub fn parse(s: &str) -> Option<SaveGeneration> {
         match s.trim_start_matches(['g', 'G']) {
-            "2014" => Some(SaveGeneration::G2014),
-            "2018" => Some(SaveGeneration::G2018),
+            "2014" | "2016" | "2018" => Some(SaveGeneration::G2014),
+            "2020" => Some(SaveGeneration::G2020),
             "2022" => Some(SaveGeneration::G2022),
             _ => None,
         }
@@ -54,8 +55,8 @@ impl SaveGeneration {
 impl std::fmt::Display for SaveGeneration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            SaveGeneration::G2014 => "2014-16",
-            SaveGeneration::G2018 => "2018-20",
+            SaveGeneration::G2014 => "2014-18",
+            SaveGeneration::G2020 => "2020",
             SaveGeneration::G2022 => "2022+",
         })
     }
@@ -347,8 +348,9 @@ impl CommonLayout {
     /// Tries `G2022` (Lua blob present) and the no-Lua form, option types
     /// 0 to 16, voice characters 0 to 32, windows 0 to 8, tree blocks off.
     /// A layout is only accepted when the flag table is empty and every
-    /// voice map key is two printable ASCII characters. The no-Lua form is reported as
-    /// `G2014`: `common.dat` is the same in `G2014` and `G2018`. When
+    /// voice map key is two printable ASCII characters. The no-Lua form is
+    /// reported as `G2014`, the older name: `common.dat` has no label field,
+    /// so it does not tell `G2014` from `G2020`. When
     /// several layouts fit, the one with the fewest windows wins if that
     /// is unique; otherwise the result is an error. (Not needed on the
     /// three real files, each of which fits exactly one layout.)
@@ -715,7 +717,7 @@ impl SlotLayout {
         }
     }
 
-    /// A guess: the first of `G2022`, `G2018`, `G2014` (tree block off, 3
+    /// A guess: the first of `G2022`, `G2020`, `G2014` (tree block off, 3
     /// windows) whose body reads, whose sound lists look sane (the BGM index
     /// is -1 or small) and whose object list decodes to the end of the
     /// file; failing that, the first that reads at all. Weak: give the
@@ -723,7 +725,7 @@ impl SlotLayout {
     pub fn guess(data: &[u8]) -> Result<SlotLayout> {
         for generation in [
             SaveGeneration::G2022,
-            SaveGeneration::G2018,
+            SaveGeneration::G2020,
             SaveGeneration::G2014,
         ] {
             let l = SlotLayout::new(generation);
@@ -740,7 +742,7 @@ impl SlotLayout {
         // Nothing decodes the layers: take the first that reads at all.
         for generation in [
             SaveGeneration::G2022,
-            SaveGeneration::G2018,
+            SaveGeneration::G2020,
             SaveGeneration::G2014,
         ] {
             let l = SlotLayout::new(generation);
@@ -899,8 +901,8 @@ pub struct SlotSave {
     /// Thumbnail pixels (length is the u32 size minus 0x250).
     pub thumbnail: Vec<u8>,
     pub info: SlotInfo,
-    /// Play-time block, `G2022` only: 9 u32 (two are elapsed ms).
-    pub play_time: Option<[u32; 9]>,
+    /// Play-time block, every generation: 9 u32 (two are elapsed ms).
+    pub play_time: [u32; 9],
     pub ui_mode: u32,
     /// The unknown wide string (UTF-16 units).
     pub unknown_text: Vec<u16>,
@@ -943,15 +945,10 @@ impl SlotSave {
         })?;
         let thumbnail = r.take(thumb_len, "thumbnail")?.to_vec();
         let info = SlotInfo::decode(r.take(SLOT_INFO_LEN, "slot info")?);
-        let play_time = if g.has_lua() {
-            let mut p = [0u32; 9];
-            for v in &mut p {
-                *v = r.u32("play time")?;
-            }
-            Some(p)
-        } else {
-            None
-        };
+        let mut play_time = [0u32; 9];
+        for v in &mut play_time {
+            *v = r.u32("play time")?;
+        }
         let ui_mode = r.u32("UI mode")?;
         let unknown_text = r.wstring("sys text")?;
         let unknown_byte = r.u8("sys byte")?;
@@ -1064,9 +1061,7 @@ impl SlotSave {
         w.u32((SLOT_INFO_LEN + self.thumbnail.len()) as u32);
         w.raw(&self.thumbnail);
         w.raw(&self.info.encode());
-        if let Some(p) = &self.play_time {
-            p.iter().for_each(|&v| w.u32(v));
-        }
+        self.play_time.iter().for_each(|&v| w.u32(v));
         w.u32(self.ui_mode);
         w.wstring(&self.unknown_text);
         w.u8(self.unknown_byte);

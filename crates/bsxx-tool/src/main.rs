@@ -62,7 +62,7 @@ usage: bsxx-tool <command> ...
   save <file> [--script S] [--gen Y] decode a save file (common.dat or a slot
                                      no###); S is a bsxx.dat, game folder or
                                      disc image whose script hash is checked;
-                                     Y (2014, 2018, 2022) forces the generation
+                                     Y (2014, 2016, 2018, 2020, 2022) forces the generation
                                      of a slot file
   diff <expected> <actual> [options] compare two traces call by call; exit 1 if
                                      they differ. Options: --ignore F,.. (tick,
@@ -667,7 +667,8 @@ fn save_command(a: &[&str]) -> Res {
                     script_arg = Some(v);
                 } else {
                     gen = Some(
-                        save::SaveGeneration::parse(v).ok_or("generation is 2014, 2018 or 2022")?,
+                        save::SaveGeneration::parse(v)
+                            .ok_or("generation is 2014, 2016, 2018, 2020 or 2022")?,
                     );
                 }
                 i += 2;
@@ -814,9 +815,7 @@ fn save_command(a: &[&str]) -> Res {
         );
         out!("text {:?}", s.info.text);
         out!("thumbnail {} bytes", s.thumbnail.len());
-        if let Some(p) = &s.play_time {
-            out!("play time block {:?}", p);
-        }
+        out!("play time block {:?}", s.play_time);
         out!(
             "ui mode {}, text {:?}, byte {}, counters {:?}, costume tables {}",
             s.ui_mode,

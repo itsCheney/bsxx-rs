@@ -81,7 +81,7 @@ fn sample_common(g: SaveGeneration) -> CommonSave {
 fn common_round_trip_per_generation() {
     for g in [
         SaveGeneration::G2014,
-        SaveGeneration::G2018,
+        SaveGeneration::G2020,
         SaveGeneration::G2022,
     ] {
         let c = sample_common(g);
@@ -224,7 +224,7 @@ fn sample_slot(g: SaveGeneration) -> SlotSave {
         hash: *b"900150983cd24fb0d6963f7d28e17f72",
         thumbnail: vec![1, 2, 3, 4, 5, 6, 7, 8],
         info: SlotInfo::decode(&raw),
-        play_time: g.has_lua().then_some([1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        play_time: [1, 2, 3, 4, 5, 6, 7, 8, 9],
         ui_mode: 0,
         unknown_text: "ab".encode_utf16().collect(),
         unknown_byte: 1,
@@ -261,7 +261,7 @@ fn sample_slot(g: SaveGeneration) -> SlotSave {
 fn slot_round_trip_per_generation() {
     for g in [
         SaveGeneration::G2014,
-        SaveGeneration::G2018,
+        SaveGeneration::G2020,
         SaveGeneration::G2022,
     ] {
         let s = sample_slot(g);

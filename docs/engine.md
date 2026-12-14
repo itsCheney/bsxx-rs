@@ -8,11 +8,15 @@ The games do not add their own commands. The script opcodes are the same in ever
 
 | Generation | Titles | Named commands |
 | --- | --- | --- |
-| 2014 to 2016 | 黒の教室, 牝教師4, 放課後3 | `auto save`, `custom map`, `title`, `staffroll`, `sync`, `forced LayerAction`, `ActionType`, `is animeted`, `state` |
-| 2018 to 2020 | 支配の教壇, 支配の教壇II (館's program is protected and was not read) | The same plus `movie` |
-| 2022 to 2025 | 淫獄の放課後, 侵蝕, キョウセイ支配, 淫獄の放課後2, 隷従の制服 | 29 in all: adds `open` (save, load, config, backlog, status, dress, free sight), `map`, `op`, `random`, `random bg`, `store flags`, `restore flags`, `set scene`, `get scene`, `pcall`, `pts`, `pan`, `color adjustment`, `set levelmeter`, `get object count`, `clear object`, `finish custom anime`, `実績解除` (unlock an achievement), `達成率` (completion rate) |
+| 2014 to 2016 | 黒の教室, 牝教師4, 放課後3 | 22 names: `auto save`, `custom map`, `title`, `staffroll`, `map`, `op`, `forced LayerAction`, `ActionType`, `is animeted`, `sync`, `state`, `open` (screens: `save`, `load`, `config`, `backlog` or `log`, `status`, `dress`, `freesight`, `cg`, `scene`, `strip`), `random`, `random bg`, `store flags`, `restore flags`, `get scene`, `set scene`, `color adjustment`, `pan`, `実績解除`, `達成率` |
+| 2016 (放課後3) | 放課後3 | The 22 above plus `desire` (toggles the extra window; Guess) |
+| 2018 | 支配の教壇 | The 22 above plus `finish custom anime`, `movie`, `pts`, `pcall`, `set levelmeter` (27) |
+| 2020 | 支配の教壇II (館's program is protected and was not read) | 29: the 27 above plus `get object count`, `clear object` |
+| 2022 to 2025 | 淫獄の放課後, 侵蝕, キョウセイ支配, 淫獄の放課後2, 隷従の制服 | The same 29 as 2020; no name is added from 2022 on |
 
-(Read: the command name lists of all ten programs. Names of three letters or less, such as `map` and `op`, were only checked in the 2022 to 2025 programs.)
+(Read: the named-command function of each program, by its strings and decompile; see [builds/engine-2014-20.md](builds/engine-2014-20.md) for how each row was checked.)
+
+See [builds/engine-2014-20.md](builds/engine-2014-20.md) for the static comparison of the 2014 to 2020 programs with 侵蝕.
 
 ## Screens are engine screens, set up by data
 
