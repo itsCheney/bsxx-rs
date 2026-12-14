@@ -177,3 +177,13 @@ How these fit together is in [../sound.md](../sound.md).
 | BGM room: select track, set volume | 0x4C5960, 0x4C5B00 |
 | bgv layout object: init, hover, draw, click | 0x49B990, 0x49C780, 0x49D390, 0x49D900 |
 | bu editor: start, exit, wheel; strip percent | 0x4A15B0, 0x4A2660, 0x4A2810, 0x44F0A0 |
+| Dress screen: vtable, init, hover, click and close, load buttons, load costume records, preview, leave a character | 0x577A94, 0x4E77D0, 0x4E79B0, 0x4E7C30, 0x4E7D10, 0x4E8280, 0x4E8BE0, 0x4EB330 |
+| Core openers: config, status, backlog, free sight, dress | 0x40D230, 0x40D2F0, 0x40D3A0, 0x40D3F0, 0x40D650 |
+| Open a screen by mode (button or key), scripted open, result dispatcher | 0x412640, 0x412870, 0x4129F0 |
+| Status screen: vtable, init, hover and draw, click | 0x5779C4, 0x4F27E0, 0x4F33A0, 0x4F3740 |
+| Status page: inventory vtable, init (load), draw (base and slots by condition), hover and click (empty) | 0x57EF84, 0x4EFE90, 0x4F0050, 0x4ECF40 and 0x4ECF50 |
+| Layout resource lookup; condition and expression evaluator | 0x47BA20, 0x45C880 |
+| Free-sight screen: vtable, init, hover and draw, click, wheel, cfg load | 0x577B24, 0x4EC8F0, 0x4EC9E0, 0x4ECDA0, 0x4ECE20, 0x4ECE50 |
+| View control: cfg load, hit, set preset, click, sync knob from a picture; tall picture shift, fixed position lookup | 0x4CBA10, 0x4CB640, 0x4CB950, 0x4CB9C0, 0x4CB520; 0x4FA780, 0x44F4C0 |
+| Input events (right button and Tab 0x10001, left click 0x10000, F6 0x10019, F7 0x1001A): handler; window procedure with the key and mouse tables | 0x40BB60; 0x447860 |
+| Windows hide (core virtual 0xD8), show (0xD4), clear skip bit (0x124), clear auto bit (0x12C) | 0x40DE30, 0x40DD20, 0x411CC0, 0x411DB0 |

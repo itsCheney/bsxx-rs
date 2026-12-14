@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 mod dress;
+mod hide;
 mod map;
 mod menu;
 pub use dress::KEY_F7;
@@ -382,6 +383,8 @@ pub struct Session {
     pointer: (i32, i32),
     /// The game menu's buttons.
     menu: menu::MenuState,
+    /// The windows are hidden until the next click.
+    ui_hidden: bool,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -472,6 +475,7 @@ impl Session {
             buttons: BTreeMap::new(),
             pointer: (-1, -1),
             menu: Default::default(),
+            ui_hidden: false,
             config,
         };
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
@@ -752,7 +756,11 @@ impl Session {
     /// The windows that are on and the open screens, drawn over a scene.
     fn draw_over(&self, mut c: Canvas) -> Canvas {
         // The dress screen shows the scene without the windows.
-        let windows_hidden = self.screens.last().is_some_and(|s| s.name() == "dress");
+        let windows_hidden = self.ui_hidden
+            || self
+                .screens
+                .last()
+                .is_some_and(|s| matches!(s.name(), "dress" | "status" | "freesight"));
         if let Some(ui) = self.ui.as_ref().filter(|_| !windows_hidden) {
             let revealing = self.ui_revealing();
             let frames = self.menu_frames();
@@ -887,6 +895,9 @@ impl Session {
             if !self.menu_input(ev) {
                 self.map_input(ev);
             }
+            // A view button of the game menu may have moved the tall
+            // character pictures.
+            self.apply_tall_view();
             // During a scene replay the way back is a right click, Tab or
             // Escape (Read).
             if self.replay.is_some()
@@ -900,8 +911,17 @@ impl Session {
                 self.end_replay();
                 return;
             }
+            if matches!(
+                ev,
+                Input::RightDown(..) | Input::Key(crate::screens::KeyCode::Tab)
+            ) && self.hide_toggle()
+            {
+                return;
+            }
             if let Input::Key(k) = ev {
-                self.plain_key(k);
+                if !self.status_key(k) {
+                    self.plain_key(k);
+                }
             }
             let up = matches!(ev, Input::Wheel(d) if d > 0)
                 || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
@@ -1559,6 +1579,10 @@ impl Session {
         s.picture = pic;
         s.state = state;
         s.blink = blink;
+        let (kind, h) = (s.kind, s.picture.as_ref().map_or(0, |p| p.height));
+        let fixed = self.tall_cfg();
+        let shift = self.tall_shift(fixed, kind, name, h);
+        self.layers.slots[pos].view_y = shift;
         if self.layers.slots[pos].kind == map::KIND_BUTTON && state == State::Visible {
             self.prepare_button(pos, name);
         }
@@ -1974,6 +1998,7 @@ impl Session {
         self.tasks.finish_all(&mut self.layers);
         self.wait = Wait::None;
         self.auto_deadline = None;
+        self.ui_hidden = false;
     }
 
     /// A click: ends a message wait or a plain click wait, or shows the rest
@@ -1984,6 +2009,10 @@ impl Session {
             let (x, y) = (self.config.width as i32 / 2, self.config.height as i32 / 2);
             self.input(Input::Down(x, y));
             self.input(Input::Up(x, y));
+            return true;
+        }
+        if self.show_windows() {
+            // A click on hidden windows only shows them (Read).
             return true;
         }
         if self.wait == Wait::Message && self.ui_revealing() {

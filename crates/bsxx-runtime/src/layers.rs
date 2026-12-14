@@ -37,6 +37,9 @@ pub struct Slot {
     pub scale: f64,
     /// Extra draw offset, kept apart from the position.
     pub delta: (i32, i32),
+    /// Vertical shift of a tall character picture by the free-sight view
+    /// (see `Session::apply_tall_view`); 0 for every other slot.
+    pub view_y: i32,
     /// Only this part of a picture with several parts is drawn (set by the
     /// `layer` track of a keyframe script).
     pub part: Option<u32>,
@@ -60,6 +63,7 @@ impl Slot {
             frame: 0,
             scale: 1.0,
             delta: (0, 0),
+            view_y: 0,
             part: None,
             blink: None,
             picture: None,

@@ -3,8 +3,7 @@
 //! `windows::Windows`; this side owns the pointer state.
 //!
 //! The screens a button opens are the ones the runtime has (save, load,
-//! config, backlog, dress); a button for a screen it lacks (status) plays
-//! the refusal sound and reports it.
+//! config, backlog, dress, status).
 
 use super::*;
 use crate::screens::config::FX_CUTIN;
@@ -85,7 +84,7 @@ impl Session {
     /// The button under a screen point. Only buttons of windows that are on
     /// count, and none while a screen is open.
     fn button_at(&self, x: i32, y: i32) -> Option<usize> {
-        if !self.screens.is_empty() {
+        if !self.screens.is_empty() || self.ui_hidden {
             return None;
         }
         let ui = self.ui.as_ref()?;
@@ -106,7 +105,7 @@ impl Session {
 
     /// The states in which the screens of the menu may open: the engine
     /// stands at a message, a choice or the map.
-    fn menu_idle(&self) -> bool {
+    pub(super) fn menu_idle(&self) -> bool {
         matches!(self.wait, Wait::Message | Wait::Select | Wait::Map)
     }
 
@@ -124,7 +123,8 @@ impl Session {
             Action::QuickSave | Action::Save => self.menu_idle() && !replay,
             Action::QuickLoad => self.menu_idle() && !replay && self.has_quick_save(),
             Action::Load => self.menu_idle() && !replay,
-            Action::Config | Action::Log | Action::Status => self.menu_idle(),
+            Action::Config | Action::Log => self.menu_idle(),
+            Action::Status => self.status_allowed(),
             Action::Dress => self.dress_allowed(),
             Action::Auto | Action::CutIn | Action::Hold | Action::View(_) => true,
             Action::Other => false,
@@ -197,7 +197,7 @@ impl Session {
         ]
     }
 
-    fn play_sys(&mut self, name: &str) {
+    pub(super) fn play_sys(&mut self, name: &str) {
         if let Some(side) = &mut self.sound {
             side.sound.sound_play(name, 0);
         }
@@ -280,14 +280,7 @@ impl Session {
             Action::Config => self.open_named("open config"),
             Action::Log => self.open_named("open backlog"),
             Action::Dress => self.open_dress(),
-            Action::Status => {
-                if !self.open_named("open status") {
-                    self.report("game menu: the status screen is not available");
-                    false
-                } else {
-                    true
-                }
-            }
+            Action::Status => self.open_status(),
             Action::Auto => {
                 self.auto = !self.auto;
                 if self.auto {

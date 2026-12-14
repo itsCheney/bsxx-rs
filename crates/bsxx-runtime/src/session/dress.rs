@@ -104,6 +104,78 @@ impl Session {
         if self.options.dress.take_reload() {
             self.reload_bustups();
         }
+        self.apply_tall_view();
+    }
+
+    /// The free-sight settings the tall pictures need: whether the mode is
+    /// on, and the three fixed top positions (face, bust, hip).
+    pub(super) fn tall_cfg(&self) -> Option<[i32; 3]> {
+        let sec = self.game_cfg()?.section("free-sight screen")?;
+        if sec.int("mode").unwrap_or(0) == 0 {
+            return None;
+        }
+        let v = sec.int_list("fixed position");
+        let at = |i: usize| v.get(i).copied().flatten().unwrap_or(0) as i32;
+        Some([at(0), at(1), at(2)])
+    }
+
+    /// The vertical shift the view gives a slot. Only character pictures
+    /// whose name has `u` as its fifth character (the tall ones) move, and
+    /// only when the free-sight mode is on (Read). A preset (0 face, 1 bust,
+    /// 2 hip) puts the picture's row `fixed - screen height` at the top of
+    /// the screen (Read); the free position `p` (0 to 1) does the same for
+    /// row `(picture height - screen height) * p`. Guess: the sign of the
+    /// free case; the original's expression has the opposite one, which
+    /// would push the picture off the screen, so the shift is taken as the
+    /// same direction as the presets.
+    pub(super) fn tall_shift(
+        &self,
+        fixed: Option<[i32; 3]>,
+        kind: u32,
+        name: &str,
+        pic_h: u32,
+    ) -> i32 {
+        let Some(fixed) = fixed else { return 0 };
+        if kind != 3 || name.chars().nth(4) != Some('u') {
+            return 0;
+        }
+        let screen_h = self.config.height as i32;
+        let [pos, preset] = self.options.dress.view;
+        match preset {
+            0..=2 => screen_h - fixed[preset as usize],
+            _ => {
+                let p = f32::from_bits(pos).clamp(0.0, 1.0);
+                -(((pic_h as i32 - screen_h).max(0) as f32 * p).round() as i32)
+            }
+        }
+    }
+
+    /// Sets the view shift of the tall character pictures of the layers
+    /// and of the last commit, and draws the scene again when one moved.
+    pub(crate) fn apply_tall_view(&mut self) {
+        let fixed = self.tall_cfg();
+        let mut changed = false;
+        for i in 0..self.layers.slots.len() {
+            let s = &self.layers.slots[i];
+            let h = s.picture.as_ref().map_or(0, |p| p.height);
+            let v = self.tall_shift(fixed, s.kind, &s.name, h);
+            if self.layers.slots[i].view_y != v {
+                self.layers.slots[i].view_y = v;
+                changed |= self.layers.slots[i].is_drawn();
+            }
+        }
+        for i in 0..self.committed.len() {
+            let s = &self.committed[i];
+            let h = s.picture.as_ref().map_or(0, |p| p.height);
+            let v = self.tall_shift(fixed, s.kind, &s.name, h);
+            if self.committed[i].view_y != v {
+                self.committed[i].view_y = v;
+                changed |= self.committed[i].is_drawn();
+            }
+        }
+        if changed {
+            self.recompose();
+        }
     }
 
     /// The key a screen-less session reacts to; true when it was used.

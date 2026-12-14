@@ -266,7 +266,10 @@ fn blit_scaled(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8, sc
 fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
     let Some(p) = &s.picture else { return };
     let x = s.x.wrapping_add(s.delta.0).wrapping_add(offset.0);
-    let y = s.y.wrapping_add(s.delta.1).wrapping_add(offset.1);
+    let y =
+        s.y.wrapping_add(s.delta.1)
+            .wrapping_add(offset.1)
+            .wrapping_add(s.view_y);
     let single;
     // A button object is a strip of frames: its frame picks the part.
     let part = s.part.or((s.kind == 0xA0).then_some(s.frame));

@@ -49,7 +49,7 @@ usage: bsxx-tool <command> ...
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
   snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
-       [--until map] [--mouse X,Y] [--click X,Y] [--title N] [--museum N]
+       [--then step] [--until map] [--mouse X,Y] [--click X,Y] [--title N] [--museum N]
        [--museum-click X,Y] [--museum-mouse X,Y] [--wheel N] [--no-windows]
        [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
@@ -1051,6 +1051,7 @@ fn snap(a: &[&str]) -> Res {
     let mut no_windows = false;
     let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
     let mut screen_clicks: Vec<(i32, i32)> = Vec::new();
+    let mut then: Vec<&str> = Vec::new();
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
     while let Some(&arg) = it.next() {
@@ -1077,6 +1078,7 @@ fn snap(a: &[&str]) -> Res {
             }
             "--wheel" => wheel = value()?.parse()?,
             "--open" => open = Some(value()?),
+            "--then" => then.push(value()?),
             "--until" => match value()? {
                 "map" => until_map = true,
                 other => return Err(format!("--until {other}: only `map` is known").into()),
@@ -1285,6 +1287,16 @@ fn snap(a: &[&str]) -> Res {
             s.input(Input::Wheel(wheel.signum()));
         }
     }
+    // The steps of `--then`, in order, once the run has stopped at its last
+    // wait.
+    if !then.is_empty() {
+        s.run_until_blocked(SNAP_PHASE_MS)?;
+        shown(&mut s)?;
+    }
+    for step in &then {
+        snap_step(&mut s, step)?;
+        shown(&mut s)?;
+    }
     s.advance(ms)?;
     shown(&mut s)?;
     if no_windows {
@@ -1317,6 +1329,48 @@ fn snap(a: &[&str]) -> Res {
         fs::write(f, t.to_json())?;
     }
     out!("wrote {out} at {} ms", s.now_ms);
+    Ok(())
+}
+
+/// One step of `snap --then`: a key (`f6`, `f7`, `tab`), `right` (the right
+/// button), `click` (a click for the script), `open:NAME`, `move:X,Y` or
+/// `click:X,Y`.
+fn snap_step(s: &mut bsxx_runtime::session::Session, step: &str) -> Res {
+    use bsxx_runtime::screens::{Input, KeyCode};
+    let point = |v: &str| -> Result<(i32, i32), Box<dyn std::error::Error>> {
+        let (x, y) = v
+            .split_once(',')
+            .ok_or("--then move: and click: take X,Y")?;
+        Ok((x.trim().parse()?, y.trim().parse()?))
+    };
+    match step.split_once(':') {
+        None => match step {
+            "f6" => s.input(Input::Key(KeyCode::Other(0x75))),
+            "f7" => s.input(Input::Key(KeyCode::Other(0x76))),
+            "tab" => s.input(Input::Key(KeyCode::Tab)),
+            "right" => s.input(Input::RightDown(0, 0)),
+            "click" => {
+                s.click();
+            }
+            _ => return Err(format!("--then {step}: unknown step").into()),
+        },
+        Some(("open", name)) => {
+            if !s.open_named(&format!("open {name}")) {
+                return Err(format!("no screen named {name}").into());
+            }
+        }
+        Some(("move", p)) => {
+            let (x, y) = point(p)?;
+            s.input(Input::Move(x, y));
+        }
+        Some(("click", p)) => {
+            let (x, y) = point(p)?;
+            s.input(Input::Move(x, y));
+            s.input(Input::Down(x, y));
+            s.input(Input::Up(x, y));
+        }
+        Some(_) => return Err(format!("--then {step}: unknown step").into()),
+    }
     Ok(())
 }
 

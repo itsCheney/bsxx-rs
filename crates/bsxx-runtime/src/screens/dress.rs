@@ -18,6 +18,7 @@
 //! | individual | a character is selected | modes, character buttons | costume list, stage list, preview |
 
 use super::button::{self, Strip, SysSound};
+use super::view::{load_item, set_view_pos, view_pos, Item, ViewControl, WHEEL_STEP};
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::bustup::name_parts;
 use crate::compose::{blit, Canvas};
@@ -34,16 +35,6 @@ const UNSEEN: usize = 4;
 
 /// Stages a costume record lists.
 const STAGES: usize = 7;
-
-/// How far one wheel notch moves the free view position (Guess).
-const WHEEL_STEP: f32 = 0.05;
-
-/// A strip with its place.
-struct Item {
-    strip: Strip,
-    x: i32,
-    y: i32,
-}
 
 /// What the pointer can be over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,14 +64,6 @@ struct Record {
     name: usize,
     /// For each stage the `levelN` picture number; 0 = no such stage.
     levels: [usize; STAGES],
-}
-
-/// The view controls of `[free-sight screen]`.
-struct ViewControl {
-    presets: [Option<Item>; 3],
-    knob: Option<Item>,
-    /// x0, y0, x1, y1 of the meter.
-    region: (i32, i32, i32, i32),
 }
 
 /// One drawn button of the current panel.
@@ -128,19 +111,6 @@ pub struct DressScreen {
 
 fn flag(sec: &Section, key: &str) -> bool {
     sec.int(key).is_some_and(|v| v != 0)
-}
-
-fn load_item(ctx: &mut ScreenCtx, sec: &Section, key: &str) -> Option<Item> {
-    let f = sec.list(key);
-    let name = f.first().filter(|n| !n.is_empty())?;
-    let frames = sec.int_list(key).get(1).copied().flatten().unwrap_or(1);
-    let at = |i: usize| sec.int_list(key).get(i).copied().flatten().unwrap_or(0) as i32;
-    let pic = load_picture(ctx.assets, name, ctx.size.0, ctx.size.1)?;
-    Some(Item {
-        strip: Strip::split(&pic, frames.max(1) as usize)?,
-        x: at(2),
-        y: at(3),
-    })
 }
 
 /// `key0`, `key1`, ... while they exist.
@@ -229,19 +199,8 @@ impl DressScreen {
             .map(|n| sec.int(&format!("ch{n} under wear")).unwrap_or(0).max(0) as u32)
             .collect();
         let view = if flag(sec, "enable view control") {
-            cfg.section("free-sight screen").map(|fs| {
-                let r = fs.int_list("meter region");
-                let g = |i: usize| r.get(i).copied().flatten().unwrap_or(0) as i32;
-                ViewControl {
-                    presets: [
-                        load_item(ctx, fs, "face button"),
-                        load_item(ctx, fs, "bust button"),
-                        load_item(ctx, fs, "hip button"),
-                    ],
-                    knob: load_item(ctx, fs, "knob"),
-                    region: (g(0), g(1), g(2), g(3)),
-                }
-            })
+            cfg.section("free-sight screen")
+                .map(|fs| ViewControl::load(ctx, fs))
         } else {
             None
         };
@@ -458,21 +417,6 @@ impl DressScreen {
         })
     }
 
-    fn view_pos(st: &DressState) -> f32 {
-        f32::from_bits(st.view[0]).clamp(0.0, 1.0)
-    }
-
-    fn set_view_pos(st: &mut DressState, v: f32) {
-        st.view = [v.clamp(0.0, 1.0).to_bits(), 3];
-    }
-
-    fn meter_value(&self, y: i32) -> f32 {
-        let Some(vc) = &self.view else { return 0.0 };
-        let kh = vc.knob.as_ref().map_or(0, |k| k.strip.height as i32);
-        let span = (vc.region.3 - vc.region.1 - kh).max(1) as f32;
-        ((y - vc.region.1 - kh / 2) as f32 / span).clamp(0.0, 1.0)
-    }
-
     /// Selects a character: its costume list opens on the all entry when
     /// that is on, else on the costume a live picture of the character
     /// wears (and keeps its pose), else on the all entry.
@@ -613,11 +557,7 @@ impl DressScreen {
         }
         if self.ch.is_none() {
             if let Some(vc) = &self.view {
-                if let Some(k) = &vc.knob {
-                    let span = (vc.region.3 - vc.region.1 - k.strip.height as i32).max(0);
-                    let y = vc.region.1 + (Self::view_pos(st) * span as f32).round() as i32;
-                    k.strip.draw(canvas, vc.region.0, y, 0, 255);
-                }
+                vc.paint_knob(canvas, st);
             }
         }
     }
@@ -655,8 +595,8 @@ impl Screen for DressScreen {
             Input::Move(x, y) => {
                 let at = self.point(ctx, x, y);
                 if self.dragging && self.ch.is_none() {
-                    let v = self.meter_value(y);
-                    Self::set_view_pos(&mut ctx.options.dress, v);
+                    let v = self.view.as_ref().map_or(0.0, |vc| vc.meter_value(y));
+                    set_view_pos(&mut ctx.options.dress, v);
                 }
                 let _ = at;
             }
@@ -665,8 +605,8 @@ impl Screen for DressScreen {
                 self.press = at;
                 if at == Some(Hit::Meter) {
                     self.dragging = true;
-                    let v = self.meter_value(y);
-                    Self::set_view_pos(&mut ctx.options.dress, v);
+                    let v = self.view.as_ref().map_or(0.0, |vc| vc.meter_value(y));
+                    set_view_pos(&mut ctx.options.dress, v);
                 }
             }
             Input::Up(x, y) => {
@@ -681,8 +621,8 @@ impl Screen for DressScreen {
             Input::RightDown(..) | Input::Key(KeyCode::Tab) => self.back(ctx),
             Input::Wheel(d) if self.ch.is_none() && self.view.is_some() => {
                 let st = &mut ctx.options.dress;
-                let v = Self::view_pos(st) - d.signum() as f32 * WHEEL_STEP;
-                Self::set_view_pos(st, v);
+                let v = view_pos(st) - d.signum() as f32 * WHEEL_STEP;
+                set_view_pos(st, v);
             }
             _ => {}
         }
@@ -916,11 +856,11 @@ mod tests {
         // The meter: the bottom gives 1, the top 0; it is the free preset.
         click(&mut d, &mut ctx, 185, 120);
         assert_eq!(ctx.options.dress.view[1], 3);
-        assert_eq!(DressScreen::view_pos(&ctx.options.dress), 1.0);
+        assert_eq!(view_pos(&ctx.options.dress), 1.0);
         click(&mut d, &mut ctx, 185, 20);
-        assert_eq!(DressScreen::view_pos(&ctx.options.dress), 0.0);
+        assert_eq!(view_pos(&ctx.options.dress), 0.0);
         d.input(&mut ctx, Input::Wheel(-1));
-        assert!((DressScreen::view_pos(&ctx.options.dress) - WHEEL_STEP).abs() < 1e-6);
+        assert!((view_pos(&ctx.options.dress) - WHEEL_STEP).abs() < 1e-6);
         // Not on the individual panel.
         click(&mut d, &mut ctx, 15, 85);
         click(&mut d, &mut ctx, 155, 25);

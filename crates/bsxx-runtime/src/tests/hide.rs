@@ -1,0 +1,145 @@
+//! Hiding the windows with the right button, the status screen's ways in,
+//! and the view shift of tall character pictures. Synthetic pictures.
+
+use super::*;
+use crate::screens::{Input, KeyCode};
+
+const CFG: &str = "[status screen]\nlayout = lay\n\
+    [free-sight screen]\nmode = 1\nfixed position = 1+4, 2+4, 3+4\n";
+const LAYOUT: &str = "{ base: \"sbase\" layout: { inventory: { base: \"sbase\" slot: [] } } }";
+
+fn session_with(cfg: &str, layout: bool) -> Session {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("bg"), I(1)]);
+    a.label("prologue");
+    a.message("one");
+    a.message("two");
+    a.quit();
+    let mut m = MemAssets::new();
+    m.add("bg", solid(W, H, [0, 0, 0, 255]));
+    m.add("sbase", solid(W, H, [0, 0, 9, 255]));
+    m.add("bu01u0011a", solid(W, 3 * H, [7, 0, 0, 255]));
+    m.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+    if layout {
+        m.add_script("lay", LAYOUT);
+    }
+    session(&a, m)
+}
+
+fn at_message(cfg: &str, layout: bool) -> Session {
+    let mut s = session_with(cfg, layout);
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    s
+}
+
+#[test]
+fn the_right_button_hides_the_windows_until_a_click() {
+    let mut s = at_message(CFG, true);
+    assert!(!s.windows_hidden());
+    s.input(Input::RightDown(1, 1));
+    assert!(s.windows_hidden());
+    // A click only shows them again, and the message stays.
+    assert!(s.click());
+    assert!(!s.windows_hidden());
+    assert_eq!(s.wait, Wait::Message);
+    // Tab does the same as the button; a second one shows them.
+    s.input(Input::Key(KeyCode::Tab));
+    assert!(s.windows_hidden());
+    s.input(Input::Key(KeyCode::Tab));
+    assert!(!s.windows_hidden());
+    // The next click ends the message.
+    assert!(s.click());
+    assert_eq!(s.wait, Wait::None);
+}
+
+#[test]
+fn the_right_button_stops_auto_and_skip_first() {
+    let mut s = at_message(CFG, true);
+    s.auto = true;
+    s.input(Input::RightDown(1, 1));
+    assert!(!s.auto);
+    assert!(!s.windows_hidden());
+    s.input(Input::RightDown(1, 1));
+    assert!(s.windows_hidden());
+}
+
+#[test]
+fn f6_opens_the_status_screen() {
+    let mut s = at_message(CFG, true);
+    s.input(Input::Key(KeyCode::Other(0x75)));
+    assert_eq!(s.screen_names(), ["status"]);
+    // The screen covers the scene and the right button closes it.
+    assert!(px(&s.snapshot(), 1, 1)[2].abs_diff(9) <= 1);
+    s.input(Input::RightDown(1, 1));
+    assert!(s.screen_names().is_empty());
+}
+
+#[test]
+fn f6_without_a_layout_only_hides_the_windows() {
+    let mut s = at_message(CFG, false);
+    s.auto = true;
+    s.input(Input::Key(KeyCode::Other(0x75)));
+    assert!(s.screen_names().is_empty());
+    assert!(s.windows_hidden());
+    assert!(!s.auto);
+    assert!(s.click());
+    assert!(!s.windows_hidden());
+}
+
+#[test]
+fn the_status_key_needs_a_wait_and_no_replay() {
+    let mut s = session_with(CFG, true);
+    s.input(Input::Key(KeyCode::Other(0x75)));
+    assert!(s.screen_names().is_empty() && !s.windows_hidden());
+}
+
+#[test]
+fn the_view_moves_tall_pictures_only() {
+    let mut s = session_with(CFG, false);
+    s.load_layer(1, "bg", 0, 0);
+    s.load_layer(3, "bu01u0011a11", 0, 0);
+    s.commit(0, 0, None);
+    let tall = s.layers.find_name("bu01u0011a11").unwrap();
+    let bg = s.layers.find_name("bg").unwrap();
+    // Face preset (the default): the screen height minus the fixed value.
+    s.apply_tall_view();
+    assert_eq!(s.layers.slots[tall].view_y, H as i32 - 5);
+    assert_eq!(s.layers.slots[bg].view_y, 0);
+    s.options.dress.view[1] = 2;
+    s.apply_tall_view();
+    assert_eq!(s.layers.slots[tall].view_y, H as i32 - 7);
+    // The free position scrolls by a share of the picture's extra height.
+    s.options.dress.view = [0.5f32.to_bits(), 3];
+    s.apply_tall_view();
+    assert_eq!(s.layers.slots[tall].view_y, -(H as i32));
+    // Without the mode nothing moves.
+    let mut t = session_with("[free-sight screen]\nmode = 0\n", false);
+    t.load_layer(3, "bu01u0011a11", 0, 0);
+    t.apply_tall_view();
+    assert_eq!(t.layers.slots[0].view_y, 0);
+}
+
+#[test]
+fn status_slots_follow_the_hash_variables() {
+    let mut a = Asm::new();
+    a.variables.push("#status_ch01".into());
+    a.label("prologue");
+    a.message("one");
+    a.quit();
+    let mut m = MemAssets::new();
+    m.add("sbase", solid(W, H, [0, 0, 0, 0]));
+    m.add("slot", solid(W, H, [0, 90, 0, 255]));
+    m.files.insert("bsxx.cfg".into(), CFG.as_bytes().to_vec());
+    m.add_script(
+        "lay",
+        "{ layout: { inventory: { base: \"sbase\" slot: [\
+         { name:\"slot\", pos:[0,0], condition:\"#status_ch01 == 2\" } ] } } }",
+    );
+    let mut s = session(&a, m);
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    s.input(Input::Key(KeyCode::Other(0x75)));
+    assert_eq!(s.screen_names(), ["status"]);
+    assert_eq!(px(&s.snapshot(), 1, 1)[1], 0);
+    s.vm.variables[0] = 2;
+    assert!(px(&s.snapshot(), 1, 1)[1].abs_diff(90) <= 1);
+}
