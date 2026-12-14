@@ -25,7 +25,8 @@ pub struct State {
     pub opacity: Option<f64>,
     /// 1 is normal size (the file has percent).
     pub scale: Option<f64>,
-    pub angles: Option<(f64, f64, f64)>,
+    /// Rotation about x, y and z in degrees; an axis without keys is `None`.
+    pub angles: [Option<f64>; 3],
     pub layer: Option<i32>,
 }
 
@@ -114,15 +115,11 @@ impl Keyframes {
             return None;
         }
         let angle = |t: &Track<f64>| interp_f(t, f);
-        let angles = if self.has_angles() {
-            Some((
-                angle(&self.x_angle).unwrap_or(0.0),
-                angle(&self.y_angle).unwrap_or(0.0),
-                angle(&self.z_angle).unwrap_or(0.0),
-            ))
-        } else {
-            None
-        };
+        let angles = [
+            angle(&self.x_angle),
+            angle(&self.y_angle),
+            angle(&self.z_angle),
+        ];
         Some(State {
             pos: interp_pair(&self.pos, f),
             delta_pos: interp_pair(&self.delta_pos, f),

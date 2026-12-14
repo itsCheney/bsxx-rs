@@ -260,6 +260,208 @@ fn blit_scaled(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8, sc
     }
 }
 
+/// Distance of the eye used for the projection of a turned picture.
+const EYE_DISTANCE: f32 = 500.0;
+
+/// A corner of a turned picture: screen x and y, depth, and the texture
+/// coordinates it shows.
+type Corner = [f32; 5];
+
+/// The four corners (top left, top right, bottom right, bottom left) of the
+/// rectangle `rect` = (x, y, w, h) of a picture of size `size`, scaled and
+/// turned about the middle of the picture, then projected. The rectangle
+/// is moved half a pixel up and left before the scale (Read).
+fn quad(
+    size: (u32, u32),
+    rect: (i32, i32, u32, u32),
+    scale: f32,
+    rot: [f32; 3],
+) -> Option<[Corner; 4]> {
+    let (cx, cy) = ((size.0 / 2) as f32, (size.1 / 2) as f32);
+    let (l, t) = (rect.0 as f32 - cx - 0.5, rect.1 as f32 - cy - 0.5);
+    let (r, b) = (l + rect.2 as f32, t + rect.3 as f32);
+    let mut q: [Corner; 4] = [
+        [l * scale, t * scale, 0.0, 0.0, 0.0],
+        [r * scale, t * scale, 0.0, 1.0, 0.0],
+        [r * scale, b * scale, 0.0, 1.0, 1.0],
+        [l * scale, b * scale, 0.0, 0.0, 1.0],
+    ];
+    let trig = |deg: f32| {
+        let a = deg * std::f32::consts::PI / 180.0;
+        (a.sin(), a.cos())
+    };
+    if rot[0] != 0.0 {
+        let (s, c) = trig(rot[0]);
+        for v in &mut q {
+            (v[1], v[2]) = (c * v[1] - v[2] * s, s * v[1] + c * v[2]);
+        }
+    }
+    if rot[1] != 0.0 {
+        let (s, c) = trig(rot[1]);
+        for v in &mut q {
+            (v[0], v[2]) = (v[0] * c - v[2] * s, c * v[2] + s * v[0]);
+        }
+    }
+    if rot[2] != 0.0 {
+        let (s, c) = trig(rot[2]);
+        for v in &mut q {
+            (v[0], v[1]) = (v[0] * c + v[1] * s, c * v[1] - s * v[0]);
+        }
+    }
+    for v in &mut q {
+        let mut w = EYE_DISTANCE + v[2];
+        if w == 0.0 || w.is_nan() {
+            w = 1.0;
+        }
+        v[0] = v[0] * EYE_DISTANCE / w;
+        v[1] = v[1] * EYE_DISTANCE / w;
+    }
+    // Twice the signed area; a flat quad shows nothing.
+    let area =
+        (q[3][0] - q[0][0]) * (q[1][1] - q[0][1]) - (q[1][0] - q[0][0]) * (q[3][1] - q[0][1]);
+    (area != 0.0 && q.iter().all(|v| v[0].is_finite() && v[1].is_finite())).then_some(q)
+}
+
+/// Smallest and largest x and y of the corners.
+fn bounds(q: &[Corner; 4]) -> (f32, f32, f32, f32) {
+    let f =
+        |i: usize, init: f32, pick: fn(f32, f32) -> f32| q.iter().fold(init, |m, v| pick(m, v[i]));
+    (
+        f(0, f32::MAX, f32::min),
+        f(0, f32::MIN, f32::max),
+        f(1, f32::MAX, f32::min),
+        f(1, f32::MIN, f32::max),
+    )
+}
+
+/// Fills `out` (`bw` x `bh`, RGBA) with the part seen through the quad `q`;
+/// (`minx`, `miny`) is the screen point of the buffer's top left. One pass
+/// per row: the row meets the four edges, and the span between the
+/// outermost hits takes its texture coordinates by linear steps (no
+/// perspective correction). Source pixels are picked, not filtered, and
+/// a source pixel with alpha 0 leaves the buffer as it was.
+fn raster_quad(
+    out: &mut [u8],
+    bw: usize,
+    bh: usize,
+    minx: f64,
+    miny: f64,
+    q: &[Corner; 4],
+    part: &Part,
+) {
+    let (pw, ph) = (part.width as f64, part.height as f64);
+    for j in 0..bh {
+        let y = miny + j as f64;
+        // (x, u, v) of the leftmost and the rightmost hit.
+        let mut lo: Option<(f64, f64, f64)> = None;
+        let mut hi: Option<(f64, f64, f64)> = None;
+        for e in 0..4 {
+            let (a, b) = (&q[e], &q[(e + 1) % 4]);
+            let t = (y - a[1] as f64) / (b[1] as f64 - a[1] as f64);
+            if !(0.0..=1.0).contains(&t) {
+                continue;
+            }
+            let at = |i: usize| a[i] as f64 + (b[i] as f64 - a[i] as f64) * t;
+            let hit = (at(0), at(3), at(4));
+            if lo.is_none_or(|l| hit.0 <= l.0) {
+                lo = Some(hit);
+            }
+            if hi.is_none_or(|h| hit.0 > h.0) {
+                hi = Some(hit);
+            }
+        }
+        let (Some(lo), Some(hi)) = (lo, hi) else {
+            continue;
+        };
+        let span = hi.0 - lo.0;
+        if span == 0.0 {
+            continue;
+        }
+        let mut x = lo.0;
+        while x <= hi.0 {
+            let col = (x - minx).trunc();
+            if col >= 0.0 && (col as usize) < bw {
+                let k = (x - lo.0) / span;
+                let u = lo.1 + (hi.1 - lo.1) * k;
+                let v = lo.2 + (hi.2 - lo.2) * k;
+                let sx = (u * pw - 0.4).floor();
+                let sy = (v * ph - 0.4).floor();
+                if sx >= 0.0 && sx < pw && sy >= 0.0 && sy < ph {
+                    let s = (sy as usize * part.width as usize + sx as usize) * 4;
+                    if part.rgba[s + 3] != 0 {
+                        let d = (j * bw + col as usize) * 4;
+                        out[d..d + 4].copy_from_slice(&part.rgba[s..s + 4]);
+                    }
+                }
+            }
+            x += 1.0;
+        }
+    }
+}
+
+/// Draws a picture scaled by `scale` and turned by `rot` (degrees about x,
+/// y and z) about the centre of its canvas, with the canvas origin at
+/// (x, y). The whole picture is one rectangle; its turned outline gets a
+/// buffer that is centred on the picture. Every part is rastered into
+/// such a buffer and drawn with its own mode and the layer alpha.
+fn blit_rotated(
+    canvas: &mut Canvas,
+    pic: &Picture,
+    x: i32,
+    y: i32,
+    alpha: u8,
+    scale: f64,
+    rot: [f32; 3],
+) {
+    if pic.width == 0 || pic.height == 0 || scale.is_nan() || scale <= 0.0 || scale > 64.0 {
+        return;
+    }
+    let size = (pic.width, pic.height);
+    let Some(whole) = quad(size, (0, 0, size.0, size.1), scale as f32, rot) else {
+        return;
+    };
+    let (minx, maxx, miny, maxy) = bounds(&whole);
+    let (bw, bh) = ((maxx - minx).trunc() as i64, (maxy - miny).trunc() as i64);
+    if bw <= 0 || bh <= 0 || bw * bh > 1 << 24 {
+        return;
+    }
+    let ox = x as i64 + (size.0 as i64 - bw) / 2;
+    let oy = y as i64 + (size.1 as i64 - bh) / 2;
+    let (ox, oy) = (
+        ox.clamp(-1 << 30, 1 << 30) as i32,
+        oy.clamp(-1 << 30, 1 << 30) as i32,
+    );
+    for part in &pic.parts {
+        if part.width == 0 || part.height == 0 {
+            continue;
+        }
+        let rect = (part.x, part.y, part.width, part.height);
+        let Some(q) = quad(size, rect, scale as f32, rot) else {
+            continue;
+        };
+        let mut rgba = vec![0u8; bw as usize * bh as usize * 4];
+        raster_quad(
+            &mut rgba,
+            bw as usize,
+            bh as usize,
+            minx as f64,
+            miny as f64,
+            &q,
+            part,
+        );
+        let flat = Part {
+            x: 0,
+            y: 0,
+            width: bw as u32,
+            height: bh as u32,
+            rgba,
+            blend: part.blend,
+            opacity: part.opacity,
+        };
+        blit_part(canvas, &flat, ox, oy, alpha);
+    }
+}
+
 /// Draws one drawn slot: its picture moved by the slot position, the draw
 /// offset of the slot and the view `offset`. A part picked by a keyframe
 /// script shows that part only; a scale other than 1 resamples the parts.
@@ -285,7 +487,9 @@ fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
         }
         _ => &**p,
     };
-    if (s.scale - 1.0).abs() < 1e-9 {
+    if s.rotation.iter().any(|&a| a != 0.0) {
+        blit_rotated(canvas, p, x, y, s.alpha, s.scale, s.rotation);
+    } else if (s.scale - 1.0).abs() < 1e-9 {
         blit(canvas, p, x, y, s.alpha);
     } else {
         blit_scaled(canvas, p, x, y, s.alpha, s.scale);

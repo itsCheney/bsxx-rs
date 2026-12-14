@@ -1957,6 +1957,97 @@ mod fx {
         assert_eq!(px(&c, 3, 2), [0; 4]);
     }
 
+    fn turned_slot(w: u32, h: u32, rot: [f32; 3]) -> Canvas {
+        let mut l = Layers::new();
+        let p = l.push(2, "x");
+        let mut pic = solid(w, h, [9, 9, 9, 255]);
+        // A marked block in the top left corner.
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let i = (y * w as usize + x) * 4;
+            pic.parts[0].rgba[i..i + 4].copy_from_slice(&[200, 0, 0, 255]);
+        }
+        l.slots[p].picture = Some(Rc::new(pic));
+        l.slots[p].x = 2;
+        l.slots[p].y = 1;
+        l.slots[p].rotation = rot;
+        compose(&l, 12, 12)
+    }
+
+    fn covered(c: &Canvas) -> Vec<(u32, u32)> {
+        let mut v = vec![];
+        for y in 0..c.height {
+            for x in 0..c.width {
+                if px(c, x, y)[3] != 0 {
+                    v.push((x, y));
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn quarter_turn_about_z_swaps_the_sides_about_the_centre() {
+        // 6 wide, 4 tall at (2, 1): centre (5, 3). Turned, it is about 4
+        // wide and 6 tall about the same centre.
+        let c = turned_slot(6, 4, [0.0, 0.0, 90.0]);
+        let cov = covered(&c);
+        let (x0, x1) = (
+            cov.iter().map(|p| p.0).min().unwrap(),
+            cov.iter().map(|p| p.0).max().unwrap(),
+        );
+        let (y0, y1) = (
+            cov.iter().map(|p| p.1).min().unwrap(),
+            cov.iter().map(|p| p.1).max().unwrap(),
+        );
+        assert!(x1 - x0 <= 4 && y1 - y0 >= 4, "{x0}..{x1} {y0}..{y1}");
+        assert!((2..=4).contains(&x0));
+        // The marked top left corner went to the bottom left.
+        let mark: Vec<_> = (0..12)
+            .flat_map(|y| (0..12).map(move |x| (x, y)))
+            .filter(|&(x, y)| px(&c, x, y)[0] > 100)
+            .collect();
+        assert!(!mark.is_empty());
+        assert!(mark.iter().all(|&(x, y)| x <= 5 && y >= 4), "{mark:?}");
+    }
+
+    #[test]
+    fn turn_about_y_narrows_and_a_flat_turn_shows_nothing() {
+        let wide = covered(&turned_slot(8, 4, [0.0, 0.0, 0.0])).len();
+        assert_eq!(wide, 32);
+        let narrow = covered(&turned_slot(8, 4, [0.0, 60.0, 0.0]));
+        assert!(!narrow.is_empty() && narrow.len() < 24, "{}", narrow.len());
+        // Edge on: the area is about zero and nothing is drawn.
+        assert!(covered(&turned_slot(8, 4, [0.0, 90.0, 0.0])).len() < 4);
+        // A half turn about z keeps the size and swaps the corners.
+        let c = turned_slot(4, 4, [0.0, 0.0, 180.0]);
+        assert!(covered(&c).len() >= 9);
+        assert!(covered(&c)
+            .iter()
+            .all(|&(x, y)| px(&c, x, y)[0] == 9 || (x >= 2 && y >= 1)));
+    }
+
+    #[test]
+    fn keyframe_angles_set_the_slot_per_axis() {
+        let k = parse(
+            b"<layer fps=\"10\" end=\"10\"><frame no=\"0\" z_angle=\"0\"/>\
+              <frame no=\"10\" z_angle=\"90\"/></layer>",
+            0,
+        );
+        let st = k.sample(5).unwrap();
+        assert_eq!(st.angles, [None, None, Some(45.0)]);
+        let mut l = Layers::new();
+        let p = l.push(2, "x");
+        l.slots[p].rotation = [3.0, 4.0, 5.0];
+        let mut notes = vec![];
+        crate::actions::Named {
+            script: Rc::new(k),
+            saved_alpha: 255,
+        }
+        .init(&mut l.slots[p], &mut notes);
+        // Only the axis with keys changes.
+        assert_eq!(l.slots[p].rotation, [3.0, 4.0, 0.0]);
+    }
+
     fn choice_asm(entries: Vec<(u16, u16, u32)>) -> Asm {
         let mut a = Asm::new();
         a.entries = entries;

@@ -43,6 +43,8 @@
 | Keyframe script: load and parse, `<layer>`, `<frame>`, tokenizer | 0x456B30, 0x458A30, 0x458510, 0x458430 |
 | Keyframe script: task init, sample, apply | 0x455FA0, 0x456D30, 0x456880 |
 | Keyframe script: frame from time, loop length | 0x455F10, 0x455EE0 |
+| Turned picture: quad builder (scale, x, y, z turns, projection), axis turns, projection, signed area, bounds | 0x495780, 0x4953B0, 0x4954A0, 0x495590, 0x495680, 0x495B00, 0x495BE0 |
+| Turned picture: draw branch and scanline fill | 0x494330, 0x494DE0 |
 | Script resource table, script archive scan (`anm`, `define`) | 0x47E6A0, 0x469E70 |
 | Attach (0x3F), parts object attach and commands, per-frame update | 0x42BD60, 0x501380, 0x5014C0, 0x500E40 |
 | Choice value register lookup (header entries) | 0x44B830 |

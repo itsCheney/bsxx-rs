@@ -170,9 +170,10 @@ fn apply(slot: &mut Slot, kf: &Keyframes, st: &State, full: bool, notes: &mut Ve
     if st.view.is_some() {
         notes.push("keyframe view rectangle: not applied".into());
     }
-    if st.angles.is_some_and(|a| a != (0.0, 0.0, 0.0)) {
-        // The units and the quad maths were not read.
-        notes.push("keyframe rotation: not applied".into());
+    for (r, a) in slot.rotation.iter_mut().zip(st.angles) {
+        if let Some(a) = a {
+            *r = a as f32;
+        }
     }
     if !full && (st.pos.is_some() || st.scale.is_some()) {
         // Guess: a parts object ignores position and scale of its script.

@@ -64,11 +64,14 @@ Type 6 plays a named keyframe script (`name,number`). The script is a text file 
 - `number` is added to `no`, `begin` and `end` (so it delays the script); a `begin` or `end` the file does not give stays 0;
 - `count` passes; past `end` the start moves by the pass length (`ceil(999/fps + 1000/fps * end)` ms);
 - position is the anchor point (default centre), opacity is percent, scale draws the picture larger or smaller about its centre (nearest neighbour is a Guess);
+- `x_angle`, `y_angle` and `z_angle` are degrees and tween like the other tracks; an axis with no keys is left as it was (Read). A slot with any non-zero angle is drawn as a turned picture, see below;
 - at the end the slot gets the last key's position and opacity; with `continue` false the opacity becomes 0 (Read); when a script has no opacity key the opacity from before is kept;
 - if frame 0 is before `begin` and `takeover` is false the slot is hidden (opacity 0) until the first key;
 - while skipping, a named action that is the only task is finished at once (Guess for the exact condition).
 
-Not applied: rotation (the units and the quad maths were not read), the `view` rectangle (a crop), and `layer` for pictures that are one strip rather than several parts (a picture with several parts shows only the chosen one).
+Turned pictures (Read, except where marked): the picture is one rectangle of its canvas size, moved half a pixel up and left, scaled about its middle, turned about x, then y, then z (the z turn is `x' = x cos + y sin`, `y' = y cos - x sin`, with y pointing down), and projected with an eye 500 pixels away (`x * 500 / (500 + z)`), so x and y turns are a 3D tilt, not a scale. A projected rectangle of zero area is not drawn. The outline's bounding box (size cut to whole pixels) gets a buffer that is centred on the picture; each row is filled between the leftmost and rightmost edge hit, the texture coordinates run linearly along the row (no perspective correction), and a source pixel is picked without filtering and copied only when its alpha is not 0. The buffer then goes through the usual blit, so layer alpha and blend modes work as for any picture. Parts of a multi-part picture are filled one by one into buffers of the whole outline, each with its own mode. Guess: the rounding of the texture lookup (`floor(u * w - 0.4)`) and the origin of the buffer rows; the two faces of a picture (different front and back frames) are not modelled. The slot keeps the three angles (`rotation`), and saves read and write them.
+
+Not applied: the `view` rectangle (a crop), and `layer` for pictures that are one strip rather than several parts (a picture with several parts shows only the chosen one).
 
 Opcode 0x3F attaches a script to a layer (Guess: any slot, the engine wants a parts object) and starts it on the clock. Only opacity, `delta_pos` and `layer` are applied (a parts object has no position or scale of its own). It is not a task; nothing waits for it. It plays `count` passes (0 loops for ever) and holds the last frame. `*set<N>`, `*stop[<N>]` and `*resume` are commands on the attached script; what they exactly do is a Guess, in the engine they set a frame, a stop frame and the restart.
 
@@ -270,7 +273,7 @@ Named `system` commands that only the older engine builds have (`session/gaps.rs
 
 - Windows: the right click that hides the windows, the face picture of the message window (where the face name comes from is not known), the multi-message slots, the cut-in and counter overlays, window opacity, the hover state and item frame of the select window, the date and number displays of the information window, and sliding in `show area`.
 - Text: the bold weight of the font and the vertical writing of a face starting with `@`.
-- Keyframe scripts: rotation, the `view` crop, strip pictures for the `layer` track; the auto start of a parts object's script when its picture loads.
+- Keyframe scripts: the `view` crop, strip pictures for the `layer` track; the auto start of a parts object's script when its picture loads.
 - View mode 0 (look at an anchor): the anchor numbers and the database file are not read, so it is reported.
 - Composite picture names starting with `|`; frame numbers of a picture; blend modes above 11 (a mask blit). The `is animeted` system command is not answered, so scripts that wait on it with a host-less runner take their no-animation branch.
 - Character pictures: the position database offsets, and the extra face variants.

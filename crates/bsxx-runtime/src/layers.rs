@@ -35,6 +35,8 @@ pub struct Slot {
     pub frame: u32,
     /// Size factor from a keyframe script; 1.0 is normal.
     pub scale: f64,
+    /// Turn about the x, y and z axes in degrees, from a keyframe script.
+    pub rotation: [f32; 3],
     /// Extra draw offset, kept apart from the position.
     pub delta: (i32, i32),
     /// Vertical shift of a tall character picture by the free-sight view
@@ -62,6 +64,7 @@ impl Slot {
             alpha: 255,
             frame: 0,
             scale: 1.0,
+            rotation: [0.0; 3],
             delta: (0, 0),
             view_y: 0,
             part: None,

@@ -299,6 +299,7 @@ impl Session {
         slot.alpha = base.alpha;
         slot.frame = base.frame;
         slot.scale = base.scale as f64;
+        slot.rotation = base.rotation;
         match o.visibility {
             0xFF => slot.state = State::Hidden,
             0xFE => slot.state = State::Failed,
@@ -371,7 +372,7 @@ impl Session {
                     alpha: s.alpha,
                     alpha_padding: [0; 3],
                     scale: s.scale as f32,
-                    rotation: [0.0; 3],
+                    rotation: s.rotation,
                     unknown_94: 0,
                     unknown_98: 0,
                 },
@@ -399,6 +400,9 @@ impl Session {
         b.alpha = f.alpha;
         if b.scale as f64 != s.scale {
             b.scale = f.scale;
+        }
+        if b.rotation.map(f32::to_bits) != f.rotation.map(f32::to_bits) {
+            b.rotation = f.rotation;
         }
         if (o.visibility == 0xFF) != (fresh.visibility == 0xFF)
             || (o.visibility == 0xFE) != (fresh.visibility == 0xFE)
