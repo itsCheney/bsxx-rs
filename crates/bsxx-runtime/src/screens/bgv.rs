@@ -5,9 +5,8 @@
 //!
 //! The layout comes from the brace file `bgv_layout` of the game's
 //! resources. Voices play as looping background voices of the character
-//! (Guess: the room plays them the way the game plays its background
-//! voices); the sliders move the options' volumes, the same ones the config
-//! screen has.
+//! (Read: the same voice kind as the `bgv` opcode); the sliders move the
+//! options' volumes, the same ones the config screen has.
 
 use super::button::Strip;
 use super::cg::{inside, layout_strip, Placed};

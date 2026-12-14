@@ -608,7 +608,8 @@ impl Screen for Viewer {
         }
         // The first frame of these pictures is a plain white box; the
         // second is the button at rest and the third under the pointer
-        // (Guess: the use of the first frame is not known).
+        // (Read: the engine's hit test looks only at the first frame, so it
+        // is the mask; which frames show rest and hover is a Guess).
         let frame = |hit: ViewHit| 1 + usize::from(self.hover == Some(hit));
         for (strip, hit) in [
             (&self.prev, ViewHit::Prev),

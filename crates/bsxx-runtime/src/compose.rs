@@ -60,8 +60,9 @@ pub fn blit(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8) {
 }
 
 /// The opacity a part is drawn with: its own opacity times the layer alpha.
-/// Guess: the original keeps one opacity per picture and the layer's alpha
-/// scales it; the product is rounded to nearest.
+/// Guess: the engine keeps one opacity byte per picture object (actions
+/// overwrite it); how it meets a part's own opacity was not settled. The
+/// product is rounded to nearest.
 fn combined_opacity(alpha: u8, opacity: u8) -> u32 {
     match (alpha, opacity) {
         (255, o) => o as u32,
@@ -211,8 +212,8 @@ fn blend_pixel(mode: u8, src: &[u8], dst: &mut [u8], o: u32) {
 
 /// Draws a picture made `scale` times as large about the centre of its
 /// canvas, with the canvas origin at (x, y). Every part is resampled on its
-/// own and keeps its mode. Guess: nearest-neighbour sampling; the original's
-/// filter was not read.
+/// own and keeps its mode. Nearest-neighbour sampling (Read: one source pixel
+/// per output pixel, no filter).
 fn blit_scaled(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8, scale: f64) {
     if pic.width == 0 || scale.is_nan() || scale <= 0.0 || scale > 64.0 {
         return;

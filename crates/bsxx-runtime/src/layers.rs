@@ -114,7 +114,7 @@ impl Layers {
         let i = if n >= 0 {
             n as i64
         } else {
-            // Guess: the last slot counts, even a free one.
+            // Read: free slots count in the numbering.
             len + n as i64
         };
         (0..len).contains(&i).then_some(i as usize)
