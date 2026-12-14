@@ -20,8 +20,9 @@ use std::cell::RefCell;
 /// Entries the ring holds (Read).
 pub const RING: usize = 50;
 
-/// Rows a wheel notch scrolls. Guess: the original reads a per-user byte
-/// whose setter was not found.
+/// Rows a wheel notch scrolls. Guess: the original scrolls by a byte of
+/// the system settings (a notch with a fraction would scroll nothing);
+/// the place that sets the byte was not found.
 const WHEEL_ROWS: i32 = 3;
 
 /// The text shown when the log is empty (Read).
@@ -80,8 +81,10 @@ pub fn ring_entries(vm: &Vm) -> Vec<Entry> {
 }
 
 /// The bar knob: where it starts and how long it is, in pixels of a bar
-/// `len` long. Guess: the knob is `lines / total` of the bar and moves in
-/// proportion to the position.
+/// `len` long. The original draws a part of the bar picture and the whole
+/// bar when everything fits (Read); Guess: the part is `lines / total` of
+/// the bar and moves in proportion to the position (the expression is
+/// not recoverable from the decompile).
 pub fn knob(top: usize, max: usize, lines: usize, total: usize, len: u32) -> (u32, u32) {
     if total <= lines || max == 0 {
         return (0, len);
@@ -350,16 +353,13 @@ impl Screen for Backlog {
             Input::Move(x, y) => self.hover = self.at(x, y),
             Input::Down(x, y) => {
                 self.hover = self.at(x, y);
-                self.press.down(self.hover.map(Hit::id));
-            }
-            Input::Up(x, y) => {
-                self.hover = self.at(x, y);
-                if let Some(id) = self.press.up(self.hover.map(Hit::id)) {
+                if let Some(id) = self.press.down(self.hover.map(Hit::id)) {
                     self.fire(ctx, Hit::from_id(id));
                     // The hit under the pointer changes with the scroll.
                     self.hover = self.at(x, y);
                 }
             }
+            Input::Up(..) => self.press.up(),
             // Wheel up and PageUp show older text.
             Input::Wheel(d) if d > 0 => {
                 self.scroll(-WHEEL_ROWS);

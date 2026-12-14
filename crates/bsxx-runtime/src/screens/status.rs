@@ -18,9 +18,12 @@
 //!
 //! Conditions are small expressions over `#` and `@` variables. The engine
 //! has a general expression reader for them; the layout of the game uses
-//! only `==` and `!=` against a number. Guess: the other comparisons, `&&`,
-//! `||`, `!`, `+`, `-` and `*` work as in C, and a variable the script does
-//! not have reads as 0.
+//! only `==` and `!=` against a number. The engine's evaluator knows
+//! `== != < > <= >= && || + - * / % & |` (Read; a division or modulo by zero
+//! ends the whole evaluation with 0, here the part reads 0) and a variable
+//! the script does not have reads as 0 (Read). Guess: the precedence is the
+//! one of C, and the unary `!` and `-` are accepted although the evaluator
+//! has no case for them.
 
 use super::button::{self, HitMask, Strip, SysSound};
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
@@ -62,6 +65,10 @@ enum Op {
     Add,
     Sub,
     Mul,
+    Div,
+    Rem,
+    BitAnd,
+    BitOr,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,10 +145,12 @@ impl Parser<'_> {
         let ops: &[&[(&str, Op)]] = &[
             &[("||", Op::Or)],
             &[("&&", Op::And)],
+            &[("|", Op::BitOr)],
+            &[("&", Op::BitAnd)],
             &[("==", Op::Eq), ("!=", Op::Ne)],
             &[("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)],
             &[("+", Op::Add), ("-", Op::Sub)],
-            &[("*", Op::Mul)],
+            &[("*", Op::Mul), ("/", Op::Div), ("%", Op::Rem)],
         ];
         let Some(here) = ops.get(level) else {
             return self.unary();
@@ -149,7 +158,13 @@ impl Parser<'_> {
         let mut left = self.bin(level + 1)?;
         'more: loop {
             for &(tok, op) in *here {
-                if self.eat(tok) {
+                // A single `|` or `&` must not be half of `||` or `&&`.
+                let hit = match tok {
+                    "|" => self.eat_op("|", b"|"),
+                    "&" => self.eat_op("&", b"&"),
+                    _ => self.eat(tok),
+                };
+                if hit {
                     let right = self.bin(level + 1)?;
                     left = Expr::Bin(op, Box::new(left), Box::new(right));
                     continue 'more;
@@ -234,6 +249,10 @@ impl Cond {
                     Op::Add => x.wrapping_add(y),
                     Op::Sub => x.wrapping_sub(y),
                     Op::Mul => x.wrapping_mul(y),
+                    Op::Div => x.checked_div(y).unwrap_or(0),
+                    Op::Rem => x.checked_rem(y).unwrap_or(0),
+                    Op::BitAnd => x & y,
+                    Op::BitOr => x | y,
                 }
             }
         }
@@ -251,7 +270,8 @@ struct Slot {
     pic: Picture,
     x: i32,
     y: i32,
-    /// `None`: no condition, always shown (Guess).
+    /// `None`: no condition; the slot is never shown (Read: the evaluator
+    /// gives 0 for an empty condition).
     cond: Option<Cond>,
 }
 
@@ -448,13 +468,10 @@ impl Screen for StatusScreen {
             Input::Move(x, y) => {
                 self.point(ctx, x, y);
             }
-            Input::Down(x, y) => self.press = self.point(ctx, x, y),
-            Input::Up(x, y) => {
-                let at = self.point(ctx, x, y);
+            Input::Down(x, y) => {
+                self.press = self.point(ctx, x, y);
                 if let Some(p) = self.press.take() {
-                    if at == Some(p) {
-                        self.fire(ctx, p);
-                    }
+                    self.fire(ctx, p);
                 }
             }
             Input::RightDown(..) | Input::Key(KeyCode::Tab) => ctx.close(ScreenResult::Resume),
@@ -475,7 +492,7 @@ impl Screen for StatusScreen {
                 blit(canvas, b, 0, 0, 255);
             }
             for s in &page.slots {
-                if s.cond.as_ref().is_none_or(|c| c.holds(ctx.vm)) {
+                if s.cond.as_ref().is_some_and(|c| c.holds(ctx.vm)) {
                     blit(canvas, &s.pic, s.x, s.y, 255);
                 }
             }
@@ -555,6 +572,11 @@ mod tests {
         assert_eq!(ok("1 + 2 * 3 == 7 && !0"), Some(true));
         assert_eq!(ok("(1 < 2) || @none"), Some(true));
         assert_eq!(ok("#missing >= 1"), Some(false));
+        assert_eq!(
+            ok("7 % 4 == 3 && 6 / 4 == 1 && (5 & 4) == 4 && (1 | 2) == 3"),
+            Some(true)
+        );
+        assert_eq!(ok("5 / 0"), Some(false));
         assert_eq!(ok("@v =="), None);
         assert_eq!(ok("@v == 1 x"), None);
     }
@@ -566,10 +588,11 @@ mod tests {
         let s = StatusScreen::open(&mut ctx).unwrap();
         drop(ctx);
         let c = render(&mut r, &s);
-        // @v is 0: slot a and b are off, c has no condition.
+        // @v is 0: slot a and b are off, c has no condition and is never
+        // shown.
         assert_eq!(red(&c, 5, 25), 0);
         assert_eq!(red(&c, 35, 25), 0);
-        assert_eq!(red(&c, 65, 25), 200);
+        assert_eq!(red(&c, 65, 25), 0);
         r.vm.globals[0] = 1;
         let c = render(&mut r, &s);
         assert_eq!(red(&c, 5, 35), 100);

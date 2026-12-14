@@ -189,15 +189,15 @@ impl DressState {
     }
 
     /// Costumes seen in percent of all (the `strip` kind of `達成率`): the
-    /// float product truncated, 100 when there are none (Guess for the
-    /// rounding).
+    /// count times 100.0 over the total, rounded down, and 100 when there
+    /// are none (Read).
     pub fn seen_percent(&self) -> u32 {
         let total: usize = self.tables.iter().map(Vec::len).sum();
         if total == 0 {
             return 100;
         }
         let seen = self.tables.iter().flatten().filter(|c| c.seen != 0).count();
-        (seen as f32 * 100.0 / total as f32) as u32
+        (seen * 100 / total) as u32
     }
 
     /// The seen bytes per character, as `common.dat` holds them.

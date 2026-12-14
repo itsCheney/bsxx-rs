@@ -242,23 +242,24 @@ impl Hover {
     }
 }
 
-/// Click tracking. Guess: a click fires on the release, when the cursor is
-/// still over the button the press began on (the spec says the edge is
-/// unknown).
+/// Click tracking. A click fires on the press, over the button under the
+/// pointer (Read: the window procedure turns the left button down message
+/// into the click event and has no case for the release).
 #[derive(Debug, Default, Clone)]
 pub struct Press {
     down: Option<usize>,
 }
 
 impl Press {
-    pub fn down(&mut self, on: Option<usize>) {
+    /// The button fired by a press over `on`, if any.
+    pub fn down(&mut self, on: Option<usize>) -> Option<usize> {
         self.down = on;
+        on
     }
 
-    /// The button fired by a release over `on`, if any.
-    pub fn up(&mut self, on: Option<usize>) -> Option<usize> {
-        let d = self.down.take()?;
-        (on == Some(d)).then_some(d)
+    /// The button is let go; nothing fires.
+    pub fn up(&mut self) {
+        self.down = None;
     }
 
     pub fn pressed(&self) -> Option<usize> {
@@ -361,14 +362,11 @@ impl ButtonObject {
         self.hover = over;
     }
 
-    pub fn down(&mut self, px: i32, py: i32) {
-        self.press.down(self.contains(px, py).then_some(0));
-    }
-
-    /// The button is released. `usable` says whether the action may run now
-    /// (the caller knows about busy windows and open screens); a refused
-    /// click plays `cancel`. `lamp_ms` keeps the fired frame for that long.
-    pub fn up(
+    /// The button is pressed, which is the click. `usable` says whether the
+    /// action may run now (the caller knows about busy windows and open
+    /// screens); a refused click plays `cancel`. `lamp_ms` keeps the fired
+    /// frame for that long.
+    pub fn down(
         &mut self,
         ctx: &mut ScreenCtx,
         px: i32,
@@ -377,7 +375,7 @@ impl ButtonObject {
         lamp_ms: u64,
     ) -> Option<Click> {
         let on = self.contains(px, py).then_some(0);
-        self.press.up(on)?;
+        self.press.down(on)?;
         if self.enabled && usable {
             play(ctx, SysSound::Done);
             if lamp_ms > 0 {
@@ -454,15 +452,12 @@ mod tests {
     }
 
     #[test]
-    fn press_fires_on_release_over_the_same_button() {
+    fn press_fires_on_the_press() {
         let mut p = Press::default();
-        p.down(Some(2));
-        assert_eq!(p.up(Some(2)), Some(2));
-        p.down(Some(2));
-        assert_eq!(p.up(Some(3)), None);
-        p.down(None);
-        assert_eq!(p.up(None), None);
-        assert_eq!(p.up(Some(2)), None);
+        assert_eq!(p.down(Some(2)), Some(2));
+        p.up();
+        assert_eq!(p.pressed(), None);
+        assert_eq!(p.down(None), None);
     }
 
     #[test]

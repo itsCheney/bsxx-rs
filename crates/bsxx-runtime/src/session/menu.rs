@@ -224,20 +224,15 @@ impl Session {
                 let at = self.button_at(x, y);
                 self.menu.hover = at.filter(|&i| self.button_usable(self.button_action(i)));
                 self.menu.press = at;
-                at.is_some()
-            }
-            Input::Up(x, y) => {
-                let at = self.button_at(x, y);
-                let began = self.menu.press.take();
-                match (began, at) {
-                    (Some(a), Some(b)) if a == b => {
-                        self.fire(b);
+                match at {
+                    Some(i) => {
+                        self.fire(i);
                         true
                     }
-                    (Some(_), _) => true,
-                    _ => false,
+                    None => false,
                 }
             }
+            Input::Up(..) => self.menu.press.take().is_some(),
             _ => false,
         }
     }

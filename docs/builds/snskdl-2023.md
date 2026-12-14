@@ -193,3 +193,12 @@ How these fit together is in [../sound.md](../sound.md).
 | View control: cfg load, hit, set preset, click, sync knob from a picture; tall picture shift, fixed position lookup | 0x4CBA10, 0x4CB640, 0x4CB950, 0x4CB9C0, 0x4CB520; 0x4FA780, 0x44F4C0 |
 | Input events (right button and Tab 0x10001, left click 0x10000, F6 0x10019, F7 0x1001A): handler; window procedure with the key and mouse tables | 0x40BB60; 0x447860 |
 | Windows hide (core virtual 0xD8), show (0xD4), clear skip bit (0x124), clear auto bit (0x12C) | 0x40DE30, 0x40DD20, 0x411CC0, 0x411DB0 |
+| Mouse messages: left down is the click event (no release case), wheel up and down events, per-key events; input handler wheel step | 0x447860; 0x40BB60 |
+| View control: set position by delta, clamp, knob offset, position from the pointer; free-sight and dress wheel handlers | 0x4CB9C0, 0x408070, 0x4080B0, 0x4080F0; 0x4ECE20, 0x4E7CD0 |
+| Backlog: scroll by a float step, knob clip fields | 0x4CC750; 0x4CC120 |
+| Default settings (effect word from the core value, layer actions, volumes), and where the core value is built | 0x44E2F0; 0x44D6E0 (system initialiser, stores 0x80001D97 and the cfg additions) |
+| CG percent (variants unlocked over all, as doubles times 100.0), per page and per CG counts, prev and next CG | 0x471EF0, 0x471F30, 0x471F80, 0x471FF0, 0x4720B0; 0x471860, 0x471970 |
+| Scene percent (seen over all as doubles times 100.0) | 0x4868C0 |
+| Strip percent (costumes seen over all, floor) and the `floor` helper | 0x44F0A0, 0x54A590 |
+| Named command `達成率` (kinds `cg`, `scene`, `strip`; others 0) | 0x418100 |
+| Status conditions: postfix evaluator, operand value, condition parser; slot draw by the evaluator result | 0x45C880, 0x45C7E0, 0x45C6A0; 0x4F0050 |

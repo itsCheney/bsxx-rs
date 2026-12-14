@@ -127,14 +127,11 @@ impl Screen for Confirm {
             Input::Move(x, y) => self.hover = self.at(x, y),
             Input::Down(x, y) => {
                 self.hover = self.at(x, y);
-                self.press.down(self.hover);
-            }
-            Input::Up(x, y) => {
-                self.hover = self.at(x, y);
-                if let Some(i) = self.press.up(self.hover) {
+                if let Some(i) = self.press.down(self.hover) {
                     self.answer(ctx, i == 0);
                 }
             }
+            Input::Up(..) => self.press.up(),
             // The default button of the original box is yes.
             Input::Key(KeyCode::Enter) => self.answer(ctx, true),
             Input::Key(KeyCode::Escape) => self.answer(ctx, false),

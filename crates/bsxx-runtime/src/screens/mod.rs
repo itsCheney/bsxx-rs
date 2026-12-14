@@ -261,7 +261,7 @@ pub fn saveload_screen(ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
 /// Checked before the host. `title` opens the title screen; `config` (or
 /// `open config`) the config screen; `open save` and `open load` the data
 /// screen (the argument after a comma, a page, is ignored, as the original
-/// does for these two). Guess: the argument of `open` is the screen's name.
+/// does for these two). The argument of `open` is the screen's name (Read).
 pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
     let lower = cmd.trim().to_lowercase();
     let mut words = lower.split_whitespace();

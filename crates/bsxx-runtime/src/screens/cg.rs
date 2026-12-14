@@ -403,7 +403,9 @@ pub fn step(dat: &CgDat, seen: &[u8], at: At, forward: bool) -> At {
     };
     let (page, cg) = order[to];
     let list = dat.unlocked_variants(&dat.pages[page][cg], seen);
-    // Guess: going back lands on the last picture of the previous CG.
+    // Going back lands on the last unlocked picture of the previous CG
+    // (Read: the previous CG sets the variant count, the next CG -1, then
+    // the variant step runs).
     let variant = if forward { list.first() } else { list.last() };
     At {
         page,
@@ -572,7 +574,7 @@ impl Screen for Viewer {
     fn input(&mut self, ctx: &mut ScreenCtx, ev: Input) {
         match ev {
             Input::Move(x, y) => self.hover = Some(self.hit(x, y)),
-            Input::Up(x, y) => match self.hit(x, y) {
+            Input::Down(x, y) => match self.hit(x, y) {
                 ViewHit::Prev => self.go(ctx, false),
                 ViewHit::Next | ViewHit::Picture => self.go(ctx, true),
                 ViewHit::Exit => ctx.close(ScreenResult::Resume),

@@ -436,16 +436,13 @@ impl Screen for Museum {
                 if let Some(r) = &mut self.room {
                     self.held = r.press(ctx, x, y);
                 }
+                if let Some(h) = self.press.take() {
+                    self.fire(ctx, h);
+                }
             }
             Input::Up(x, y) => {
                 self.hover = self.hit_at(x, y);
                 self.held = false;
-                let down = self.press.take();
-                if let (Some(d), Some(h)) = (down, self.hover) {
-                    if d == h {
-                        self.fire(ctx, h);
-                    }
-                }
             }
             Input::Wheel(d) => {
                 // Guess: the wheel goes to the room under the pointer, which

@@ -123,16 +123,11 @@ impl Screen for FreeSight {
                     self.dragging = true;
                     set_view_pos(&mut ctx.options.dress, self.view.meter_value(y));
                 }
-            }
-            Input::Up(x, y) => {
-                self.dragging = false;
-                let at = self.point(ctx, x, y);
                 if let Some(h) = self.press.take() {
-                    if at == Some(h) {
-                        self.fire(ctx, h);
-                    }
+                    self.fire(ctx, h);
                 }
             }
+            Input::Up(..) => self.dragging = false,
             Input::RightDown(..) | Input::Key(KeyCode::Tab) => self.cancel(ctx),
             Input::Wheel(d) => {
                 let st = &mut ctx.options.dress;
@@ -215,6 +210,15 @@ mod tests {
             Some(ScreenStep::Close(ScreenResult::Resume))
         ));
         assert_eq!(ctx.options.dress.view, [0, 0]);
+    }
+
+    #[test]
+    fn the_meter_value_is_the_height_share_of_the_region() {
+        let mut r = rig();
+        let mut ctx = r.ctx();
+        let mut s = FreeSight::open(&mut ctx).unwrap();
+        click(&mut s, &mut ctx, 85, 35);
+        assert!((view_pos(&ctx.options.dress) - 0.25).abs() < 1e-6);
     }
 
     #[test]

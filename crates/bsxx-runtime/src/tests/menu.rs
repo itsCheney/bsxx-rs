@@ -31,16 +31,16 @@ fn buttons_toggle_auto_and_hold() {
     let mut s = menu_session();
     assert!(s.menu_hit(1, 2 + 2));
     assert!(!s.menu_hit(6, 6));
-    // Auto: press and release on the button.
+    // Auto: the press is the click.
     s.input(Input::Down(1, 4));
     s.input(Input::Up(1, 4));
     assert!(s.auto);
     s.input(Input::Down(1, 4));
     s.input(Input::Up(1, 4));
     assert!(!s.auto);
-    // A release elsewhere does nothing.
-    s.input(Input::Down(1, 4));
-    s.input(Input::Up(6, 6));
+    // A press elsewhere does nothing, and neither does a release.
+    s.input(Input::Down(6, 6));
+    s.input(Input::Up(1, 4));
     assert!(!s.auto);
     // Hold starts on and goes off.
     assert_eq!(s.menu_lamps()[2], 1);

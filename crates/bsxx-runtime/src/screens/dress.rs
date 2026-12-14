@@ -608,16 +608,11 @@ impl Screen for DressScreen {
                     let v = self.view.as_ref().map_or(0.0, |vc| vc.meter_value(y));
                     set_view_pos(&mut ctx.options.dress, v);
                 }
-            }
-            Input::Up(x, y) => {
-                self.dragging = false;
-                let at = self.point(ctx, x, y);
                 if let Some(h) = self.press.take() {
-                    if at == Some(h) {
-                        self.fire(ctx, h);
-                    }
+                    self.fire(ctx, h);
                 }
             }
+            Input::Up(..) => self.dragging = false,
             Input::RightDown(..) | Input::Key(KeyCode::Tab) => self.back(ctx),
             Input::Wheel(d) if self.ch.is_none() && self.view.is_some() => {
                 let st = &mut ctx.options.dress;

@@ -2912,12 +2912,11 @@ mod title_tests {
         s.input(Input::Down(6, 3));
         s.input(Input::Up(6, 3));
         assert_eq!(s.screen_names(), ["title"]);
-        // Pressing on one and releasing outside does nothing either.
-        s.input(Input::Down(1, 1));
-        s.input(Input::Up(6, 3));
+        // A release over a button does nothing: the press is the click.
+        s.input(Input::Up(1, 1));
         assert_eq!(s.screen_names(), ["title"]);
         s.input(Input::Down(1, 1));
-        s.input(Input::Up(1, 1));
+        s.input(Input::Up(6, 3));
         assert!(!s.screen_open());
         s.run_until_blocked(100).unwrap();
         let marks: Vec<_> = s

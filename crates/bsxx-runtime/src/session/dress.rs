@@ -125,9 +125,10 @@ impl Session {
     /// 2 hip) puts the picture's row `fixed - screen height` at the top of
     /// the screen (Read); the free position `p` (0 to 1) does the same for
     /// row `(picture height - screen height) * p`. Guess: the sign of the
-    /// free case; the original's expression has the opposite one, which
-    /// would push the picture off the screen, so the shift is taken as the
-    /// same direction as the presets.
+    /// free case; the original's expression is `(picture height - screen
+    /// height) * p` with the opposite sign to the presets' `screen height -
+    /// fixed` (Read), but the base place of a tall picture is not known, so
+    /// the shift is kept in the direction of the presets.
     pub(super) fn tall_shift(
         &self,
         fixed: Option<[i32; 3]>,

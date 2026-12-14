@@ -514,6 +514,11 @@ impl Session {
         if let Some(c) = &s.game_cfg {
             crate::screens::config::default_volumes(&mut s.options, c);
             crate::screens::config::default_window_color(&mut s.options, c);
+            // The classic config screen is the one with a base picture.
+            let classic = c
+                .section("config screen")
+                .is_some_and(|s| s.get("config base").is_some());
+            s.options.effects = crate::screens::config::default_effects(Some(c), classic);
         }
         for n in notes {
             s.report(n);
@@ -952,7 +957,8 @@ impl Session {
         }
         // The museum reads the seen flags of the common file when a click
         // may open the gallery or a picture.
-        if matches!(ev, Input::Up(..)) && self.screens.last().is_some_and(|s| s.name() == "museum")
+        if matches!(ev, Input::Down(..))
+            && self.screens.last().is_some_and(|s| s.name() == "museum")
         {
             self.sync_museum_flags();
         }
@@ -1017,29 +1023,6 @@ impl Session {
         }
         self.screens = r.below;
         self.open_named("open museum");
-    }
-
-    /// What `get cg NAME` and `get scene NAME` of a named command do: the
-    /// share of unlocked pictures or scenes, in percent, goes into the
-    /// variable. Guess: the command is `get <what> <variable>`.
-    fn percent_command(&mut self, cmd: &str) -> bool {
-        let words: Vec<&str> = cmd.split_whitespace().collect();
-        let [get, what, var] = words[..] else {
-            return false;
-        };
-        if !get.eq_ignore_ascii_case("get") {
-            return false;
-        }
-        self.sync_museum_flags();
-        let value = match what.to_lowercase().as_str() {
-            "cg" => self.cg_percent(),
-            "scene" => self.scene_percent(),
-            _ => return false,
-        };
-        if !self.set_var_named(var, value.unwrap_or(0) as i32) {
-            self.report(format!("get {what}: no variable {var:?}"));
-        }
-        true
     }
 
     /// Takes the top screen off the stack, runs `f` on it with a context,
@@ -2510,7 +2493,7 @@ impl Session {
                     if self.old_command(&cmd) {
                         return Ok(());
                     }
-                    if self.open_named(&cmd) || self.percent_command(&cmd) {
+                    if self.open_named(&cmd) {
                         return Ok(());
                     }
                     let handled = match self.host.as_mut() {

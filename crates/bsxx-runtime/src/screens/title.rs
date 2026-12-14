@@ -171,15 +171,11 @@ impl Screen for TitleScreen {
             Input::Down(x, y) => {
                 let at = self.lookup(x, y);
                 self.hover.update(ctx, at);
-                self.press.down(at);
-            }
-            Input::Up(x, y) => {
-                let at = self.lookup(x, y);
-                self.hover.update(ctx, at);
-                if let Some(i) = self.press.up(at) {
+                if let Some(i) = self.press.down(at) {
                     self.fire(ctx, i);
                 }
             }
+            Input::Up(..) => self.press.up(),
             Input::Key(KeyCode::Escape) => {}
             _ => {}
         }

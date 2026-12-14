@@ -162,19 +162,19 @@ impl CgDat {
         cg.variants.iter().any(|v| self.variant_unlocked(v, seen))
     }
 
-    /// Seen CGs in percent of all, rounded down (Guess: the formula).
+    /// Unlocked variants in percent of all variants (Read): the engine
+    /// divides the two counts as doubles, multiplies by 100.0 and cuts the
+    /// fraction, so 29 of 100 gives 28.
     pub fn percent(&self, seen: &[u8]) -> u32 {
-        let total = self.total();
-        if total == 0 {
+        let variants = || self.pages.iter().flatten().flat_map(|c| &c.variants);
+        let total = variants().count();
+        let n = variants()
+            .filter(|v| self.variant_unlocked(v, seen))
+            .count();
+        if n == 0 || total == 0 {
             return 0;
         }
-        let n = self
-            .pages
-            .iter()
-            .flatten()
-            .filter(|c| self.cg_seen(c, seen))
-            .count();
-        (n * 100 / total) as u32
+        (n as f64 / total as f64 * 100.0) as u32
     }
 
     /// Index of the name in the list, ignoring nothing (exact match).
@@ -257,15 +257,33 @@ mod tests {
     }
 
     #[test]
-    fn star_names_are_always_seen_and_percent_counts_cgs() {
+    fn star_names_are_always_seen_and_percent_counts_variants() {
         let cg = CgDat::parse(&build()).unwrap();
         let mut seen = vec![0u8; cg.names.len()];
-        // Only the second CG ("*b") is unlocked.
-        assert_eq!(cg.percent(&seen), 33);
+        // Only the variant of the second CG ("*b") is unlocked: 1 of 4.
+        assert_eq!(cg.percent(&seen), 25);
         seen[4] = 1;
         seen[5] = 1;
-        assert_eq!(cg.percent(&seen), 66);
+        assert_eq!(cg.percent(&seen), 50);
         // A short flag array reads as not seen.
-        assert_eq!(cg.percent(&[]), 33);
+        assert_eq!(cg.percent(&[]), 25);
+    }
+
+    #[test]
+    fn percent_cuts_the_double_product() {
+        let one = |i: u16| Cg {
+            variants: vec![Variant {
+                flag: 0,
+                images: vec![i],
+                groups: vec![],
+            }],
+        };
+        // 29 of 100 is 28.999... as a double times 100, so it gives 28.
+        let cgs = (0..100).map(|n| one(u16::from(n >= 29))).collect();
+        let d = CgDat {
+            pages: vec![cgs],
+            names: vec!["*a".into(), "b".into()],
+        };
+        assert_eq!(d.percent(&[]), 28);
     }
 }

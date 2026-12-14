@@ -71,16 +71,55 @@ pub fn default_window_color(o: &mut Options, cfg: &GameCfg) {
     }
 }
 
+/// The effect switches a fresh start and the reset button give (Read). The
+/// 2023 engine starts from the master switch and the bits 0, 1, 2, 4, 7, 8,
+/// 10, 11 and 12; `extend` in `[config screen]` adds the cut-in, under hair
+/// and ahe switches; otherwise a `[detailed effect setting]` adds the cut-in
+/// and its `additional default enable` list names `hair_mode` and `ahe_mode`
+/// to switch those on. The older programs (`classic`) start from the master
+/// switch and bits 0, 1, 2, 4 and 7, with the cut-in added when the
+/// detailed section exists.
+pub fn default_effects(cfg: Option<&GameCfg>, classic: bool) -> u32 {
+    let mut v = if classic { 0x8000_0097 } else { 0x8000_1D97 };
+    let Some(c) = cfg else { return v };
+    let detail = c.section("detailed effect setting");
+    if classic {
+        if detail.is_some() {
+            v |= FX_CUTIN;
+        }
+    } else if c
+        .section("config screen")
+        .is_some_and(|s| s.get("extend").is_some())
+    {
+        v |= FX_CUTIN | FX_UNDER_HAIR | FX_AHE;
+    } else if let Some(d) = detail {
+        v |= FX_CUTIN;
+        for name in d.list("additional default enable") {
+            match name {
+                "hair_mode" => v |= FX_UNDER_HAIR,
+                "ahe_mode" => v |= FX_AHE,
+                _ => {}
+            }
+        }
+    }
+    v
+}
+
 /// What the reset button does (Read): every option goes back to its default.
 /// The screen mode stays.
 pub fn reset_options(o: &mut Options, cfg: Option<&GameCfg>) {
+    reset_options_for(o, cfg, false);
+}
+
+/// `reset_options` for the older classic config screen when `classic`.
+pub fn reset_options_for(o: &mut Options, cfg: Option<&GameCfg>, classic: bool) {
     o.wipe = true;
     o.text_speed = DEFAULT_SPEED;
     o.auto_factor = f64::from(DEFAULT_SPEED);
     o.layer_actions = u32::MAX;
-    // Guess: the engine takes the default switches from a value it keeps
-    // elsewhere; all on is used here.
-    o.effects = u32::MAX;
+    // The default switches are a value the engine works out at start-up
+    // (Read).
+    o.effects = default_effects(cfg, classic);
     o.cease_skip = false;
     o.skip_unread = false;
     o.voice_mode = 0;
@@ -240,8 +279,8 @@ impl Setting {
     }
 
     /// Detail effects can only be chosen while the master switch is on.
-    /// Guess: the layout says a switch is shown disabled when the effects
-    /// are off.
+    /// Read in the classic screen (the detail button does nothing and the
+    /// switches show off); Guess for the layout screen's disabled frame.
     pub fn disabled(self, o: &Options) -> bool {
         let detail = match self {
             Setting::Fx(m) => m != FX_ALL,
@@ -833,16 +872,16 @@ impl Screen for ConfigScreen {
                         self.drag = Some(i);
                         self.set_slider(ctx, i, x);
                     }
-                    _ => self.press.down(at),
+                    _ => {
+                        if let Some(i) = self.press.down(at) {
+                            self.fire(ctx, i);
+                        }
+                    }
                 }
             }
-            Input::Up(x, y) => {
+            Input::Up(..) => {
                 self.drag = None;
-                let at = self.at(x, y);
-                self.hover.update(ctx, at);
-                if let Some(i) = self.press.up(at) {
-                    self.fire(ctx, i);
-                }
+                self.press.up();
             }
             // Guess: the back key closes the screen like the back button.
             Input::Key(KeyCode::Escape) => ctx.close(ScreenResult::Resume),
@@ -992,6 +1031,18 @@ mod tests {
     }
 
     #[test]
+    fn default_effects_follow_the_cfg() {
+        let cfg = |t: &str| GameCfg::parse(t.as_bytes()).unwrap();
+        assert_eq!(default_effects(None, false), 0x8000_1D97);
+        assert_eq!(default_effects(None, true), 0x8000_0097);
+        let c = cfg("[config screen]\nextend = 1\n");
+        assert_eq!(default_effects(Some(&c), false), 0x8000_1D97 | 0x68);
+        let c = cfg("[detailed effect setting]\nadditional default enable = hair_mode\n");
+        assert_eq!(default_effects(Some(&c), false), 0x8000_1D97 | 0x28);
+        assert_eq!(default_effects(Some(&c), true), 0x8000_0097 | 8);
+    }
+
+    #[test]
     fn reset_restores_defaults() {
         let mut o = Options::from_config(&Config::default());
         o.text_speed = 0.1;
@@ -1002,7 +1053,7 @@ mod tests {
         o.voice_mode = 3;
         reset_options(&mut o, None);
         assert_eq!(o.text_speed, DEFAULT_SPEED);
-        assert_eq!(o.effects, u32::MAX);
+        assert_eq!(o.effects, 0x8000_1D97);
         assert!(!o.cease_skip);
         assert_eq!(o.voice_mode, 0);
         assert_eq!(o.window_color, [0, 0, 0, 0x80]);

@@ -90,8 +90,8 @@ impl SceneDat {
         self.scenes.iter().position(|s| s.name == name)
     }
 
-    /// Seen scenes in percent of all, rounded down (Guess: the formula is
-    /// the one of the CG gallery).
+    /// Seen scenes in percent of all (Read): the two counts divided as
+    /// doubles, times 100.0, the fraction cut off.
     pub fn percent(&self, seen: &[u8]) -> u32 {
         if self.scenes.is_empty() {
             return 0;
@@ -99,7 +99,7 @@ impl SceneDat {
         let n = (0..self.scenes.len())
             .filter(|&i| seen.get(i).is_some_and(|&b| b != 0))
             .count();
-        (n * 100 / self.scenes.len()) as u32
+        (n as f64 / self.scenes.len() as f64 * 100.0) as u32
     }
 }
 

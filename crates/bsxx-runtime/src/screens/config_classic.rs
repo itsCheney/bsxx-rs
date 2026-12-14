@@ -11,8 +11,8 @@
 
 use super::button::{self, HitMask, Hover, Press, Strip, SysSound};
 use super::config::{
-    push_volumes, reset_options, slider_value, Param, Setting, FX_ALL, FX_BLINK, FX_CUTIN,
-    FX_STEAM, FX_X_COUNTDOWN,
+    push_volumes, reset_options_for, slider_value, Param, Setting, FX_AHE, FX_ALL, FX_BLINK,
+    FX_CUTIN, FX_CUTIN_ANIME, FX_PARTS_ANIME, FX_STEAM, FX_UNDER_HAIR, FX_X_COUNTDOWN,
 };
 use super::dialog::{Confirm, Yes};
 use super::title::LABEL_TITLE;
@@ -34,60 +34,57 @@ const ID_QUIT: u8 = 127;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Eff {
     Wipe,
-    Layer,
-    Forced,
+    /// A layer action bit: 0 for `layer action`, `n + 1` for
+    /// `forced action<n>` (Read).
+    Layer(u32),
+    PartsAnime,
+    CutinAnime,
     Blink,
     Cutin,
     XCount,
     Hair,
+    Ahe,
     Steam,
 }
 
 impl Eff {
-    /// Where the value lives. Only the effects whose cfg names match a
-    /// runtime effect are applied; the others are kept as named flags and
-    /// nothing reads them yet (the bit mapping of the original is not known).
-    fn flag(self) -> Option<&'static str> {
+    /// The bit of the effect word (Read: eye anime 1, parts anime 2, cut-in
+    /// anime 4, cut-in 8, x count 0x10, under hair 0x20, ahe 0x40, steam
+    /// 0x80).
+    fn bit(self) -> u32 {
         match self {
-            Eff::Forced => Some("classic forced action"),
-            Eff::Hair => Some("classic hair mode"),
-            _ => None,
+            Eff::Blink => FX_BLINK,
+            Eff::PartsAnime => FX_PARTS_ANIME,
+            Eff::CutinAnime => FX_CUTIN_ANIME,
+            Eff::Cutin => FX_CUTIN,
+            Eff::XCount => FX_X_COUNTDOWN,
+            Eff::Hair => FX_UNDER_HAIR,
+            Eff::Ahe => FX_AHE,
+            Eff::Steam => FX_STEAM,
+            Eff::Wipe | Eff::Layer(_) => 0,
         }
     }
 
-    fn bit(self) -> Option<u32> {
-        match self {
-            Eff::Blink => Some(FX_BLINK),
-            Eff::Cutin => Some(FX_CUTIN),
-            Eff::XCount => Some(FX_X_COUNTDOWN),
-            Eff::Steam => Some(FX_STEAM),
-            _ => None,
-        }
-    }
-
+    /// How the switch shows (Read): everything but the hair and ahe
+    /// switches needs the master switch of the effects.
     fn on(self, o: &Options) -> bool {
-        if let Some(f) = self.flag() {
-            // Guess: all on by default, except the hair switch.
-            return o.flags.get(f).copied().unwrap_or(self != Eff::Hair);
-        }
+        let master = o.effects & FX_ALL != 0;
         match self {
             Eff::Wipe => Setting::Wipe.on(o),
-            Eff::Layer => o.layer_actions != 0,
-            _ => o.effects & self.bit().unwrap_or(0) != 0,
+            Eff::Layer(n) => master && o.layer_actions >> n & 1 != 0,
+            Eff::Hair | Eff::Ahe => o.effects & self.bit() != 0,
+            _ => master && o.effects & self.bit() != 0,
         }
     }
 
+    /// A click on the switch (Read): a layer action flips its own bit, the
+    /// wipe switch is set on when the master switch is off, the others flip
+    /// their bit.
     fn toggle(self, o: &mut Options) {
-        let now = self.on(o);
-        if let Some(f) = self.flag() {
-            o.flags.insert(f.to_string(), !now);
-            return;
-        }
         match self {
-            Eff::Wipe => o.wipe = !o.wipe,
-            // Guess: the layer action switch sets or clears every kind.
-            Eff::Layer => o.layer_actions = if now { 0 } else { u32::MAX },
-            _ => o.effects ^= self.bit().unwrap_or(0),
+            Eff::Wipe => o.wipe = !Setting::Wipe.on(o),
+            Eff::Layer(n) => o.layer_actions ^= 1 << n,
+            _ => o.effects ^= self.bit(),
         }
     }
 }
@@ -171,8 +168,8 @@ struct Slider {
 }
 
 impl Slider {
-    /// Guess: the region starts at the bar picture and is as wide as it;
-    /// the value is `(x - left) / (width - 1)`.
+    /// The region starts at the place of the bar and is as wide as its
+    /// picture; the value is `(x - left) / (width - 1)` (Read).
     fn value_at(&self, x: i32) -> f32 {
         slider_value(x, self.x, self.bar.width as i32)
     }
@@ -438,9 +435,12 @@ impl ClassicConfig {
                 (100 + i, 48 + 2 * i, 49 + 2 * i),
             );
         }
-        // Guess: the volume channels follow the labels of the base picture:
-        // all, BGM, sound effects, ambience, voice, background voice and the
-        // BGM level while a voice plays.
+        // The channel numbers are those of the original's setter (Read): 0 is
+        // the master volume, 1 the BGM, 2 and 3 the two sound groups, 4 and 5
+        // the two voice groups and 6 the BGM level while a voice plays. Which
+        // sound group is the effects and which the ambience, and which voice
+        // group is the background voice, follows the labels of the base
+        // picture (Guess).
         let vols = [
             Param::Master,
             Param::Bgm,
@@ -473,15 +473,27 @@ impl ClassicConfig {
             let mut p = l.page(s, true);
             for (k, id, e) in [
                 ("effect mode", 0, Eff::Wipe),
-                ("layer action", 1, Eff::Layer),
-                ("forced action0", 2, Eff::Forced),
-                ("eye anime", 9, Eff::Blink),
+                ("layer action", 1, Eff::Layer(0)),
                 ("cutin", 6, Eff::Cutin),
+                ("cutin anime", 7, Eff::CutinAnime),
+                ("parts anime", 8, Eff::PartsAnime),
+                ("eye anime", 9, Eff::Blink),
                 ("x count", 10, Eff::XCount),
                 ("hair mode", 12, Eff::Hair),
                 ("steam mode", 13, Eff::Steam),
+                ("ahe mode", 14, Eff::Ahe),
             ] {
                 l.mark(&mut p, s, k, id, Mark::Eff(e));
+            }
+            // `forced action<n>` counts up while the key exists.
+            for n in 0..4u32 {
+                l.mark(
+                    &mut p,
+                    s,
+                    &format!("forced action{n}"),
+                    2 + n as u8,
+                    Mark::Eff(Eff::Layer(n + 1)),
+                );
             }
             l.button(&mut p, s, "back button", ID_BACK, Role::Common);
             p
@@ -585,7 +597,7 @@ impl ClassicConfig {
         match (self.mode, id, btn) {
             (Mode::Main, ID_RESET, _) => {
                 button::play(ctx, SysSound::Done);
-                reset_options(ctx.options, self.cfg.as_ref());
+                reset_options_for(ctx.options, self.cfg.as_ref(), true);
                 if let Some(s) = ctx.sound.as_mut() {
                     push_volumes(ctx.options, s);
                 }
@@ -694,18 +706,20 @@ impl Screen for ClassicConfig {
                         self.drag = Some(id);
                         self.set_slider(ctx, id, x);
                     }
-                    _ => self.press.down(at.map(usize::from)),
+                    _ => {
+                        if let Some(id) = self.press.down(at.map(usize::from)) {
+                            self.fire(ctx, id as u8);
+                        }
+                    }
                 }
             }
-            Input::Up(x, y) => {
+            Input::Up(..) => {
                 self.drag = None;
-                let at = self.at(x, y);
-                self.hover.update(ctx, at.map(usize::from));
-                if let Some(id) = self.press.up(at.map(usize::from)) {
-                    self.fire(ctx, id as u8);
-                }
+                self.press.up();
             }
-            // Guess: the back key closes a sub screen, then the screen.
+            // Guess: the back key closes a sub screen, then the screen (the
+            // original maps Escape to closing the game window; the right
+            // button and Tab are its back events).
             Input::Key(KeyCode::Escape) => {
                 if self.mode == Mode::Main {
                     ctx.close(ScreenResult::Resume);
@@ -824,6 +838,30 @@ mod tests {
 
     fn open(r: &mut Rig) -> ClassicConfig {
         ClassicConfig::open(&mut r.ctx()).unwrap()
+    }
+
+    #[test]
+    fn effect_switches_flip_their_own_bits() {
+        let mut o = Options::from_config(&crate::session::Config::default());
+        o.effects = 0x8000_0097;
+        o.layer_actions = u32::MAX;
+        // A layer action flips only its own bit.
+        Eff::Layer(0).toggle(&mut o);
+        assert_eq!(o.layer_actions, u32::MAX - 1);
+        Eff::Layer(3).toggle(&mut o);
+        assert_eq!(o.layer_actions, u32::MAX - 1 - 8);
+        assert!(!Eff::Layer(0).on(&o) && Eff::Layer(1).on(&o));
+        // The hair switch is a bit of the effect word, off at the start.
+        assert!(!Eff::Hair.on(&o));
+        Eff::Hair.toggle(&mut o);
+        assert_eq!(o.effects, 0x8000_00B7);
+        // Without the master switch the others show off, hair and ahe not.
+        o.effects &= !FX_ALL;
+        assert!(Eff::Hair.on(&o) && !Eff::Blink.on(&o) && !Eff::Layer(1).on(&o));
+        // The wipe switch turns on when the master switch is off.
+        o.wipe = false;
+        Eff::Wipe.toggle(&mut o);
+        assert!(o.wipe);
     }
 
     #[test]

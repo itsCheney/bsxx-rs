@@ -16,7 +16,7 @@ pub(super) const NORMAL: usize = 1;
 pub(super) const HOVER: usize = 2;
 pub(super) const SELECTED: usize = 3;
 
-/// How far one wheel notch moves the free view position (Guess).
+/// How far one wheel notch moves the free view position (Read).
 pub(super) const WHEEL_STEP: f32 = 0.05;
 
 /// A strip with its place.
@@ -83,7 +83,7 @@ impl ViewControl {
 
     /// The meter or the preset button under a point. A button counts where
     /// its normal frame is not clear; the meter is its whole region and
-    /// wins (Guess: the original tests the meter first).
+    /// wins (Read: the original tests the meter region first).
     pub fn hit_at(&self, x: i32, y: i32) -> Option<ViewHit> {
         let (x0, y0, x1, y1) = self.region;
         if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
@@ -95,13 +95,12 @@ impl ViewControl {
         })
     }
 
-    /// The position a point of the meter stands for: the knob's centre is
-    /// put at the point (the span is the meter height minus the knob; a
-    /// Guess).
+    /// The position a point of the meter stands for: its distance from the
+    /// top of the region over the region height (Read; the knob's size
+    /// does not enter).
     pub fn meter_value(&self, y: i32) -> f32 {
-        let kh = self.knob.as_ref().map_or(0, |k| k.strip.height as i32);
-        let span = (self.region.3 - self.region.1 - kh).max(1) as f32;
-        ((y - self.region.1 - kh / 2) as f32 / span).clamp(0.0, 1.0)
+        let span = (self.region.3 - self.region.1) as f32;
+        ((y - self.region.1) as f32 / span).clamp(0.0, 1.0)
     }
 
     /// Draws the preset buttons (the chosen one selected, the hovered one
@@ -128,9 +127,11 @@ impl ViewControl {
 
     pub fn paint_knob(&self, canvas: &mut Canvas, st: &DressState) {
         if let Some(k) = &self.knob {
-            let span = (self.region.3 - self.region.1 - k.strip.height as i32).max(0);
-            let y = self.region.1 + (view_pos(st) * span as f32).round() as i32;
-            k.strip.draw(canvas, self.region.0, y, 0, 255);
+            // The knob is drawn at its own place moved down by the region
+            // height times the position, truncated (Read).
+            let span = (self.region.3 - self.region.1) as f32;
+            let y = k.y + (view_pos(st) * span) as i32;
+            k.strip.draw(canvas, k.x, y, 0, 255);
         }
     }
 }
