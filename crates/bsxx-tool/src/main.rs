@@ -49,7 +49,7 @@ usage: bsxx-tool <command> ...
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
   snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
-       [--then step] [--until map] [--mouse X,Y] [--click X,Y] [--title N] [--museum N]
+       [--then step] [--until map] [--mouse X,Y] [--click X,Y] [--pick X,Y] [--title N] [--museum N]
        [--museum-click X,Y] [--museum-mouse X,Y] [--wheel N] [--no-windows]
        [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
@@ -1051,6 +1051,8 @@ fn snap(a: &[&str]) -> Res {
     let mut no_windows = false;
     let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
     let mut screen_clicks: Vec<(i32, i32)> = Vec::new();
+    // Clicks for the map phases after the first one, in order.
+    let mut later_picks: std::collections::VecDeque<(i32, i32)> = Default::default();
     let mut then: Vec<&str> = Vec::new();
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
     let mut it = a.iter();
@@ -1085,12 +1087,14 @@ fn snap(a: &[&str]) -> Res {
             },
             "--saves" => saves = Some(value()?),
             "--no-windows" => no_windows = true,
-            "--mouse" | "--click" => {
+            "--mouse" | "--click" | "--pick" => {
                 let v = value()?;
                 let (x, y) = v.split_once(',').ok_or(format!("{arg} is X,Y"))?;
                 let p = (x.trim().parse()?, y.trim().parse()?);
                 if arg == "--mouse" {
                     mouse = Some(p);
+                } else if arg == "--pick" {
+                    later_picks.push_back(p);
                 } else {
                     screen_clicks.push(p);
                 }
@@ -1274,6 +1278,10 @@ fn snap(a: &[&str]) -> Res {
             Stop::Map if to_map => {
                 to_map = false;
                 pointer(&mut s, &screen_clicks, mouse);
+            }
+            Stop::Map if !later_picks.is_empty() => {
+                let p = later_picks.pop_front().into_iter().collect::<Vec<_>>();
+                pointer(&mut s, &p, None);
             }
             Stop::Map | Stop::Quit | Stop::Time => break,
         }
