@@ -14,6 +14,7 @@ pub mod bu;
 pub mod button;
 pub mod cg;
 pub mod config;
+pub mod config_classic;
 pub mod dialog;
 pub mod draw;
 pub mod dress;
@@ -273,7 +274,7 @@ pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
     let name = name.split(',').next().unwrap_or(name);
     match name {
         "title" => title::TitleScreen::open(ctx).map(|t| Box::new(t) as Box<dyn Screen>),
-        "config" => config::ConfigScreen::open(ctx).map(|c| Box::new(c) as Box<dyn Screen>),
+        "config" => config::open_screen(ctx),
         "backlog" => backlog::Backlog::open(ctx).map(|b| Box::new(b) as Box<dyn Screen>),
         "dress" => dress::DressScreen::open(ctx).map(|d| Box::new(d) as Box<dyn Screen>),
         "status" => status::StatusScreen::open(ctx).map(|s| Box::new(s) as Box<dyn Screen>),

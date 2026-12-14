@@ -139,8 +139,8 @@ impl TitleScreen {
                 Some(m) => ctx.push(Box::new(m)),
                 None => ctx.report("title: museum"),
             },
-            CONFIG => match super::config::ConfigScreen::open(ctx) {
-                Some(c) => ctx.push(Box::new(c)),
+            CONFIG => match super::config::open_screen(ctx) {
+                Some(c) => ctx.push(c),
                 None => ctx.report("title: config screen"),
             },
             QUIT => ctx.push(Box::new(Confirm::new(

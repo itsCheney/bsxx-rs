@@ -195,7 +195,7 @@ impl Param {
         }
     }
 
-    fn is_volume(self) -> bool {
+    pub(super) fn is_volume(self) -> bool {
         !matches!(self, Param::Speed | Param::Auto | Param::Color(_))
     }
 }
@@ -492,6 +492,15 @@ impl Builder<'_, '_> {
             other => self.ctx.report(format!("config: function {other}")),
         }
     }
+}
+
+/// Opens the config screen of the game: the one built from a layout file
+/// when the game has it, else the classic one built from the cfg keys.
+pub fn open_screen(ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
+    if let Some(c) = ConfigScreen::open(ctx) {
+        return Some(Box::new(c));
+    }
+    super::config_classic::ClassicConfig::open(ctx).map(|c| Box::new(c) as Box<dyn Screen>)
 }
 
 impl ConfigScreen {
