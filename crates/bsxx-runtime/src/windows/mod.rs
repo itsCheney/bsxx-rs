@@ -344,6 +344,44 @@ impl Windows {
         b
     }
 
+    /// Text for the screens that draw message-style text of their own (the
+    /// backlog): lays `text` out with the game's font, wrapped at `wrap_px`
+    /// pixels, and draws all of it into a bitmap of `w` x `h` starting at
+    /// `origin`. `tint` multiplies the colour when it is not 0 (the same
+    /// rule as the speaker name). Returns the bitmap, how many lines the
+    /// text took and the notes to report. The bitmap is empty when the
+    /// game's text settings are incomplete.
+    pub fn text_block(
+        &self,
+        text: &str,
+        wrap_px: i32,
+        (w, h): (i32, i32),
+        origin: (i32, i32),
+        tint: u32,
+    ) -> (Bitmap, i32, Vec<String>) {
+        let mut style = self.style.clone();
+        if style.width > 0 {
+            style.line_length = (wrap_px / style.width).max(1);
+        }
+        let l = text::layout(text, &style, [255; 3]);
+        let lines = l
+            .glyphs
+            .iter()
+            .map(|g| g.y / style.height.max(1))
+            .max()
+            .map_or(0, |m| m + 1);
+        let mut b = self.text_bitmap(&l, w, h, origin, l.glyphs.len());
+        if tint & 0xFFFFFF != 0 {
+            b.tint(rgb(tint));
+        }
+        (b, lines, l.reports)
+    }
+
+    /// Line pitch of the game's text in pixels.
+    pub fn line_height(&self) -> i32 {
+        self.style.height
+    }
+
     /// Where a window picture sits: its own position, or centred and resting
     /// on the bottom edge.
     fn base_pos(&self, pos: Option<(i32, i32)>, pic: &Picture) -> (i32, i32) {

@@ -127,6 +127,12 @@ pub struct Options {
     pub save_dir: Option<std::path::PathBuf>,
     /// Unix time to stamp saves with; the system clock when `None`.
     pub save_time: Option<i64>,
+    /// The CG seen flags of the common file, one byte per name of
+    /// `cg.dat`, as the session has them when a screen is asked to open
+    /// (the museum reads them). Filled by the session.
+    pub cg_seen: Vec<u8>,
+    /// Names the script marked as seen (opcode 0x25) in this run.
+    pub cg_seen_names: Vec<String>,
 }
 
 impl Options {
@@ -156,6 +162,8 @@ impl Options {
             flags: BTreeMap::new(),
             save_dir: None,
             save_time: None,
+            cg_seen: Vec::new(),
+            cg_seen_names: Vec::new(),
         }
     }
 }
@@ -695,7 +703,14 @@ impl Session {
 
     /// Puts a screen on the stack and tells it what is shown at that moment.
     fn push_screen(&mut self, mut screen: Box<dyn Screen>) {
-        let scene = self.snapshot();
+        // The backlog is drawn over the composed picture without the
+        // windows (Read: it takes the layer surfaces); the others get what
+        // is on the screen.
+        let scene = if screen.name() == "backlog" {
+            self.snapshot_scene()
+        } else {
+            self.snapshot()
+        };
         screen.opened(&scene);
         self.screens.push(screen);
     }
@@ -761,8 +776,24 @@ impl Session {
     }
 
     /// Sends an input event to the top screen. Without a screen the event is
-    /// dropped (a click for the script is [`Session::click`]).
+    /// dropped (a click for the script is [`Session::click`]), except wheel
+    /// up and PageUp: while a message or a choice waits they open the
+    /// backlog (Read).
     pub fn input(&mut self, ev: Input) {
+        if self.screens.is_empty() {
+            let up = matches!(ev, Input::Wheel(d) if d > 0)
+                || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
+            if up && matches!(self.wait, Wait::Message | Wait::Select) {
+                self.open_named("open backlog");
+            }
+            return;
+        }
+        // The museum reads the CG flags of the common file when a click
+        // may open the gallery or a picture.
+        if matches!(ev, Input::Up(..)) && self.screens.last().is_some_and(|s| s.name() == "museum")
+        {
+            self.options.cg_seen = self.save_common().cg_seen;
+        }
         if let Some(step) = self.with_top(|sc, ctx| {
             sc.input(ctx, ev);
             ScreenStep::Continue
@@ -2047,6 +2078,9 @@ impl Session {
             }
             0x25 => {
                 if let Some(n) = self.arg_text(1)? {
+                    if !self.options.cg_seen_names.contains(&n) {
+                        self.options.cg_seen_names.push(n.clone());
+                    }
                     self.events.push(Event::CgSeen(n));
                 }
             }

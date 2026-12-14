@@ -97,6 +97,11 @@ impl Strip {
         self.frames.is_empty()
     }
 
+    /// One frame as a part.
+    pub fn frame(&self, i: usize) -> Option<&Part> {
+        self.frames.get(i)
+    }
+
     /// The pixel of a frame; transparent outside.
     pub fn pixel(&self, frame: usize, x: i32, y: i32) -> [u8; 4] {
         let Some(f) = self.frames.get(frame) else {

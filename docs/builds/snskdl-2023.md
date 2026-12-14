@@ -146,3 +146,12 @@ How these fit together is in [../sound.md](../sound.md).
 | VM reset, jump to label by name, return to title | 0x44A010, 0x44B240, 0x411730 |
 | Open system screen by code, system-screen button dispatcher | 0x412640, 0x4129F0 |
 | Config: layout factory, slider value from cursor, reset to defaults | 0x4D7320, 0x4D5400, 0x44E2F0 |
+| Backlog: open from wheel up or PageUp, open screen by mode, result dispatcher | 0x40D3A0, 0x412640, 0x4129F0 |
+| Backlog: input handler (wheel and page keys), message ring push, ring entry decode, ring count | 0x40BB60, 0x44B9C0, 0x44B790, 0x403EF0 |
+| Backlog screen: init, hover and draw, click, scroll | 0x4CBAA0, 0x4CC120, 0x4CC560, 0x4CC750 |
+| Backlog row text: draw text, draw name, bounding box; voice list play | 0x4CA160, 0x499080, 0x4997F0, 0x466940 |
+| Museum: enter from the title, return, per-frame and back handler | 0x413E30, 0x413F50, 0x414110 |
+| Museum: init, enter (mode buttons and locked frames), hover and draw, click, build a mode | 0x4C2EB0, 0x4C3110, 0x4C34B0, 0x4C3A00, 0x4C4680 |
+| Museum: per-mode click, page rebuild, draw one thumb, close activity, leave | 0x4C5510, 0x4C5BA0, 0x4C6000, 0x4C6340, 0x4C65D0 |
+| CG list: load `cg.dat`, seen write and read, unlock variants, prev and next CG, prev and next variant, percent | 0x470950, 0x471190 and 0x471260, 0x471660, 0x471860 and 0x471970, 0x471A90 and 0x471AF0, 0x471EF0 |
+| CG viewer: open, per-frame hit and draw | 0x501A30, 0x501F60 |

@@ -135,7 +135,10 @@ impl TitleScreen {
                 Some(s) => ctx.push(s),
                 None => ctx.report("title: load screen"),
             },
-            MUSEUM => ctx.report("title: museum"),
+            MUSEUM => match super::museum::Museum::open(ctx) {
+                Some(m) => ctx.push(Box::new(m)),
+                None => ctx.report("title: museum"),
+            },
             CONFIG => match super::config::ConfigScreen::open(ctx) {
                 Some(c) => ctx.push(Box::new(c)),
                 None => ctx.report("title: config screen"),

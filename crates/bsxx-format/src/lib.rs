@@ -2,6 +2,7 @@
 //!
 //! - [`bsa`]: `BSAr` resource archives, a tree of folders and files.
 //! - [`bsg`]: `BSS-Graphics` images and `BSS-Composition` containers.
+//! - [`cgdat`]: `cg.dat`, the CG list of the gallery.
 //! - [`script`]: compiled `BSXScript 3.x` scripts.
 //! - [`iso`]: ISO 9660 disc images, read in place.
 //! - [`cfg`], [`layout`], [`anime`], [`link`]: the text files (`bsxx.cfg`,
@@ -16,6 +17,7 @@ pub mod bsa;
 pub mod bsg;
 mod bytes;
 pub mod cfg;
+pub mod cgdat;
 mod expr;
 pub mod game;
 pub mod iso;

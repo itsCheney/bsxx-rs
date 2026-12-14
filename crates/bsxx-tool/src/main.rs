@@ -49,7 +49,8 @@ usage: bsxx-tool <command> ...
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
   snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
-       [--mouse X,Y] [--click X,Y] [--font file] [--wav out.wav] -o out.png
+       [--mouse X,Y] [--click X,Y] [--title N] [--museum N] [--wheel N]
+       [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
@@ -1040,6 +1041,8 @@ fn snap(a: &[&str]) -> Res {
     let (mut dir, mut out, mut trace, mut font) = (None, None, None, None);
     let (mut wav, mut load) = (None, None);
     let mut title_button = None::<usize>;
+    let mut museum_button = None::<usize>;
+    let mut wheel = 0i32;
     let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
     let mut screen_clicks: Vec<(i32, i32)> = Vec::new();
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
@@ -1055,6 +1058,8 @@ fn snap(a: &[&str]) -> Res {
             "--wav" => wav = Some(value()?),
             "--load" => load = Some(value()?),
             "--title" => title_button = Some(value()?.parse()?),
+            "--museum" => museum_button = Some(value()?.parse()?),
+            "--wheel" => wheel = value()?.parse()?,
             "--open" => open = Some(value()?),
             "--saves" => saves = Some(value()?),
             "--mouse" | "--click" => {
@@ -1171,7 +1176,11 @@ fn snap(a: &[&str]) -> Res {
     // With --title the loop goes on past --clicks until the button is pressed
     // (the title only opens after the first phase runs).
     let mut round = 0u32;
-    while snap_wants_round(round, clicks, title_button.is_some()) {
+    while snap_wants_round(
+        round,
+        clicks,
+        title_button.is_some() || museum_button.is_some(),
+    ) {
         round += 1;
         let stop = s.run_until_blocked(SNAP_PHASE_MS)?;
         shown(&mut s)?;
@@ -1191,6 +1200,20 @@ fn snap(a: &[&str]) -> Res {
                 s.input(bsxx_runtime::screens::Input::Down(x, y));
                 s.input(bsxx_runtime::screens::Input::Up(x, y));
             }
+            // The same for the museum: button k is a mode (0 BGM to 4 bu).
+            Stop::Screen
+                if museum_button.is_some()
+                    && s.screen_names().last().is_some_and(|n| n == "museum") =>
+            {
+                let i = museum_button.take().unwrap_or(0);
+                let at = s.screen_buttons().get(i).copied();
+                let Some((x, y)) = at.filter(|p| p.0 >= 0) else {
+                    return Err(format!("the museum has no button {i}").into());
+                };
+                s.input(bsxx_runtime::screens::Input::Move(x, y));
+                s.input(bsxx_runtime::screens::Input::Down(x, y));
+                s.input(bsxx_runtime::screens::Input::Up(x, y));
+            }
             Stop::Message | Stop::Forever | Stop::Screen => {
                 s.click();
             }
@@ -1200,6 +1223,15 @@ fn snap(a: &[&str]) -> Res {
                 }
             }
             Stop::Quit | Stop::Time => break,
+        }
+    }
+    if wheel != 0 {
+        use bsxx_runtime::screens::Input;
+        // Run on to the next wait, then turn the wheel.
+        s.run_until_blocked(SNAP_PHASE_MS)?;
+        shown(&mut s)?;
+        for _ in 0..wheel.unsigned_abs() {
+            s.input(Input::Wheel(wheel.signum()));
         }
     }
     s.advance(ms)?;

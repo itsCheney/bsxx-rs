@@ -7,10 +7,16 @@
 //! other modules; this one only holds the trait, the context they get and
 //! the registry of named commands.
 
+pub mod backlog;
 pub mod button;
+pub mod cg;
 pub mod config;
 pub mod dialog;
+pub mod draw;
+pub mod museum;
 pub mod saveload;
+#[cfg(test)]
+pub(crate) mod testkit;
 pub mod title;
 
 use crate::clock::Rng;
@@ -256,6 +262,8 @@ pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
     match name {
         "title" => title::TitleScreen::open(ctx).map(|t| Box::new(t) as Box<dyn Screen>),
         "config" => config::ConfigScreen::open(ctx).map(|c| Box::new(c) as Box<dyn Screen>),
+        "backlog" => backlog::Backlog::open(ctx).map(|b| Box::new(b) as Box<dyn Screen>),
+        "museum" => museum::Museum::open(ctx).map(|m| Box::new(m) as Box<dyn Screen>),
         "save" if first == "open" => Some(saveload::open(saveload::SaveLoadKind::Save, ctx)),
         "load" if first == "open" => Some(saveload::open(saveload::SaveLoadKind::Load, ctx)),
         _ => None,
