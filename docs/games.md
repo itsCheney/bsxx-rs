@@ -3,7 +3,7 @@
 | Game | Release | Script | Status |
 | --- | --- | --- | --- |
 | [館 ～官能奇譚～ インモラルエディション](games/yakata.md) | 2020 | 3.2 | All archives, pictures and the script read |
-| [淫獄の放課後](games/ingoku.md) | 2023 | 3.3 | All archives, pictures and the script read; static check: same engine code as 侵蝕, expected to run like it (needs `max strip` 8 from the cfg) |
+| [淫獄の放課後](games/ingoku.md) | 2023 | 3.3 | All archives, pictures and the script read; static check: same engine code as 侵蝕, expected to run like it |
 | [侵蝕](games/shinshoku.md) | 2023 | 3.3 | All archives, pictures and the script read |
 | [キョウセイ支配](games/kyouseishihai.md) | 2024 | 3.3 | All archives, pictures and the script read; static check: disc build of the same engine, like 侵蝕 plus a status screen; unknown until the script runs |
 | [淫獄の放課後2](games/ingoku2.md) | 2025 | 3.3 | All archives, pictures and the script read; static check: same engine code as 侵蝕, expected to run like it |
