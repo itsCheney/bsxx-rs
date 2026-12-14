@@ -1,5 +1,5 @@
 > [!WARNING]
-> Early work. The file formats are read and the script VM runs headless; there is no picture or sound yet.
+> Early work. The games run headless: pictures, sound, windows, screens and original save files work, but there is no desktop player yet.
 
 # bsxx-rs
 
@@ -9,7 +9,7 @@ A reimplementation of BISHOP's BSXX engine in Rust. It reads the original game f
 
 ## Status
 
-The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, tables, labels, instruction lengths). The script VM runs scripts headless and logs the engine opcodes (`bsxx-tool run`). Per-game status is in [docs/games.md](docs/games.md).
+The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, tables, labels, instruction lengths). The script VM runs scripts headless and logs the engine opcodes (`bsxx-tool run`). The runtime draws the layers, transitions, windows and the engine screens (title, config, save and load, backlog, museum, map, dress, status), mixes the sound, and reads and writes the original save files; `bsxx-tool snap` runs a game and writes the screen as a PNG. Per-game status is in [docs/games.md](docs/games.md).
 
 ## Getting started
 
@@ -32,6 +32,8 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 - [Sound](docs/sound.md): the sound opcodes, files, mixer, volumes and fades.
 - [Engine and games](docs/engine.md): what all games share, the engine generations, screens set up by data, Lua.
 - [Runtime](docs/runtime.md): what the headless runtime does, and how sure each part is.
+- [Saves](docs/saves.md): the original save files and how the runtime maps them.
+- [Traces](docs/trace.md): comparing runs with the original program.
 - [Engine builds](docs/builds/): address tables of the programs read.
 - [Command line](docs/cli.md): `bsxx-tool`.
 - [Third-party references](THIRD_PARTY.md).
@@ -43,10 +45,11 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 | `bsxx-format` | File formats. No platform code. |
 | `bsxx-vm` | Script VM. Engine opcodes are handed back to the caller. No platform code. |
 | `bsxx-trace` | Trace files and the trace diff, for comparing runs with the original program ([docs/trace.md](docs/trace.md)). |
+| `bsxx-runtime` | The engine without a window: layers, actions, transitions, windows, screens and saves; draws the screen as an RGBA picture. |
 | `bsxx-audio` | Sound: Ogg Vorbis decoding, a software mixer and the sound opcodes' behaviour. Headless, no sound device. |
 | `bsxx-tool` | Command line tool to inspect a game folder, run a script headless and compare traces. |
 
-The runtime and the desktop player come next, in their own crates.
+The desktop player comes next, in its own crate.
 
 ## Rules for this project
 
