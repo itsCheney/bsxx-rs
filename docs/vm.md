@@ -104,7 +104,7 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 | 0x32 | sound_play | s, i repeat | The one-shot sound effect. Repeat 0 plays once, n plays n more times, negative loops. Skipped while skipping. |
 | 0x34 | select | inline u32 | Shows the registered choices and waits. |
 | 0x35 | wait | i mode, i time | Mode 0 and 1: time × 100 ms; 2: until effects end; 3 and up: until something else ends it. |
-| 0x36 | scene_mark | inline label | Marks a scene as seen in `scene.dat`. |
+| 0x36 | scene_mark | inline label | Marks a scene as seen in `scene.dat`; a negative operand ends a scene replay (see [runtime.md](runtime.md)). |
 | 0x37 | system | s command | Runs a named engine command: `title`, `staffroll`, `custom map`, `auto save` and others, some with arguments in the text. |
 | 0x38 | label | inline label | The code reached a label. |
 | 0x39 | image_change | i layer, s file, i kind, i, i | General layer setup (侵蝕 and later). |
