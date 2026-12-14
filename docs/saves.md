@@ -20,7 +20,7 @@ The game creates `save\` at start-up. If that fails, it tells the player that no
 | `save\no%03d` | One slot per file, no extension. Thumbnail and text are inside. |
 | `save\buex_ds%02d.dat` | Raw pixels of an extra drawing surface, width x height x 4 bytes. Not decoded. |
 
-Slot numbers (Files): the manual slot n is the file `no%03d` with n starting at 1, so `no001` is the first slot on the data screen. The quick save is `no-01` (slot -1). The auto save is slot 0 (`no000`, the top-left cell of the data screen); it is Read only, because the game wrote none in about 60 messages of play. The game writes it every time the custom map phase begins (Read); the runtime does the same, and the slot then holds UI mode 9. Files are rewritten in place, with no backup. (Read)
+Slot numbers (Files): the manual slot n is the file `no%03d` with n starting at 1, so `no001` is the first slot on the data screen. The quick save is `no-01` (slot -1). The auto save is slot 0 (`no000`, the top-left cell of the data screen). The game writes it every time the custom map phase begins; the runtime does the same. Files: 侵蝕 wrote `no000` on entering the first day map, and a manual save on the map (`no005`) holds UI mode 9 and the map's button objects (kind 0xA0, two-frame icons with their positions), which the reader decodes like any other layer. Files are rewritten in place, with no backup. (Read)
 
 ## The header hash
 
