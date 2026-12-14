@@ -10,15 +10,15 @@ pub mod cfg;
 pub mod text;
 
 use crate::compose::{blit_part, Canvas};
-use crate::picture::{load_picture, Assets, Part, Picture, BLEND_ALPHA};
-use cfg::{IconCfg, PlainWindowCfg, WindowsCfg};
+use crate::picture::{load_picture, Assets, HitMask, Part, Picture, BLEND_ALPHA};
+use cfg::{IconCfg, PlainWindowCfg, StripAt, WindowsCfg};
 use std::collections::HashMap;
 use std::rc::Rc;
 use text::{Bitmap, Fonts, Layout, Style};
 
 /// What the session tells the windows when it draws them.
 #[derive(Debug, Clone, Copy)]
-pub struct DrawState {
+pub struct DrawState<'a> {
     pub now_ms: u64,
     /// The engine waits for a click on a message.
     pub waiting_click: bool,
@@ -27,6 +27,46 @@ pub struct DrawState {
     pub auto: bool,
     /// Which of the four windows are on: message, game, info, extra.
     pub shown: [bool; 4],
+    /// The frame of each system button, in the order of
+    /// [`Windows::buttons`]; a missing entry is frame 0.
+    pub buttons: &'a [u8],
+    /// The frames of the auto, cut-in and hold lamps of the game menu.
+    pub lamps: [u8; 3],
+    /// The day count and the time of day the information window shows.
+    pub day: Option<i32>,
+    pub time: Option<i32>,
+}
+
+/// A button of `[system button]`: its picture, place and hit mask.
+pub struct SysButton {
+    /// The key of the cfg line (`save`, `view up` ...).
+    pub key: String,
+    name: String,
+    frames: i32,
+    /// The screen position of the top left corner.
+    pub pos: (i32, i32),
+    /// The window it belongs to: message 0, game 1, information 2, extra 3.
+    window: Option<usize>,
+    size: (i32, i32),
+    mask: Option<HitMask>,
+}
+
+impl SysButton {
+    /// Whether a screen point is on the button (the `_hit` mask, or the
+    /// whole frame when there is none).
+    pub fn hit(&self, x: i32, y: i32) -> bool {
+        let (x, y) = (x - self.pos.0, y - self.pos.1);
+        match &self.mask {
+            Some(m) => m.at(x, y),
+            None => x >= 0 && y >= 0 && x < self.size.0 && y < self.size.1,
+        }
+    }
+
+    /// Which window the button sits in (0 message, 1 game, 2 information,
+    /// 3 extra), if it has one.
+    pub fn window(&self) -> Option<usize> {
+        self.window
+    }
 }
 
 struct Message {
@@ -53,6 +93,7 @@ pub struct Windows {
     text_ready: bool,
     message: Option<Message>,
     select: Option<Select>,
+    buttons: Vec<SysButton>,
 }
 
 fn crop(part: &Part, x: i32, y: i32, w: i32, h: i32) -> Part {
@@ -145,6 +186,7 @@ impl Windows {
             text_ready,
             message: None,
             select: None,
+            buttons: Vec::new(),
             cfg,
         };
         let mut names: Vec<String> = Vec::new();
@@ -162,6 +204,14 @@ impl Windows {
             }
             names.push(c.info.base.clone());
             names.push(c.extra.base.clone());
+            let i = &c.info_extra;
+            for st in [&i.day_no, &i.day_unit, &i.day_sp, &i.time_zone]
+                .into_iter()
+                .flatten()
+            {
+                names.push(st.name.clone());
+            }
+            names.extend(c.buttons.iter().map(|b| b.name.clone()));
             for d in c.select.designs.iter().flatten() {
                 names.push(d.item.clone());
                 names.push(format!("{}_hit", d.item));
@@ -183,7 +233,96 @@ impl Windows {
                 None => notes.push(format!("window picture not found: {n:?}")),
             }
         }
+        w.build_buttons(assets);
         Some((w, notes))
+    }
+
+    /// Makes the system buttons whose picture was found. Their place is
+    /// the window's base position plus the given place when the window
+    /// says `sync button pos`.
+    fn build_buttons(&mut self, assets: &mut dyn Assets) {
+        let mut out = Vec::new();
+        for b in &self.cfg.buttons {
+            let Some(pic) = self.pics.get(&b.name) else {
+                continue;
+            };
+            let frames = b.frames.max(1);
+            let window = match b.window.as_str() {
+                "mesg" => Some(0),
+                "game" => Some(1),
+                "info" => Some(2),
+                "extr" => Some(3),
+                _ => None,
+            };
+            let size = (pic.width as i32, pic.height as i32 / frames);
+            let mask = assets.hit_mask(&format!("{}_hit", b.name));
+            out.push((b.clone(), window, size, mask));
+        }
+        let mut list = Vec::new();
+        for (b, window, size, mask) in out {
+            let origin = window.map_or((0, 0), |w| self.button_origin(w));
+            list.push(SysButton {
+                key: b.key,
+                name: b.name,
+                frames: b.frames.max(1),
+                pos: (origin.0 + b.pos.0, origin.1 + b.pos.1),
+                window,
+                size,
+                mask,
+            });
+        }
+        self.buttons = list;
+    }
+
+    /// Where the children of a window start: the base position of a window
+    /// with `sync button pos`, else the screen's corner.
+    fn button_origin(&self, window: usize) -> (i32, i32) {
+        let (sync, pos, base) = match window {
+            0 => (
+                true,
+                self.cfg.message.base_pos,
+                &self.cfg.message.base_window,
+            ),
+            1 => (
+                self.cfg.game.sync_button_pos,
+                self.cfg.game.base_pos,
+                &self.cfg.game.base,
+            ),
+            2 => (
+                self.cfg.info.sync_button_pos,
+                self.cfg.info.base_pos,
+                &self.cfg.info.base,
+            ),
+            _ => (
+                self.cfg.extra.sync_button_pos,
+                self.cfg.extra.base_pos,
+                &self.cfg.extra.base,
+            ),
+        };
+        if !sync {
+            return (0, 0);
+        }
+        match (pos, self.pics.get(base)) {
+            (Some(p), _) => p,
+            (None, Some(pic)) => self.base_pos(None, pic),
+            (None, None) => (0, 0),
+        }
+    }
+
+    /// The base position of the information window: the children of its
+    /// base picture are placed from there (also without `sync button pos`).
+    fn info_origin(&self) -> (i32, i32) {
+        let c = &self.cfg.info;
+        match (c.base_pos, self.pics.get(&c.base)) {
+            (Some(p), _) => p,
+            (None, Some(pic)) => self.base_pos(None, pic),
+            (None, None) => (0, 0),
+        }
+    }
+
+    /// The system buttons of `[system button]` that have a picture.
+    pub fn buttons(&self) -> &[SysButton] {
+        &self.buttons
     }
 
     fn pic(&self, name: &str) -> Option<&Rc<Picture>> {
@@ -469,9 +608,75 @@ impl Windows {
         );
     }
 
-    fn draw_icon(&self, canvas: &mut Canvas, icon: &Option<IconCfg>, k: i32) {
+    /// An icon of a window at the window's own origin.
+    fn draw_icon_at(
+        &self,
+        canvas: &mut Canvas,
+        icon: &Option<IconCfg>,
+        k: i32,
+        origin: (i32, i32),
+    ) {
         if let Some(i) = icon {
-            self.draw_strip(canvas, &i.name, 2, k, i.pos.0, i.pos.1);
+            self.draw_strip(
+                canvas,
+                &i.name,
+                2,
+                k,
+                origin.0 + i.pos.0,
+                origin.1 + i.pos.1,
+            );
+        }
+    }
+
+    fn draw_buttons(&self, canvas: &mut Canvas, window: usize, st: &DrawState) {
+        for (i, b) in self.buttons.iter().enumerate() {
+            if b.window == Some(window) {
+                let k = st.buttons.get(i).copied().unwrap_or(0) as i32;
+                self.draw_strip(canvas, &b.name, b.frames, k, b.pos.0, b.pos.1);
+            }
+        }
+    }
+
+    /// The day count and the time of day of the information window.
+    fn draw_info(&self, canvas: &mut Canvas, st: &DrawState, origin: (i32, i32)) {
+        let c = &self.cfg.info_extra;
+        let at = |s: &StripAt| (origin.0 + s.pos.0, origin.1 + s.pos.1);
+        if let (Some(t), Some(z)) = (st.time, &c.time_zone) {
+            let (lo, hi) = c.time_range;
+            if (lo..=hi).contains(&t) {
+                let (x, y) = at(z);
+                self.draw_strip(canvas, &z.name, z.frames, t - lo, x, y);
+            }
+        }
+        let Some(day) = st.day.map(|d| d + c.day_adjustment) else {
+            return;
+        };
+        // Guess: from the border on, one special picture replaces the digits
+        // and the unit.
+        if c.day_sp_border > 0 && day >= c.day_sp_border {
+            if let Some(sp) = &c.day_sp {
+                let (x, y) = at(sp);
+                self.draw_strip(canvas, &sp.name, sp.frames, 0, x, y);
+            }
+            return;
+        }
+        if let Some(u) = &c.day_unit {
+            let (x, y) = at(u);
+            self.draw_strip(canvas, &u.name, u.frames, 0, x, y);
+        }
+        if let Some(n) = &c.day_no {
+            // Guess: the first digit sits at the given place and every
+            // digit before it one step (`day no offset`) to the left.
+            let (mut x, y) = at(n);
+            let mut rest = day.max(0);
+            loop {
+                self.draw_strip(canvas, &n.name, n.frames, rest % 10, x, y);
+                rest /= 10;
+                if rest == 0 {
+                    break;
+                }
+                x += c.day_no_offset;
+            }
         }
     }
 
@@ -480,7 +685,7 @@ impl Windows {
             let (x, y) = self.base_pos(c.base_pos, p);
             crate::compose::blit(canvas, p, x, y, 255);
         }
-        self.draw_icon(canvas, &c.hold, 0);
+        self.draw_icon_at(canvas, &c.hold, 0, (0, 0));
     }
 
     fn draw_select(&self, canvas: &mut Canvas, s: &Select) {
@@ -542,7 +747,7 @@ impl Windows {
     }
 
     /// Draws all windows that are on, in order, over `canvas`.
-    pub fn draw(&self, canvas: &mut Canvas, st: &DrawState) {
+    pub fn draw(&self, canvas: &mut Canvas, st: &DrawState<'_>) {
         if st.shown[0] {
             self.draw_message(canvas, st);
         }
@@ -552,18 +757,24 @@ impl Windows {
                 let (x, y) = self.base_pos(g.base_pos, p);
                 crate::compose::blit(canvas, p, x, y, 255);
             }
-            // The first frame of each lamp is off. Guess: the frame of the
-            // auto lamp follows the auto mode; the others stay at 0 because
-            // the settings they follow are not modelled.
-            self.draw_icon(canvas, &g.autoex, st.auto as i32);
-            self.draw_icon(canvas, &g.cut_in, 0);
-            self.draw_icon(canvas, &g.hold, 0);
+            self.draw_buttons(canvas, 1, st);
+            // The lamps sit over the buttons, at the window's origin plus
+            // their own place (Guess: drawn after the buttons). Frame 1 is
+            // lit.
+            let origin = self.button_origin(1);
+            self.draw_icon_at(canvas, &g.autoex, st.lamps[0] as i32, origin);
+            self.draw_icon_at(canvas, &g.cut_in, st.lamps[1] as i32, origin);
+            self.draw_icon_at(canvas, &g.hold, st.lamps[2] as i32, origin);
         }
         if st.shown[2] {
             self.draw_plain(canvas, &self.cfg.info);
+            let origin = self.info_origin();
+            self.draw_info(canvas, st, origin);
+            self.draw_buttons(canvas, 2, st);
         }
         if st.shown[3] {
             self.draw_plain(canvas, &self.cfg.extra);
+            self.draw_buttons(canvas, 3, st);
         }
         if st.selecting {
             if let Some(s) = &self.select {

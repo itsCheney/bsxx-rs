@@ -3,7 +3,6 @@
 //! all character pictures after the dress state changed.
 
 use super::*;
-use crate::screens::button::ButtonObject;
 use crate::screens::KeyCode;
 
 /// Windows virtual key code of F7.
@@ -57,48 +56,6 @@ impl Session {
         self.options.dress.global = d;
         self.reload_bustups();
         true
-    }
-
-    /// The `dress` button of the game menu (`[system button] dress`): its
-    /// picture name and its place on the screen. The place is given from the
-    /// menu window when `[game menu] sync button pos` is on.
-    fn dress_button(&mut self) -> Option<ButtonObject> {
-        if !self.windows[1] {
-            return None;
-        }
-        let cfg = self.game_cfg()?;
-        let sec = cfg.section("system button")?;
-        let f = sec.list("dress");
-        let pos = sec.int_list("dress");
-        let name = f.first().filter(|n| !n.is_empty())?.to_string();
-        let (mut x, mut y) = (
-            pos.get(2).copied().flatten()?,
-            pos.get(3).copied().flatten()?,
-        );
-        let menu = cfg.section("game menu");
-        if menu.and_then(|m| m.int("sync button pos")) == Some(1) {
-            let at = menu.map(|m| m.int_list("base pos")).unwrap_or_default();
-            x += at.first().copied().flatten().unwrap_or(0);
-            y += at.get(1).copied().flatten().unwrap_or(0);
-        }
-        ButtonObject::load(self.assets.as_mut(), &name, x as i32, y as i32)
-    }
-
-    /// A press or release of the left button while no screen is open: the
-    /// game menu's dress button fires on the release over the button the
-    /// press began on.
-    pub(super) fn menu_pointer(&mut self, ev: Input) {
-        let (down, x, y) = match ev {
-            Input::Down(x, y) => (true, x, y),
-            Input::Up(x, y) => (false, x, y),
-            _ => return,
-        };
-        let hit = self.dress_button().is_some_and(|b| b.contains(x, y));
-        if down {
-            self.menu_press = hit;
-        } else if std::mem::take(&mut self.menu_press) && hit {
-            self.open_dress();
-        }
     }
 
     /// Builds every character picture again from its name: the layers and

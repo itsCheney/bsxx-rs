@@ -781,6 +781,18 @@ impl Session {
     /// Writes `common.dat` (with the last slot as it was before this save,
     /// as the original does) and then the slot file.
     fn write_slot(&mut self, dir: &std::path::Path, slot: u32, thumbnail: Vec<u8>) -> Result<()> {
+        self.write_slot_file(dir, &format!("no{slot:03}"), Some(slot), thumbnail)
+    }
+
+    /// Writes the slot file `file`; `last` is the slot number that becomes
+    /// the last used one (the quick save has none).
+    fn write_slot_file(
+        &mut self,
+        dir: &std::path::Path,
+        file: &str,
+        last: Option<u32>,
+        thumbnail: Vec<u8>,
+    ) -> Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
         self.ensure_common();
         std::fs::write(dir.join("common.dat"), self.save_common().write())
@@ -797,23 +809,59 @@ impl Session {
             Some((None, t)) => t.clone(),
             None => String::new(),
         };
-        std::fs::write(dir.join(format!("no{slot:03}")), s.write())
-            .map_err(|e| err(e.to_string()))?;
-        if let Some(c) = &mut self.saves.common {
+        std::fs::write(dir.join(file), s.write()).map_err(|e| err(e.to_string()))?;
+        if let (Some(c), Some(slot)) = (&mut self.saves.common, last) {
             c.last_slot = slot;
         }
         Ok(())
     }
 
+    /// The quick save: slot -1, the file `no-01` (Read), which the data
+    /// screen does not list. Needs the save folder.
+    pub(crate) fn quick_save(&mut self, thumbnail: Vec<u8>) -> Result<()> {
+        let dir = self
+            .options
+            .save_dir
+            .clone()
+            .ok_or_else(|| err("save folder is not set"))?;
+        self.write_slot_file(&dir, QUICK_FILE, None, thumbnail)
+    }
+
+    /// Loads the quick save.
+    pub(crate) fn quick_load(&mut self) -> Result<()> {
+        let dir = self
+            .options
+            .save_dir
+            .clone()
+            .ok_or_else(|| err("save folder is not set"))?;
+        self.read_slot_file(&dir, QUICK_FILE, None)
+    }
+
+    /// Whether a quick save exists.
+    pub(crate) fn has_quick_save(&self) -> bool {
+        self.options
+            .save_dir
+            .as_ref()
+            .is_some_and(|d| d.join(QUICK_FILE).is_file())
+    }
+
     /// Loads a slot file; closes every screen on success.
     fn read_slot(&mut self, dir: &std::path::Path, slot: u32) -> Result<()> {
-        let data =
-            std::fs::read(dir.join(format!("no{slot:03}"))).map_err(|e| err(e.to_string()))?;
+        self.read_slot_file(dir, &format!("no{slot:03}"), Some(slot))
+    }
+
+    fn read_slot_file(
+        &mut self,
+        dir: &std::path::Path,
+        file: &str,
+        last: Option<u32>,
+    ) -> Result<()> {
+        let data = std::fs::read(dir.join(file)).map_err(|e| err(e.to_string()))?;
         let layout = bsxx_format::save::SlotLayout::guess(&data).map_err(|e| err(e.to_string()))?;
         let save = SlotSave::read(&data, &layout).map_err(|e| err(e.to_string()))?;
         self.ensure_common();
         self.load_slot(&save)?;
-        if let Some(c) = &mut self.saves.common {
+        if let (Some(c), Some(slot)) = (&mut self.saves.common, last) {
             c.last_slot = slot;
         }
         self.close_screens();
@@ -830,6 +878,9 @@ impl Session {
             .count()
     }
 }
+
+/// File name of the quick save.
+const QUICK_FILE: &str = "no-01";
 
 /// Date and time of a save as the info record has them: `YYYY/MM/DD` and
 /// `HH:MM:SS`. Guess: UTC, as the runtime has no time zone data; the

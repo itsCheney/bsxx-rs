@@ -21,7 +21,7 @@ const SE_HOVER: &str = "check";
 
 /// A script variable by place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Var {
+pub(super) enum Var {
     Global(usize),
     Hash(usize),
 }
@@ -57,7 +57,7 @@ impl Session {
     }
 
     /// The variable a cfg name (`#name` or `@name`) stands for.
-    fn find_var(&self, name: &str) -> Option<Var> {
+    pub(super) fn find_var(&self, name: &str) -> Option<Var> {
         use bsxx_format::script::{GLOBAL_TABLE, VARIABLE_TABLE};
         let name = name.trim();
         let (table, bare, global) = match (name.strip_prefix('#'), name.strip_prefix('@')) {
@@ -71,6 +71,13 @@ impl Session {
             let s = s.trim_start_matches(['#', '@']);
             (s == bare).then_some(if global { Var::Global(i) } else { Var::Hash(i) })
         })
+    }
+
+    pub(super) fn var_get(&self, v: Var) -> Option<i32> {
+        match v {
+            Var::Global(i) => self.vm.globals.get(i).copied(),
+            Var::Hash(i) => self.vm.variables.get(i).copied(),
+        }
     }
 
     fn var_mut(&mut self, v: Var) -> Option<&mut i32> {

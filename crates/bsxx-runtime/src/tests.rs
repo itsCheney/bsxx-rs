@@ -10,6 +10,7 @@ use bsxx_vm::Vm;
 
 mod dress;
 mod map_phase;
+mod menu;
 
 // ---- a small script assembler ----
 

@@ -95,6 +95,46 @@ pub struct IconCfg {
     pub pos: (i32, i32),
 }
 
+/// One line of `[system button]`: `key = picture, frames, x, y, window`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SystemButtonCfg {
+    /// The key (`save`, `quick load`, `view up` ...).
+    pub key: String,
+    pub name: String,
+    pub frames: i32,
+    /// The place inside the window named by `window`.
+    pub pos: (i32, i32),
+    pub window: String,
+}
+
+/// A picture strip with a place: `name, frames, x, y`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StripAt {
+    pub name: String,
+    pub frames: i32,
+    pub pos: (i32, i32),
+}
+
+/// What `[information window]` shows besides its base picture: the day
+/// count and the time of day.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InfoCfg {
+    /// Variable names (`#day`, `#time`).
+    pub date_var: Option<String>,
+    pub time_var: Option<String>,
+    pub day_no: Option<StripAt>,
+    pub day_unit: Option<StripAt>,
+    pub day_sp: Option<StripAt>,
+    /// From this day on the special picture replaces digits and unit.
+    pub day_sp_border: i32,
+    pub day_adjustment: i32,
+    /// Step from a digit to the next one on the left.
+    pub day_no_offset: i32,
+    /// The time values that show a picture (`time zone range`).
+    pub time_range: (i32, i32),
+    pub time_zone: Option<StripAt>,
+}
+
 /// `[game menu]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GameMenuCfg {
@@ -103,6 +143,8 @@ pub struct GameMenuCfg {
     pub autoex: Option<IconCfg>,
     pub cut_in: Option<IconCfg>,
     pub hold: Option<IconCfg>,
+    /// `sync button pos`: the system buttons follow the window.
+    pub sync_button_pos: bool,
 }
 
 /// `[information window]` and `[extra window]`: a picture and a hold icon.
@@ -111,6 +153,7 @@ pub struct PlainWindowCfg {
     pub base: String,
     pub base_pos: Option<(i32, i32)>,
     pub hold: Option<IconCfg>,
+    pub sync_button_pos: bool,
 }
 
 /// Everything the window drawing reads.
@@ -121,7 +164,9 @@ pub struct WindowsCfg {
     pub select: SelectWindowCfg,
     pub game: GameMenuCfg,
     pub info: PlainWindowCfg,
+    pub info_extra: InfoCfg,
     pub extra: PlainWindowCfg,
+    pub buttons: Vec<SystemButtonCfg>,
 }
 
 fn int(sec: &Section, key: &str) -> Option<i32> {
@@ -255,7 +300,71 @@ fn load_plain(sec: &Section) -> PlainWindowCfg {
         base: text(sec, "base").unwrap_or_default(),
         base_pos: pair(sec, "base pos"),
         hold: icon(sec, "hold icon", "hold pos"),
+        sync_button_pos: int(sec, "sync button pos").unwrap_or(0) != 0,
     }
+}
+
+fn strip_at(sec: &Section, key: &str) -> Option<StripAt> {
+    let f = sec.list(key);
+    let name = f.first().filter(|n| !n.is_empty())?.to_string();
+    let n = ints_from(sec, key, 1);
+    Some(StripAt {
+        name,
+        frames: n.first().copied().unwrap_or(1).max(1),
+        pos: (
+            n.get(1).copied().unwrap_or(0),
+            n.get(2).copied().unwrap_or(0),
+        ),
+    })
+}
+
+/// The integer items of a list from item `from` on.
+fn ints_from(sec: &Section, key: &str, from: usize) -> Vec<i32> {
+    sec.int_list(key)
+        .into_iter()
+        .skip(from)
+        .map(|v| v.unwrap_or(0) as i32)
+        .collect()
+}
+
+fn load_info(sec: &Section) -> InfoCfg {
+    let range = ints(sec, "time zone range");
+    InfoCfg {
+        date_var: text(sec, "day").or_else(|| text(sec, "date")),
+        time_var: text(sec, "time"),
+        day_no: strip_at(sec, "day no"),
+        day_unit: strip_at(sec, "day unit"),
+        day_sp: strip_at(sec, "day sp"),
+        day_sp_border: int(sec, "day sp border").unwrap_or(0),
+        day_adjustment: int(sec, "day adjustment").unwrap_or(0),
+        day_no_offset: int(sec, "day no offset").unwrap_or(0),
+        time_range: (
+            range.first().copied().unwrap_or(0),
+            range.get(1).copied().unwrap_or(0),
+        ),
+        time_zone: strip_at(sec, "time zone"),
+    }
+}
+
+fn load_buttons(sec: &Section) -> Vec<SystemButtonCfg> {
+    sec.entries()
+        .iter()
+        .filter_map(|(key, _)| {
+            let f = sec.list(key);
+            let name = f.first().filter(|n| !n.is_empty())?.to_string();
+            let n = ints_from(sec, key, 1);
+            Some(SystemButtonCfg {
+                key: key.trim().to_ascii_lowercase(),
+                name,
+                frames: n.first().copied().unwrap_or(4),
+                pos: (
+                    n.get(1).copied().unwrap_or(0),
+                    n.get(2).copied().unwrap_or(0),
+                ),
+                window: f.get(4).map(|w| w.to_ascii_lowercase()).unwrap_or_default(),
+            })
+        })
+        .collect()
 }
 
 /// Reads the window settings from the file's bytes.
@@ -282,9 +391,12 @@ pub fn from_config(cfg: &Config) -> WindowsCfg {
             autoex: icon(game, "autoex icon", "autoex pos"),
             cut_in: icon(game, "cut-in icon", "cut-in pos"),
             hold: icon(game, "hold icon", "hold pos"),
+            sync_button_pos: int(game, "sync button pos").unwrap_or(0) != 0,
         },
         info: load_plain(sec("information window")),
+        info_extra: load_info(sec("information window")),
         extra: load_plain(sec("extra window")),
+        buttons: load_buttons(sec("system button")),
     }
 }
 

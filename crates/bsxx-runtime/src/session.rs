@@ -18,6 +18,7 @@ use std::rc::Rc;
 
 mod dress;
 mod map;
+mod menu;
 pub use dress::KEY_F7;
 pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 
@@ -379,8 +380,8 @@ pub struct Session {
     buttons: BTreeMap<u64, map::Button>,
     /// The pointer in screen pixels, -1 when unknown.
     pointer: (i32, i32),
-    /// A press began on the game menu's dress button.
-    menu_press: bool,
+    /// The game menu's buttons.
+    menu: menu::MenuState,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -470,7 +471,7 @@ impl Session {
             map: None,
             buttons: BTreeMap::new(),
             pointer: (-1, -1),
-            menu_press: false,
+            menu: Default::default(),
             config,
         };
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
@@ -603,6 +604,7 @@ impl Session {
         };
         let voice_ms = side.sound.voice_length_ms(name).map_or(0, u64::from);
         let found = side.sound.voice_play(name, speaker);
+        self.menu.voice = Some((name.to_string(), speaker));
         if let Some((_, text)) = &self.message {
             let old = self.auto_wait;
             let new = self.auto_wait_ms(&text.clone(), voice_ms);
@@ -753,12 +755,18 @@ impl Session {
         let windows_hidden = self.screens.last().is_some_and(|s| s.name() == "dress");
         if let Some(ui) = self.ui.as_ref().filter(|_| !windows_hidden) {
             let revealing = self.ui_revealing();
+            let frames = self.menu_frames();
+            let (day, time) = self.info_values();
             let st = DrawState {
                 now_ms: self.now_ms,
                 waiting_click: self.wait == Wait::Message && !revealing,
                 selecting: self.wait == Wait::Select,
                 auto: self.auto,
                 shown: self.windows,
+                buttons: &frames,
+                lamps: self.menu_lamps(),
+                day,
+                time,
             };
             ui.draw(&mut c, &st);
         }
@@ -875,7 +883,10 @@ impl Session {
     /// backlog (Read).
     pub fn input(&mut self, ev: Input) {
         if self.screens.is_empty() {
-            self.map_input(ev);
+            // A press on a button of the game menu does not reach the map.
+            if !self.menu_input(ev) {
+                self.map_input(ev);
+            }
             // During a scene replay the way back is a right click, Tab or
             // Escape (Read).
             if self.replay.is_some()
@@ -889,12 +900,8 @@ impl Session {
                 self.end_replay();
                 return;
             }
-            match ev {
-                Input::Key(k) => {
-                    self.plain_key(k);
-                }
-                Input::Down(..) | Input::Up(..) => self.menu_pointer(ev),
-                _ => {}
+            if let Input::Key(k) = ev {
+                self.plain_key(k);
             }
             let up = matches!(ev, Input::Wheel(d) if d > 0)
                 || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
@@ -2284,10 +2291,20 @@ impl Session {
                 let (a3, a4) = (self.vm.arg(3)?, self.vm.arg(4)?);
                 match name {
                     Some(n) => {
-                        if kind != 0xE && kind != map::KIND_BUTTON as i32 {
+                        if !matches!(kind, 2 | 0xE) && kind != map::KIND_BUTTON as i32 {
                             self.report(format!("image_load_ex for kind {kind:#x}"));
                         }
                         self.load_layer(kind, &n, a3, a4);
+                        // Picture layers of kind 2 take the two extra
+                        // numbers as their position (Read for 2: the
+                        // scripts of the games place strips and icons with
+                        // them; Guess for the other picture kinds).
+                        if matches!(kind, 2 | 0xB | 0xF | 0x10..=0x12) && n != "reserved" {
+                            if let Some(p) = self.layers.find_name(&n) {
+                                let s = &mut self.layers.slots[p];
+                                (s.x, s.y) = (a3, a4);
+                            }
+                        }
                     }
                     None => self.report("image_load_ex without a file name"),
                 }

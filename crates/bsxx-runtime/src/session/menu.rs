@@ -1,0 +1,351 @@
+//! The buttons of the game menu (`[system button]`): the frames they show
+//! and what a click on them does. The pictures and places come from
+//! `windows::Windows`; this side owns the pointer state.
+//!
+//! The screens a button opens are the ones the runtime has (save, load,
+//! config, backlog, dress); a button for a screen it lacks (status) plays
+//! the refusal sound and reports it.
+
+use super::*;
+use crate::screens::config::FX_CUTIN;
+
+/// How long the lamp of a used button stays lit.
+const LAMP_MS: u64 = 1000;
+/// Name of the option flag of the hold button.
+const HOLD_FLAG: &str = "hold menu";
+
+/// Pointer state of the game menu.
+#[derive(Default)]
+pub(super) struct MenuState {
+    /// The button under the pointer.
+    hover: Option<usize>,
+    /// The button the left press began on.
+    press: Option<usize>,
+    /// Buttons that show the fired frame until the time.
+    lit: Vec<(usize, u64)>,
+    /// The voice the voice button plays again: file name and speaker.
+    pub(super) voice: Option<(String, Option<usize>)>,
+    /// The variables of the information window (day count, time of day),
+    /// looked up once.
+    info_vars: std::cell::OnceCell<(Option<map::Var>, Option<map::Var>)>,
+}
+
+/// What a button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Skip,
+    Voice,
+    QuickSave,
+    QuickLoad,
+    Save,
+    Load,
+    Config,
+    Status,
+    Log,
+    Dress,
+    Auto,
+    CutIn,
+    Hold,
+    /// A view preset: 0 face, 1 bust, 2 hip.
+    View(u32),
+    /// A button the runtime has no use for (`fire`, `sp strip`).
+    Other,
+}
+
+fn action(key: &str) -> Action {
+    match key {
+        "skip" => Action::Skip,
+        "voice" => Action::Voice,
+        "quick save" => Action::QuickSave,
+        "quick load" => Action::QuickLoad,
+        "save" => Action::Save,
+        "load" => Action::Load,
+        "config" => Action::Config,
+        "status" => Action::Status,
+        "log" => Action::Log,
+        "dress" => Action::Dress,
+        "auto ex" => Action::Auto,
+        "cut in" => Action::CutIn,
+        "hold menu" => Action::Hold,
+        "view up" => Action::View(0),
+        "view middle" => Action::View(1),
+        "view down" => Action::View(2),
+        _ => Action::Other,
+    }
+}
+
+impl Session {
+    fn button_action(&self, i: usize) -> Action {
+        self.ui
+            .as_ref()
+            .and_then(|ui| ui.buttons().get(i))
+            .map_or(Action::Other, |b| action(&b.key))
+    }
+
+    /// The button under a screen point. Only buttons of windows that are on
+    /// count, and none while a screen is open.
+    fn button_at(&self, x: i32, y: i32) -> Option<usize> {
+        if !self.screens.is_empty() {
+            return None;
+        }
+        let ui = self.ui.as_ref()?;
+        ui.buttons()
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, b)| b.window().is_some_and(|w| self.windows[w]) && b.hit(x, y))
+            .map(|(i, _)| i)
+    }
+
+    /// Whether a screen point is on a button of the game menu. A host that
+    /// also advances the script on a click can skip that click when this
+    /// is true.
+    pub fn menu_hit(&self, x: i32, y: i32) -> bool {
+        self.button_at(x, y).is_some()
+    }
+
+    /// The states in which the screens of the menu may open: the engine
+    /// stands at a message, a choice or the map.
+    fn menu_idle(&self) -> bool {
+        matches!(self.wait, Wait::Message | Wait::Select | Wait::Map)
+    }
+
+    /// Whether the button can be used now. Guess: the conditions follow
+    /// the open gates of the screens (the modes in which the engine opens
+    /// them); skip needs a message, the voice button a voice that played.
+    fn button_usable(&self, action: Action) -> bool {
+        if !self.screens.is_empty() {
+            return false;
+        }
+        let replay = self.replay.is_some();
+        match action {
+            Action::Skip => self.wait == Wait::Message,
+            Action::Voice => self.menu.voice.is_some() && self.sound.is_some(),
+            Action::QuickSave | Action::Save => self.menu_idle() && !replay,
+            Action::QuickLoad => self.menu_idle() && !replay && self.has_quick_save(),
+            Action::Load => self.menu_idle() && !replay,
+            Action::Config | Action::Log | Action::Status => self.menu_idle(),
+            Action::Dress => self.dress_allowed(),
+            Action::Auto | Action::CutIn | Action::Hold | Action::View(_) => true,
+            Action::Other => false,
+        }
+    }
+
+    fn hold_on(&self) -> bool {
+        // Guess: the menu starts out held.
+        self.options.flags.get(HOLD_FLAG).copied().unwrap_or(true)
+    }
+
+    /// The frames of the system buttons (0 normal, 1 hover, 2 fired or on,
+    /// 3 disabled), in the order of `Windows::buttons`.
+    pub(super) fn menu_frames(&self) -> Vec<u8> {
+        let Some(ui) = &self.ui else {
+            return Vec::new();
+        };
+        (0..ui.buttons().len())
+            .map(|i| {
+                let a = self.button_action(i);
+                if !self.button_usable(a) {
+                    return 3;
+                }
+                let on = match a {
+                    Action::Skip => self.skip,
+                    Action::Auto => self.auto,
+                    Action::View(n) => self.options.dress.view[1] == n,
+                    _ => false,
+                };
+                let lit = self
+                    .menu
+                    .lit
+                    .iter()
+                    .any(|&(b, until)| b == i && self.now_ms < until);
+                let pressed = self.menu.press == Some(i) && self.menu.hover == Some(i);
+                if on || lit || pressed {
+                    2
+                } else if self.menu.hover == Some(i) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .collect()
+    }
+
+    /// The day count and the time of day the information window shows: the
+    /// variables its cfg names.
+    pub(super) fn info_values(&self) -> (Option<i32>, Option<i32>) {
+        let Some(ui) = &self.ui else {
+            return (None, None);
+        };
+        let (day, time) = self.menu.info_vars.get_or_init(|| {
+            let c = &ui.cfg.info_extra;
+            let find = |n: &Option<String>| n.as_deref().and_then(|n| self.find_var(n));
+            (find(&c.date_var), find(&c.time_var))
+        });
+        (
+            day.and_then(|v| self.var_get(v)),
+            time.and_then(|v| self.var_get(v)),
+        )
+    }
+
+    /// The frames of the auto, cut-in and hold lamps of the game menu.
+    pub(crate) fn menu_lamps(&self) -> [u8; 3] {
+        [
+            u8::from(self.auto),
+            u8::from(self.options.effects & FX_CUTIN != 0),
+            u8::from(self.hold_on()),
+        ]
+    }
+
+    fn play_sys(&mut self, name: &str) {
+        if let Some(side) = &mut self.sound {
+            side.sound.sound_play(name, 0);
+        }
+    }
+
+    /// The pointer or the left button moved over the menu. Returns whether
+    /// a button took the event (a press on a button must not reach the
+    /// map or the script).
+    pub(super) fn menu_input(&mut self, ev: Input) -> bool {
+        match ev {
+            Input::Move(x, y) => {
+                let at = self.button_at(x, y);
+                let usable = at.is_some_and(|i| self.button_usable(self.button_action(i)));
+                let at = at.filter(|_| usable);
+                if at.is_some() && at != self.menu.hover {
+                    self.play_sys("check");
+                }
+                self.menu.hover = at;
+                false
+            }
+            Input::Down(x, y) => {
+                let at = self.button_at(x, y);
+                self.menu.hover = at.filter(|&i| self.button_usable(self.button_action(i)));
+                self.menu.press = at;
+                at.is_some()
+            }
+            Input::Up(x, y) => {
+                let at = self.button_at(x, y);
+                let began = self.menu.press.take();
+                match (began, at) {
+                    (Some(a), Some(b)) if a == b => {
+                        self.fire(b);
+                        true
+                    }
+                    (Some(_), _) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// A button was pressed and released: do its action, with the sound
+    /// of a taken or refused click.
+    fn fire(&mut self, i: usize) {
+        let a = self.button_action(i);
+        if !self.button_usable(a) {
+            self.play_sys("cancel");
+            return;
+        }
+        let done = match a {
+            Action::Skip => {
+                self.skip = !self.skip;
+                if self.skip {
+                    self.auto = false;
+                    if self.wait == Wait::Message {
+                        self.end_wait();
+                    }
+                }
+                true
+            }
+            Action::Voice => {
+                if let Some((name, who)) = self.menu.voice.clone() {
+                    if let Some(side) = &mut self.sound {
+                        side.sound.voice_play(&name, who);
+                    }
+                }
+                true
+            }
+            Action::QuickSave => self.menu_quick_save(),
+            Action::QuickLoad => match self.quick_load() {
+                Ok(()) => true,
+                Err(e) => {
+                    self.report(format!("quick load: {e}"));
+                    false
+                }
+            },
+            Action::Save => self.open_named("open save"),
+            Action::Load => self.open_named("open load"),
+            Action::Config => self.open_named("open config"),
+            Action::Log => self.open_named("open backlog"),
+            Action::Dress => self.open_dress(),
+            Action::Status => {
+                if !self.open_named("open status") {
+                    self.report("game menu: the status screen is not available");
+                    false
+                } else {
+                    true
+                }
+            }
+            Action::Auto => {
+                self.auto = !self.auto;
+                if self.auto {
+                    self.skip = false;
+                    self.set_auto_deadline();
+                } else {
+                    self.auto_deadline = None;
+                }
+                true
+            }
+            Action::CutIn => {
+                self.options.effects ^= FX_CUTIN;
+                true
+            }
+            Action::Hold => {
+                let on = !self.hold_on();
+                self.options.flags.insert(HOLD_FLAG.to_string(), on);
+                true
+            }
+            Action::View(n) => {
+                // The view preset the dress screen also edits; moving the
+                // character picture by it is not done.
+                self.options.dress.view[1] = n;
+                true
+            }
+            Action::Other => false,
+        };
+        if done {
+            self.play_sys("done");
+            self.menu
+                .lit
+                .retain(|&(b, until)| b != i && until > self.now_ms);
+            if matches!(a, Action::QuickSave | Action::QuickLoad | Action::Voice) {
+                self.menu.lit.push((i, self.now_ms + LAMP_MS));
+            }
+        } else {
+            self.play_sys("cancel");
+        }
+    }
+
+    /// Saves the quick slot with a thumbnail of the screen.
+    fn menu_quick_save(&mut self) -> bool {
+        if self.options.save_dir.is_none() {
+            self.report("quick save: the save folder is not set");
+            return false;
+        }
+        let size = crate::screens::saveload::thumbnail_size(
+            self.game_cfg(),
+            (self.config.width, self.config.height),
+        );
+        let scene = self.snapshot_final();
+        let thumbnail = crate::screens::saveload::make_thumbnail(&scene, size);
+        match self.quick_save(thumbnail) {
+            Ok(()) => true,
+            Err(e) => {
+                self.report(format!("quick save: {e}"));
+                false
+            }
+        }
+    }
+}

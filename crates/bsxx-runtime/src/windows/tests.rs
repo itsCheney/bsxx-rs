@@ -57,13 +57,17 @@ fn windows() -> Windows {
     w
 }
 
-fn state(now: u64, waiting: bool, auto: bool, shown: [bool; 4]) -> DrawState {
+fn state(now: u64, waiting: bool, auto: bool, shown: [bool; 4]) -> DrawState<'static> {
     DrawState {
         now_ms: now,
         waiting_click: waiting,
         selecting: false,
         auto,
         shown,
+        buttons: &[],
+        lamps: [auto as u8, 0, 0],
+        day: None,
+        time: None,
     }
 }
 
