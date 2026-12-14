@@ -63,10 +63,17 @@ pub struct PartsAnim {
     /// Passes still to play; 0 plays for ever.
     pub loops: i32,
     pub playing: bool,
-    /// Playback holds at this frame (`stop`); `None` runs on.
-    pub stop_at: Option<i32>,
-    /// The frame shown while held.
-    pub held: i32,
+    /// `stop`: `i32::MAX` runs on, a negative number holds at the frame
+    /// shown by the next step, any other number holds when playback
+    /// reaches that frame.
+    pub stop: i32,
+    /// `set`: -1 when none; a pending frame is shown by the next step,
+    /// which holds there and leaves 0 in its place.
+    pub set: i32,
+    /// The frame of the last step.
+    pub last: i32,
+    /// Time of the last step since the start, in ms.
+    pub elapsed: u64,
 }
 
 /// A command of the attach opcode that starts with `*`.
@@ -105,8 +112,9 @@ fn picture_size(slot: &Slot) -> (f64, f64) {
 }
 
 /// Where a projectile comes down: the first point at which y reaches the
-/// bottom of the screen, found by stepping time in 0.1 ms. Guess: the unit
-/// of the step; `dur_ms` only scales the speed.
+/// bottom of the screen, found by stepping the time counter by 0.1 (Read: the
+/// counter is divided by `time` x 100, so the step is in the same unit as
+/// `dur_ms`, which only scales the speed).
 pub fn projectile_end(
     from: (i32, i32),
     speed: f64,
@@ -139,22 +147,20 @@ fn projectile_at(from: (i32, i32), speed: f64, sin: f64, cos: f64, t: f64) -> (i
     )
 }
 
-/// Applies a keyframe state to a slot. `full` is false for a parts object,
-/// which has no position or scale of its own.
-fn apply(slot: &mut Slot, kf: &Keyframes, st: &State, full: bool, notes: &mut Vec<String>) {
+/// Applies a keyframe state to a slot (Read: a named action and an attached
+/// parts script apply the same keys).
+fn apply(slot: &mut Slot, kf: &Keyframes, st: &State, notes: &mut Vec<String>) {
     let (w, h) = picture_size(slot);
     let (ox, oy) = (
         (w * kf.anchor.0).floor() as i32,
         (h * kf.anchor.1).floor() as i32,
     );
-    if full {
-        if let Some((x, y)) = st.pos {
-            slot.x = x.wrapping_sub(ox);
-            slot.y = y.wrapping_sub(oy);
-        }
-        if let Some(s) = st.scale {
-            slot.scale = s;
-        }
+    if let Some((x, y)) = st.pos {
+        slot.x = x.wrapping_sub(ox);
+        slot.y = y.wrapping_sub(oy);
+    }
+    if let Some(s) = st.scale {
+        slot.scale = s;
     }
     if let Some((x, y)) = st.delta_pos {
         slot.delta = (x.wrapping_sub(ox), y.wrapping_sub(oy));
@@ -175,10 +181,6 @@ fn apply(slot: &mut Slot, kf: &Keyframes, st: &State, full: bool, notes: &mut Ve
             *r = a as f32;
         }
     }
-    if !full && (st.pos.is_some() || st.scale.is_some()) {
-        // Guess: a parts object ignores position and scale of its script.
-        notes.push("attached script: position and scale not applied".into());
-    }
 }
 
 impl Named {
@@ -192,7 +194,7 @@ impl Named {
                 }
             }
             Some(st) => {
-                apply(slot, kf, &st, true, notes);
+                apply(slot, kf, &st, notes);
                 if !kf.has_opacity() {
                     slot.alpha = self.saved_alpha;
                 }
@@ -207,8 +209,9 @@ impl Named {
             pos: st.pos,
             ..State::default()
         };
-        apply(slot, kf, &pos_only, true, notes);
-        // Guess: with no opacity key the saved opacity is the final one.
+        apply(slot, kf, &pos_only, notes);
+        // Read: the opacity byte of a step starts as the layer's opacity at the
+        // start and only an opacity key changes it.
         let mut alpha = match st.opacity {
             Some(o) => (o * 255.0).floor() as i64 as u8,
             None => self.saved_alpha,
@@ -342,7 +345,7 @@ impl Task {
             }
             self.start_ms += kf.loop_ms();
         } else if let Some(st) = kf.sample(f) {
-            apply(slot, kf, &st, true, notes);
+            apply(slot, kf, &st, notes);
             if !kf.has_opacity() {
                 slot.alpha = n.saved_alpha;
             }
@@ -361,79 +364,88 @@ impl PartsAnim {
             start_ms: now,
             loops,
             playing: true,
-            stop_at: None,
-            held: 0,
+            stop: i32::MAX,
+            set: -1,
+            last: 0,
+            elapsed: 0,
         }
     }
 
     pub fn show_first(&self, slot: &mut Slot, notes: &mut Vec<String>) {
         if let Some(st) = self.script.sample(self.script.begin) {
-            apply(slot, &self.script, &st, false, notes);
+            apply(slot, &self.script, &st, notes);
         }
     }
 
+    /// One step (Read, the attached object's per-frame update): the frame
+    /// follows the time; a pending `set` or `stop` ends playback at its
+    /// frame and holds it; past the last frame the pass count decides
+    /// between starting over and holding the last frame.
     fn update(&mut self, slot: &mut Slot, now: u64, notes: &mut Vec<String>) {
         if !self.playing {
             return;
         }
         let kf = self.script.clone();
-        let mut f = kf.frame_at(now.saturating_sub(self.start_ms));
-        if let Some(stop) = self.stop_at {
-            if f >= stop {
-                // Held: the frame stays until `resume`.
-                self.held = stop;
-                f = stop;
+        self.elapsed = now.saturating_sub(self.start_ms);
+        let idx = kf.frame_at(self.elapsed);
+        let mut frame = idx;
+        if self.set != -1 {
+            frame = self.set;
+            self.set = 0;
+            self.playing = false;
+        } else if self.stop == -1 {
+            self.stop = 0;
+            self.playing = false;
+        } else if self.stop != i32::MAX {
+            // Playback holds when the frames since the last step include
+            // the stop frame (the frame number may have wrapped).
+            let (n, last) = (self.stop, self.last);
+            let go_on = if idx < last {
+                n < last && idx < n
+            } else {
+                n < last || idx < n
+            };
+            if !go_on {
+                self.stop = 0;
                 self.playing = false;
-                if let Some(st) = kf.sample(f) {
-                    apply(slot, &kf, &st, false, notes);
-                }
-                // Playback is only suspended; `resume` sets it going.
-                self.stop_at = Some(stop);
-                return;
+                frame = n;
             }
         }
-        if f > kf.end {
+        let mut shown = frame;
+        if frame > kf.end {
             let again = self.loops < 1 || {
                 self.loops -= 1;
                 self.loops > 0
             };
             if again {
-                f %= kf.end + 1;
+                frame %= kf.end + 1;
+                shown = frame;
                 self.start_ms += kf.loop_ms();
             } else {
-                f = kf.end;
                 self.playing = false;
+                shown = kf.end;
             }
         }
-        if let Some(st) = kf.sample(f) {
-            apply(slot, &kf, &st, false, notes);
+        if let Some(st) = kf.sample(shown) {
+            apply(slot, &kf, &st, notes);
         }
+        self.last = frame;
     }
 
     /// Runs a `*` command; returns whether it was understood.
-    pub fn command(&mut self, cmd: PartsCommand, now: u64, slot: &mut Slot) -> bool {
-        let kf = self.script.clone();
+    pub fn command(&mut self, cmd: PartsCommand, now: u64) -> bool {
         match cmd {
             PartsCommand::Set(n) => {
-                // Guess: jumps playback to frame n and goes on from there.
-                self.start_ms = now.saturating_sub(kf.frame_start_ms(n));
-                self.stop_at = None;
+                self.set = n;
                 self.playing = true;
             }
-            PartsCommand::Stop(n) => {
-                // Guess: without a number, stops at the frame shown now.
-                let at = n.unwrap_or_else(|| kf.frame_at(now.saturating_sub(self.start_ms)));
-                self.stop_at = Some(at);
-            }
+            PartsCommand::Stop(n) => self.stop = n.unwrap_or(-1).max(-1),
             PartsCommand::Resume => {
-                if !self.playing {
-                    self.start_ms = now.saturating_sub(kf.frame_start_ms(self.held));
-                }
-                self.stop_at = None;
+                self.stop = i32::MAX;
                 self.playing = true;
+                self.start_ms = now.saturating_sub(self.elapsed);
             }
         }
-        let _ = slot;
         true
     }
 }
@@ -525,7 +537,7 @@ impl Tasks {
             self.parts.iter_mut().find(|p| p.slot == id),
             layers.by_id(id),
         ) {
-            (Some(p), Some(slot)) => p.command(cmd, now, slot),
+            (Some(p), Some(_)) => p.command(cmd, now),
             _ => false,
         }
     }

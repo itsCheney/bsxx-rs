@@ -264,3 +264,90 @@ fn set_and_get_scene() {
     assert_eq!(s.vm.variables[1], 0);
     assert!(!s.unsupported.keys().any(|k| k.contains("scene")));
 }
+
+#[test]
+fn picture_kinds_reuse_a_slot_by_name_and_place_it() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("bg"), I(1)]);
+    a.quit();
+    let mut m = MemAssets::new();
+    m.add("bg", solid(W, H, [0, 0, 0, 255]));
+    m.add("strip", solid(2, 2, [9, 0, 0, 255]));
+    m.add("other", solid(2, 2, [0, 9, 0, 255]));
+    let mut s = session(&a, m);
+    s.load_layer(1, "bg", 0, 0);
+    for kind in [2, 0xB, 0xF, 0x10, 0x11, 0x12] {
+        s.load_layer(kind, "strip", 5, 6);
+        s.load_layer(kind, "other", 1, 1);
+        let at = s.layers.find_name("strip").unwrap();
+        assert_eq!((s.layers.slots[at].x, s.layers.slots[at].y), (5, 6));
+        // Loading it again moves it to the tail and to the new place; the
+        // plain load of 0x1E uses 0, 0.
+        s.load_layer(kind, "strip", 7, 8);
+        let at = s.layers.find_name("strip").unwrap();
+        assert_eq!(at, s.layers.slots.len() - 1);
+        assert_eq!((s.layers.slots[at].x, s.layers.slots[at].y), (7, 8));
+        s.load_layer(kind, "strip", 0, 0);
+        assert_eq!(
+            s.layers.slots.iter().filter(|l| l.name == "strip").count(),
+            1
+        );
+        s.layers.clear();
+        s.load_layer(1, "bg", 0, 0);
+    }
+    // Kinds 2 and 0xF never look up `reserved` or a name that starts with `|`.
+    s.load_layer(2, "reserved", 0, 0);
+    s.load_layer(2, "reserved", 0, 0);
+    assert_eq!(
+        s.layers
+            .slots
+            .iter()
+            .filter(|l| l.name == "reserved")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_layer_action_is_instant_by_action_level_skip_and_switch() {
+    let build = || {
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("red"), I(2)]);
+        a.engine(0x23, &[I(0), I(0), I(10), I(100), I(0)]);
+        a.quit();
+        let mut m = MemAssets::new();
+        m.add("red", solid(2, 2, [255, 0, 0, 255]));
+        session(&a, m)
+    };
+    // Level 0 is under the forced level (1): skip finishes the move at once.
+    let mut s = build();
+    s.skip = true;
+    s.frame().unwrap();
+    s.frame().unwrap();
+    assert!(!s.tasks.running());
+    assert_eq!(s.layers.slots[0].x, 100);
+    // Without skip it runs.
+    let mut s = build();
+    s.frame().unwrap();
+    s.frame().unwrap();
+    assert!(s.tasks.running());
+    // A script level of 1 is not under the forced level: skip does not matter.
+    let mut s = build();
+    s.skip = true;
+    s.action_level = 1;
+    s.frame().unwrap();
+    s.frame().unwrap();
+    assert!(s.tasks.running());
+    // The user's switch for level 0 off finishes it too.
+    let mut s = build();
+    s.options.layer_actions &= !1;
+    s.frame().unwrap();
+    s.frame().unwrap();
+    assert!(!s.tasks.running());
+    // `ActionType` sets the level, a commit sets it back.
+    let mut s = build();
+    assert!(s.old_command("ActionType 3"));
+    assert_eq!(s.action_level, 3);
+    s.commit(0, 0, None);
+    assert_eq!(s.action_level, 0);
+}

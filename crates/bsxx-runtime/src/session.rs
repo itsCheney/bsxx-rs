@@ -52,10 +52,12 @@ pub struct Config {
     /// bsxx.cfg ([main window] `hair suffix`); not read yet.
     pub hair_suffix: String,
     /// Frames in the eye strip of a face. Comes from bsxx.cfg ([bustup
-    /// setting] `eye pattern`); Guess until the cfg reader lands.
+    /// setting] `eye pattern`, read when the session starts; 6 when the key is
+    /// missing).
     pub eye_frames: u32,
     /// Number of outfit stages (0 to this minus 1). Comes from bsxx.cfg
-    /// ([bustup setting] `max strip`); Guess until the cfg reader lands.
+    /// ([bustup setting] `max strip`, read when the session starts: 0 means 6,
+    /// above 9 is 9).
     pub outfit_stages: u32,
     /// Virtual milliseconds between two steps of the view. The original
     /// steps the view once per drawn frame, but works out each step from
@@ -343,6 +345,9 @@ pub struct Session {
     pub windows: [bool; 4],
     pub skip: bool,
     pub auto: bool,
+    /// The action level the script set with `ActionType` (0 at the start and
+    /// after every commit).
+    pub action_level: u32,
     /// The last message shown: name and text.
     pub message: Option<(Option<String>, String)>,
     /// How often each choice number was picked.
@@ -467,6 +472,7 @@ impl Session {
             wait: Wait::None,
             windows: [false; 4],
             skip: false,
+            action_level: 0,
             auto: false,
             message: None,
             picks: BTreeMap::new(),
@@ -511,6 +517,16 @@ impl Session {
         let ini = s.assets.file("bsxx.ini");
         s.options.hero = crate::names::HeroNames::from_ini(ini.as_deref());
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
+        if let Some(v) = s
+            .game_cfg
+            .as_ref()
+            .and_then(|c| c.section("bustup setting"))
+            .and_then(|b| b.int("eye pattern"))
+            .filter(|&v| v > 0)
+        {
+            // Read: the engine takes the number as it is.
+            s.config.eye_frames = v.min(u32::MAX as i64) as u32;
+        }
         if let Some(v) = s
             .game_cfg
             .as_ref()
@@ -1399,6 +1415,26 @@ impl Session {
         }
     }
 
+    /// Read: a new layer action is finished at once when the action level
+    /// is under `[main window] forced anime level` (1 when 0 or missing)
+    /// and either the user's switch for that level is off (or the master
+    /// effect switch is) or the level is 0 and skip is on.
+    fn action_instant(&self) -> bool {
+        let forced = self
+            .game_cfg()
+            .and_then(|c| c.get("main window", "forced anime level"))
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&n| n != 0)
+            .unwrap_or(1);
+        let level = self.action_level;
+        if level >= forced {
+            return false;
+        }
+        let on = self.options.effects & crate::screens::config::FX_ALL != 0
+            && self.options.layer_actions >> (level & 31) & 1 != 0;
+        !on || (level == 0 && self.skip)
+    }
+
     /// Whether the screen effects the player can switch off are on: the
     /// master effect switch and the wipe switch (Read: the flash and the
     /// shake test both).
@@ -1431,6 +1467,8 @@ impl Session {
     }
 
     pub(crate) fn commit(&mut self, id: i32, time: i32, rule: Option<Canvas>) {
+        // Read: the commit sets the action level back to 0.
+        self.action_level = 0;
         // Read: with skip on, or the wipe switch off, the transition step
         // finishes at once.
         let id = if self.skip || !self.wipe_on() { 0 } else { id };
@@ -1696,20 +1734,31 @@ impl Session {
                 self.set_picture(p, name);
             }
             2 | 0xB | 0xF | 0x10 | 0x11 | 0x12 => {
-                if kind != 2 {
-                    self.report(format!("picture kind {kind:#x}: handled like kind 2"));
-                }
-                if name == "reserved" {
-                    self.layers.alloc(kind, name);
-                } else if let Some(p) = self.layers.find_name(name) {
+                // Read: kinds 2 and 0xF do not look for `reserved` or a
+                // name that starts with `|`; the others always look. A
+                // found slot is reloaded, given the two numbers as its
+                // position and moved to the tail; a new one gets them too.
+                let skip_lookup =
+                    matches!(kind, 2 | 0xF) && (name == "reserved" || name.starts_with('|'));
+                let found = if skip_lookup {
+                    None
+                } else {
+                    self.layers.find_name(name)
+                };
+                let p = if let Some(p) = found {
                     let id = self.layers.slots[p].id;
                     self.tasks.finish_slot(&mut self.layers, id);
                     self.set_picture(p, name);
-                    self.layers.move_to_tail(p);
+                    self.layers.move_to_tail(p)
                 } else {
                     let p = self.layers.alloc(kind, name);
-                    self.set_picture(p, name);
-                }
+                    if name != "reserved" {
+                        self.set_picture(p, name);
+                    }
+                    p
+                };
+                let s = &mut self.layers.slots[p];
+                (s.x, s.y) = (a3, a4);
             }
             3 => {
                 if name.chars().count() < 4 {
@@ -1848,7 +1897,6 @@ impl Session {
                 let Some(script) = self.load_keyframes(&name, number) else {
                     return Ok(());
                 };
-                let alone = !self.tasks.running();
                 let slot = &mut self.layers.slots[pos];
                 let named = Named {
                     script: script.clone(),
@@ -1864,10 +1912,8 @@ impl Session {
                     motion: Motion::Named(named),
                     count: script.count,
                 });
-                // Guess: while skipping, an action that is the only one
-                // running is finished at once.
-                if self.skip && alone {
-                    self.tasks.finish_all(&mut self.layers);
+                if self.action_instant() {
+                    self.tasks.finish_slot(&mut self.layers, id);
                 }
             }
             7 => {
@@ -1927,7 +1973,6 @@ impl Session {
                     _ => Motion::Instant,
                 };
                 let id = slot.id;
-                let alone = !self.tasks.running();
                 self.tasks.add(Task {
                     slot: id,
                     kind,
@@ -1936,8 +1981,8 @@ impl Session {
                     motion,
                     count,
                 });
-                if self.skip && alone {
-                    self.tasks.finish_all(&mut self.layers);
+                if self.action_instant() {
+                    self.tasks.finish_slot(&mut self.layers, id);
                 }
             }
             _ => {}
@@ -2023,8 +2068,8 @@ impl Session {
     }
 
     /// A click: ends a message wait or a plain click wait, or shows the rest
-    /// of a message that is still being revealed. Timer and effect waits take
-    /// no input. Returns whether the click was used.
+    /// of a message that is still being revealed. Returns whether the click
+    /// was used.
     pub fn click(&mut self) -> bool {
         if self.screen_open() {
             let (x, y) = (self.config.width as i32 / 2, self.config.height as i32 / 2);
@@ -2062,8 +2107,11 @@ impl Session {
                 self.end_wait();
                 true
             }
-            Wait::Message | Wait::Forever => {
-                // Guess: scripts use wait modes of 3 and up as a click wait.
+            Wait::Message | Wait::Forever | Wait::Timer(_) | Wait::Effects => {
+                // Read: every `wait` (modes 0 to 2 and 3 and up) is one
+                // state; a left click there sets its timer to 1, so the
+                // next frame ends it and runs the actions to their end.
+                // Modes 3 and up have no time, so only a click ends them.
                 self.end_wait();
                 true
             }
@@ -2431,16 +2479,6 @@ impl Session {
                                 s.kind == 3 && !s.is_free() && bustup_key(&s.name) == key
                             });
                             if let Some(p) = at {
-                                let s = &mut self.layers.slots[p];
-                                (s.x, s.y) = (a3, a4);
-                            }
-                        }
-                        // Picture layers of kind 2 take the two extra
-                        // numbers as their position (Read for 2: the
-                        // scripts of the games place strips and icons with
-                        // them; Guess for the other picture kinds).
-                        if matches!(kind, 2 | 0xB | 0xF | 0x10..=0x12) && n != "reserved" {
-                            if let Some(p) = self.layers.find_name(&n) {
                                 let s = &mut self.layers.slots[p];
                                 (s.x, s.y) = (a3, a4);
                             }

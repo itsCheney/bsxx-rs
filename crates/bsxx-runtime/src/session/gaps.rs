@@ -101,7 +101,7 @@ impl Session {
 
     /// The commands that only the old builds have. Returns whether `cmd`
     /// was one of them.
-    pub(super) fn old_command(&mut self, cmd: &str) -> bool {
+    pub(crate) fn old_command(&mut self, cmd: &str) -> bool {
         let cmd = cmd.trim();
         let lower = cmd.to_ascii_lowercase();
         if lower == "auto save" {
@@ -114,6 +114,20 @@ impl Session {
         }
         if lower == "op" || lower == "staffroll" {
             self.movie(&lower);
+            return true;
+        }
+        if lower.starts_with("actiontype") {
+            // Read: the text after the name is read like `wcstol` and a
+            // negative number is 0.
+            let rest = cmd["ActionType".len()..].trim_start_matches([' ', '\t', ',']);
+            let end = rest
+                .char_indices()
+                .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+'))))
+                .map_or(rest.len(), |(i, _)| i);
+            self.action_level = rest[..end]
+                .parse::<i64>()
+                .unwrap_or(0)
+                .clamp(0, u32::MAX as i64) as u32;
             return true;
         }
         if let Some(rest) = cmd.strip_prefix("達成率") {

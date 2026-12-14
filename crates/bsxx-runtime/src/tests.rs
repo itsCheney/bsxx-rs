@@ -493,15 +493,19 @@ fn cross_fade_halfway_matches_the_kernel() {
 }
 
 #[test]
-fn timer_wait_ignores_clicks_and_idle_skip_reaches_the_message() {
+fn timer_wait_ends_on_a_click_and_idle_skip_reaches_the_message() {
     let mut a = Asm::new();
     a.engine(0x35, &[I(0), I(5)]);
     a.message("hello");
     let mut s = session(&a, MemAssets::new());
-    // Run the opcode that starts the wait, then click: no effect.
+    // Run the opcode that starts the wait, then click: the wait ends (Read:
+    // a left click sets the timer of the wait state to 1).
     s.frame().unwrap();
     assert!(matches!(s.wait, Wait::Timer(_)));
-    assert!(!s.click());
+    assert!(s.click());
+    assert_eq!(s.wait, Wait::None);
+    let mut s = session(&a, MemAssets::new());
+    s.frame().unwrap();
     assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
     // The timer ran its 500 ms (the wait started at the first frame).
     assert!(s.now_ms >= 500 && s.now_ms < 510, "{}", s.now_ms);
@@ -1856,7 +1860,10 @@ mod fx {
             crate::actions::PartsCommand::Stop(Some(5)),
             now
         ));
-        s.advance(2000).unwrap();
+        // Small steps: the engine steps once a frame.
+        for _ in 0..100 {
+            s.advance(20).unwrap();
+        }
         assert!(!s.tasks.parts[0].playing);
         assert_eq!(s.layers.slots[1].alpha, 127);
         let now = s.now_ms;
@@ -1868,6 +1875,51 @@ mod fx {
         ));
         s.advance(300).unwrap();
         assert!(s.layers.slots[1].alpha > 127);
+        // `set` shows its frame at the next step and holds it; a second
+        // `resume` then falls back to frame 0 (the engine leaves 0 in the
+        // pending frame).
+        let now = s.now_ms;
+        assert!(s.tasks.parts_command(
+            &mut s.layers,
+            id,
+            crate::actions::PartsCommand::Set(10),
+            now
+        ));
+        s.advance(40).unwrap();
+        assert!(!s.tasks.parts[0].playing);
+        assert_eq!(s.layers.slots[1].alpha, 255);
+        let now = s.now_ms;
+        assert!(s.tasks.parts_command(
+            &mut s.layers,
+            id,
+            crate::actions::PartsCommand::Resume,
+            now
+        ));
+        s.advance(40).unwrap();
+        assert!(!s.tasks.parts[0].playing);
+        assert_eq!(s.layers.slots[1].alpha, 0);
+    }
+
+    #[test]
+    fn stop_without_a_number_holds_the_frame_of_the_next_step() {
+        let mut m = MemAssets::new();
+        m.add("pic", solid(4, 4, [200, 0, 0, 255]));
+        m.add_script(
+            "p.txt",
+            "<layer fps=\"10\" end=\"10\" count=\"0\">\
+             <frame no=\"0\" opacity=\"0\"/><frame no=\"10\" opacity=\"100\"/></layer>",
+        );
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("black"), I(1)]);
+        a.engine(0x1E, &[S("pic"), I(2)]);
+        a.engine(0x3F, &[I(1), S("p.txt")]);
+        a.engine(0x3F, &[I(1), S("*stop")]);
+        a.engine(0x35, &[I(3), I(0)]);
+        let mut s = session(&a, m);
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        s.advance(40).unwrap();
+        assert!(!s.tasks.parts[0].playing);
+        assert_eq!(s.tasks.parts[0].stop, 0);
     }
 
     fn slot_with_task(motion: Motion, dur_ms: f64, count: i32) -> (Layers, Tasks) {

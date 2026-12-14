@@ -19,9 +19,11 @@ pub const HIT_MAX: u32 = 0x44;
 pub const HIT_MIN: u32 = 0x45;
 pub const HIT_BAR: u32 = 0x46;
 
-/// Fade of a started or stopped track, in tenths of a second. Guess: the
-/// original's fade is a setting that was not read; one second.
+/// Fade of a stopped track, in tenths of a second (Read: 1.0 s).
 const FADE: i32 = 10;
+/// Fade of a started track while another one plays (Read: 0.5 s; with
+/// nothing playing there is no fade).
+const FADE_SWITCH: i32 = 5;
 
 pub struct BgmRoom {
     /// The tracks: row picture (normal, hover, current) and the BGM name.
@@ -71,9 +73,14 @@ impl BgmRoom {
         }
         let n = n % self.tracks.len();
         ctx.options.museum.track = Some(n);
+        let fade = if ctx.options.museum.playing {
+            FADE_SWITCH
+        } else {
+            0
+        };
         ctx.options.museum.playing = true;
         if let Some(s) = ctx.sound.as_mut() {
-            s.bgm_play(FADE, &self.tracks[n].1);
+            s.bgm_play(fade, &self.tracks[n].1);
         }
     }
 

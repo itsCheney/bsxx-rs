@@ -37,9 +37,9 @@ pub struct FreeSight {
     dragging: bool,
 }
 
-/// Frames of the ok and cancel buttons: normal, hover (Guess: as the other
-/// buttons of the engine).
-const FRAME_HOVER: usize = 1;
+// Frames of the ok and cancel buttons (Read): the first is the
+// hit mask, then rest and pointer over; a frame past the end of the strip
+// is not taken and the last one stays.
 
 impl FreeSight {
     /// `None` when the game has no `[free-sight screen]` section.
@@ -144,7 +144,7 @@ impl Screen for FreeSight {
         }
         for (it, hit) in [(&self.ok, Hit::Ok), (&self.cancel, Hit::Cancel)] {
             if let Some(it) = it {
-                let f = usize::from(self.hover == Some(hit)).min(FRAME_HOVER);
+                let f = (1 + usize::from(self.hover == Some(hit))).min(it.strip.len() - 1);
                 it.strip.draw(canvas, it.x, it.y, f, 255);
             }
         }
@@ -234,5 +234,43 @@ mod tests {
             Some(ScreenStep::Close(ScreenResult::Resume))
         ));
         assert_eq!(ctx.options.dress.view, [0, 0]);
+    }
+
+    #[test]
+    fn the_ok_button_shows_frame_one_at_rest_and_two_over_it() {
+        let cfg3 = CFG.replace("ok button = ok, 2", "ok button = ok, 3");
+        let mut r = Rig::new(vm_after(&[msg("x")], &[]), &cfg3, (100, 120));
+        r.assets.add("pre", strip_pic(20, 10, 4));
+        r.assets.add("knob", strip_pic(10, 10, 1));
+        r.assets.add("ok", strip_pic(20, 10, 3));
+        let mut ctx = r.ctx();
+        let mut s = FreeSight::open(&mut ctx).unwrap();
+        // Frame k of the test strip is red = 10 k (drawn as 10 k - 1).
+        fn red(s: &FreeSight, ctx: &ScreenCtx) -> u8 {
+            let opts = ctx.options.clone();
+            let dctx = DrawCtx {
+                now_ms: 0,
+                size: (100, 120),
+                cfg: None,
+                ui: None,
+                options: &opts,
+                vm: &*ctx.vm,
+            };
+            let mut c = Canvas::new(100, 120);
+            s.draw(&dctx, &mut c);
+            c.rgba[(5 * 100 + 5) * 4]
+        }
+        assert_eq!(red(&s, &ctx), 9);
+        s.input(&mut ctx, Input::Move(5, 5));
+        assert_eq!(red(&s, &ctx), 19);
+        // With a strip of two frames the hover frame does not exist.
+        let mut r = Rig::new(vm_after(&[msg("x")], &[]), CFG, (100, 120));
+        r.assets.add("pre", strip_pic(20, 10, 4));
+        r.assets.add("knob", strip_pic(10, 10, 1));
+        r.assets.add("ok", strip_pic(20, 10, 2));
+        let mut ctx = r.ctx();
+        let mut s = FreeSight::open(&mut ctx).unwrap();
+        s.input(&mut ctx, Input::Move(5, 5));
+        assert_eq!(red(&s, &ctx), 9);
     }
 }
