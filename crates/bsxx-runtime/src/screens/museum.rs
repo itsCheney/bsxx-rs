@@ -44,7 +44,8 @@ const LOCKED: usize = 3;
 const FADE_MS: u64 = 500;
 
 /// What the museum keeps between visits (the original keeps it in the
-/// museum object for the whole run; nothing of it is saved).
+/// museum object for the whole run). Only the scene playlist is saved, in
+/// the museum lists of the common file.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MuseumMemory {
     /// The mode shown last.
@@ -55,6 +56,13 @@ pub struct MuseumMemory {
     pub scene_add: bool,
     /// The queued scenes, as positions in `scene.dat`.
     pub playlist: Vec<usize>,
+    /// The same scenes as the common file keeps them: page, position on
+    /// the page and the extra word. Same length as `playlist` once
+    /// `playlist_ready` is set.
+    pub playlist_keys: Vec<[u32; 3]>,
+    /// False after a common file was loaded, until the scene page has
+    /// turned the keys into positions (only it has `scene.dat`).
+    pub playlist_ready: bool,
     pub playlist_page: usize,
     /// The BGM room's current track (0 based) and whether it plays.
     pub track: Option<usize>,

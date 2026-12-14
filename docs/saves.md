@@ -78,7 +78,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 31 | M x (4 bytes, f32, f32) | Per character voice map: key is two UTF-16 characters (`01` to `05`), then a volume and a float not known. No count; M = 5 in the files, in key order |
 | 32 | 2 x f32 | Voice manager fields, 1.0 and 1.0, not known |
 | 33 | W x u8 | One byte per registered window (the visible flag). W = 3 in the files |
-| 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum mode lists. E = 10, all empty in the files, so the item layout is not known |
+| 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum lists. E = 10, all empty in the files. Item: three u32 (page and position of a scene in the scene list, and a third word, 0 for a plain add). The scene playlist is kept here, one list per page of the overlay (Read for the item words; Guess for the page split, 42 items a list) |
 | 35 | u32 N, then bytes | Flag table: the scene chart of 館. N is the number of blocks of the chart (0 in the files of games without one). Then per page one byte per block and one per line, holding the seen bit (Read in the engine; the crate keeps the bytes raw) |
 
 The file ends after item 35.
@@ -241,7 +241,7 @@ The play-time block (every generation) and the label field (from 2020) of the 20
 ## Not known
 
 - The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
-- The layout of the museum items (item 34), of the optional tree and unlock blocks.
+- The third word of a museum item, the lists other than the playlist, the optional tree and unlock blocks.
 - The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the on-disk form of a button object node (kind 0xA0; the runtime writes it like the other picture nodes) and the slot 0 the game writes on entering the map (no real file exists; the runtime's is made as a normal slot with UI mode 9), the window state values (all 0 in the files) and a non-empty slot flag table.
 - What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
 

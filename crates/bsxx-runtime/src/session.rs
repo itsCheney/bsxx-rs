@@ -810,12 +810,11 @@ impl Session {
 
     /// The windows that are on and the open screens, drawn over a scene.
     fn draw_over(&self, mut c: Canvas) -> Canvas {
-        // The dress screen shows the scene without the windows.
-        let windows_hidden = self.ui_hidden
-            || self
-                .screens
-                .last()
-                .is_some_and(|s| matches!(s.name(), "dress" | "status" | "freesight"));
+        // Opening a screen hides the windows first and redraws the scene
+        // alone (Read), so none is drawn under any screen. The data screen
+        // keeps the picture it captured before the windows went (it draws
+        // that over everything).
+        let windows_hidden = self.ui_hidden || !self.screens.is_empty();
         if let Some(ui) = self.ui.as_ref().filter(|_| !windows_hidden) {
             let revealing = self.ui_revealing();
             let frames = self.menu_frames();

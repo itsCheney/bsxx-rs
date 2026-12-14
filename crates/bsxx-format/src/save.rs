@@ -465,10 +465,35 @@ pub struct CommonSave {
     pub unknown_voice_70: [f32; 2],
     /// 33: one byte per registered window.
     pub window_flags: Vec<u8>,
-    /// 34: museum lists, items of 12 unknown bytes.
-    pub museum: Vec<Vec<[u8; 12]>>,
+    /// 34: museum lists. Read: the scene playlist is one list per overlay
+    /// page, and an item is a scene of the scene list (see
+    /// [`MuseumItem`]). Guess: the other lists belong to other museum
+    /// modes and stay empty; no sample file has an item.
+    pub museum: Vec<Vec<MuseumItem>>,
     /// 35: flag table.
     pub flag_table: FlagTable,
+}
+
+/// One item of a museum list: three little-endian words (Read in the code
+/// that queues a scene). The page and the position of the scene in the
+/// scene list, then a third word that the queueing code takes from its
+/// caller; it is 0 for the plain add of a scene (Guess: a start offset).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MuseumItem {
+    pub page: u32,
+    pub index: u32,
+    pub extra: u32,
+}
+
+impl MuseumItem {
+    fn from_bytes(b: [u8; 12]) -> MuseumItem {
+        let w = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        MuseumItem {
+            page: w(0),
+            index: w(4),
+            extra: w(8),
+        }
+    }
 }
 
 /// Item 35. The layout behind a non-zero count is not known, so the bytes
@@ -553,7 +578,9 @@ impl CommonSave {
         let museum = (0..ne)
             .map(|_| {
                 let s = r.count(12, "museum list")?;
-                (0..s).map(|_| r.array::<12>("museum item")).collect()
+                (0..s)
+                    .map(|_| r.array::<12>("museum item").map(MuseumItem::from_bytes))
+                    .collect()
             })
             .collect::<Result<Vec<Vec<_>>>>()?;
         let count = r.u32("flag table")?;
@@ -682,7 +709,11 @@ impl CommonSave {
         w.u32(self.museum.len() as u32);
         for list in &self.museum {
             w.u32(list.len() as u32);
-            list.iter().for_each(|i| w.raw(i));
+            for i in list {
+                w.u32(i.page);
+                w.u32(i.index);
+                w.u32(i.extra);
+            }
         }
         w.u32(self.flag_table.count);
         w.raw(&self.flag_table.rest);

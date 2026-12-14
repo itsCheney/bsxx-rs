@@ -14,12 +14,18 @@ use crate::session::{Result, Session, UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 use bsxx_audio::SoundState;
 use bsxx_format::save::{
     choice_bytes, choice_words, ColourAdjust, CommonSave, FlagTable, LayerState, LuaText,
-    ObjectBase, ObjectExtra, ObjectPayload, SaveGeneration, SlotInfo, SlotObject, SlotSave,
-    VmState, WindowState, SLOT_INFO_LEN,
+    MuseumItem, ObjectBase, ObjectExtra, ObjectPayload, SaveGeneration, SlotInfo, SlotObject,
+    SlotSave, VmState, WindowState, SLOT_INFO_LEN,
 };
 use bsxx_format::script::CONSTANT_TABLE;
 use bsxx_vm::{Choice, Error};
 use std::collections::BTreeMap;
+
+/// Lists in the museum item of the common file (Read from the samples).
+const MUSEUM_LISTS: usize = 10;
+/// Scenes of one list: the slots of one page of the playlist overlay
+/// (Guess: 42, as `[scene playlist] slot max`).
+const PLAYLIST_PAGE: usize = 42;
 
 /// Colour adjustment of a new object manager: on, no colours. The background
 /// colour comes from the game's config when a save is made.
@@ -674,6 +680,17 @@ impl Session {
         if let Some(c) = &mut self.chart {
             c.load_seen_table(common.flag_table.count, &common.flag_table.rest);
         }
+        // Read: the scene playlist is kept in the museum lists. The scene
+        // page turns the items into scene positions when it opens.
+        let mem = &mut self.options.museum;
+        mem.playlist.clear();
+        mem.playlist_keys = common
+            .museum
+            .iter()
+            .flatten()
+            .map(|i| [i.page, i.index, i.extra])
+            .collect();
+        mem.playlist_ready = false;
         self.saves.common = Some(common.clone());
         Ok(())
     }
@@ -724,7 +741,7 @@ impl Session {
                 .collect(),
             unknown_voice_70: [1.0, 1.0],
             window_flags: vec![0; 3],
-            museum: vec![Vec::new(); 10],
+            museum: vec![Vec::new(); MUSEUM_LISTS],
             flag_table: FlagTable::default(),
         }
     }
@@ -743,6 +760,24 @@ impl Session {
         if let Some(chart) = &self.chart {
             let (count, rest) = chart.seen_table();
             c.flag_table = FlagTable { count, rest };
+        }
+        // The playlist goes into the museum lists, one list for each page
+        // of the overlay (Guess for how a long queue is split: the engine
+        // adds to the page shown, here the pages fill in order). A queue
+        // that was never turned into scenes is left as it was read.
+        let mem = &self.options.museum;
+        if mem.playlist_ready {
+            let lists = c.museum.len().max(MUSEUM_LISTS);
+            c.museum = vec![Vec::new(); lists];
+            for (n, k) in mem.playlist_keys.iter().enumerate() {
+                if let Some(list) = c.museum.get_mut(n / PLAYLIST_PAGE) {
+                    list.push(MuseumItem {
+                        page: k[0],
+                        index: k[1],
+                        extra: k[2],
+                    });
+                }
+            }
         }
         for (&id, &n) in &self.picks {
             if let Some(b) = usize::try_from(id)

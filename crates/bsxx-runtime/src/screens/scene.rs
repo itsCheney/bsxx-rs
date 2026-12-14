@@ -173,6 +173,7 @@ impl SceneGallery {
             open: false,
             thumbs: HashMap::new(),
         };
+        g.resolve_playlist(ctx);
         let page = ctx.options.museum.scene_page.min(g.page_count().max(1) - 1);
         ctx.options.museum.scene_page = page;
         g.build_page(ctx);
@@ -182,6 +183,30 @@ impl SceneGallery {
             g.ensure_thumb(ctx, i);
         }
         Some(g)
+    }
+
+    /// Turns the playlist items of a loaded common file into positions of
+    /// the scene list. Items of a scene that is not in the list are dropped
+    /// (Guess: the original would keep them).
+    fn resolve_playlist(&self, ctx: &mut ScreenCtx) {
+        let mem = &mut ctx.options.museum;
+        if mem.playlist_ready {
+            return;
+        }
+        mem.playlist.clear();
+        let keys = std::mem::take(&mut mem.playlist_keys);
+        for k in keys {
+            let found = self
+                .dat
+                .scenes
+                .iter()
+                .position(|s| s.page as u32 == k[0] && s.index as u32 == k[1]);
+            if let Some(i) = found {
+                mem.playlist.push(i);
+                mem.playlist_keys.push(k);
+            }
+        }
+        mem.playlist_ready = true;
     }
 
     pub fn page_count(&self) -> usize {
@@ -373,6 +398,7 @@ impl Room for SceneGallery {
                     let at = page * per + (i - OV_SLOT0) as usize;
                     if at < ctx.options.museum.playlist.len() {
                         ctx.options.museum.playlist.remove(at);
+                        ctx.options.museum.playlist_keys.remove(at);
                     }
                 }
                 _ => {}
@@ -401,6 +427,11 @@ impl Room for SceneGallery {
                 if ctx.options.museum.scene_add {
                     if ctx.options.museum.playlist.len() < PLAYLIST_MAX {
                         ctx.options.museum.playlist.push(scene);
+                        let s = &self.dat.scenes[scene];
+                        ctx.options
+                            .museum
+                            .playlist_keys
+                            .push([s.page as u32, s.index as u32, 0]);
                         self.ensure_thumb(ctx, scene);
                     }
                 } else if let Some(s) = self.dat.scenes.get(scene) {
@@ -592,5 +623,28 @@ mod tests {
         // The way back closes the overlay and only then the museum.
         assert!(g.back(&mut ctx));
         assert!(!g.back(&mut ctx));
+    }
+
+    #[test]
+    fn the_playlist_keeps_scene_keys_and_comes_back_from_them() {
+        let mut r = rig();
+        r.options.scene_seen = vec![1, 1, 1];
+        let mut ctx = r.ctx();
+        // A queue that was read from a file: the second and third scene
+        // (page 0 position 1, page 1 position 0) and one that is unknown.
+        ctx.options.museum.playlist_keys = vec![[0, 1, 0], [9, 9, 0], [1, 0, 4]];
+        ctx.options.museum.playlist_ready = false;
+        let mut g = SceneGallery::open(&mut ctx).unwrap();
+        assert_eq!(ctx.options.museum.playlist, [1, 2]);
+        assert_eq!(ctx.options.museum.playlist_keys, [[0, 1, 0], [1, 0, 4]]);
+        // Adding writes the key of the scene; removing takes it out.
+        g.click(&mut ctx, HIT_ADD);
+        g.click(&mut ctx, 0);
+        assert_eq!(ctx.options.museum.playlist, [1, 2, 0]);
+        assert_eq!(ctx.options.museum.playlist_keys[2], [0, 0, 0]);
+        g.click(&mut ctx, HIT_LIST);
+        g.click(&mut ctx, OV_SLOT0);
+        assert_eq!(ctx.options.museum.playlist, [2, 0]);
+        assert_eq!(ctx.options.museum.playlist_keys, [[1, 0, 4], [0, 0, 0]]);
     }
 }

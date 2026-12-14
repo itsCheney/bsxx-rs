@@ -423,3 +423,33 @@ fn real_script_hashes() {
         assert_eq!(&data[..32], &script.save_hash());
     }
 }
+
+#[test]
+fn museum_items_are_three_little_endian_words() {
+    let mut c = sample_common(SaveGeneration::G2022);
+    c.museum[1] = vec![
+        MuseumItem {
+            page: 3,
+            index: 17,
+            extra: 0,
+        },
+        MuseumItem {
+            page: 0x0102_0304,
+            index: 1,
+            extra: 9,
+        },
+    ];
+    let plain = sample_common(SaveGeneration::G2022).write();
+    let bytes = c.write();
+    // Two items of 12 bytes were added to the empty list.
+    assert_eq!(bytes.len(), plain.len() + 24);
+    let back = CommonSave::read(&bytes, &c.layout()).unwrap();
+    assert_eq!(back, c);
+    assert_eq!(back.write(), bytes);
+    let at = bytes.windows(4).position(|w| w == [4, 3, 2, 1]).unwrap();
+    // The first item's index and extra precede the second item's page.
+    assert_eq!(
+        &bytes[at - 8..at + 8],
+        &[17, 0, 0, 0, 0, 0, 0, 0, 4, 3, 2, 1, 1, 0, 0, 0]
+    );
+}
