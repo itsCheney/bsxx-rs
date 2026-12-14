@@ -244,6 +244,10 @@ impl Session {
             snd.restore(&state);
         }
 
+        // The dress stages are in place before the character pictures are
+        // built from the layer nodes.
+        self.options.dress.set_counters(save.counters);
+        self.options.dress.apply_stage(&save.costume_stage);
         self.clear_scene();
         self.saves.objects.clear();
         self.saves.reserved.clear();
@@ -473,7 +477,7 @@ impl Session {
             unknown_text: Vec::new(),
             unknown_byte: 1,
             counters: [0; 3],
-            cg_groups: Vec::new(),
+            costume_stage: Vec::new(),
             tree: None,
             vm: VmState {
                 pc: 0,
@@ -609,6 +613,8 @@ impl Session {
                 s.info.text = text.clone();
             }
         }
+        s.counters = self.options.dress.counters();
+        self.options.dress.store(&mut s.costume_stage, |c| c.stage);
         let objects = self.objects_for_save();
         let colour = self.colour_for_save(s.layers.as_ref().map(|l| l.colour));
         if let Some(l) = &mut s.layers {
@@ -648,6 +654,7 @@ impl Session {
             .filter(|(_, &b)| b != 0)
             .map(|(i, &b)| (i as i32, b as u32))
             .collect();
+        self.options.dress.apply_seen(&common.costume_seen, false);
         self.saves.common = Some(common.clone());
         Ok(())
     }
@@ -672,7 +679,7 @@ impl Session {
             unknown_858: [0; 4],
             unknown_85c: 0,
             option_types: vec![0; 2],
-            cg_groups: Vec::new(),
+            costume_seen: Vec::new(),
             tree: None,
             unlock: None,
             choice_flags: vec![0; size(0x18)],
@@ -713,6 +720,7 @@ impl Session {
         };
         c.hash = self.vm.script().save_hash();
         c.globals.clone_from(&self.vm.globals);
+        self.options.dress.store(&mut c.costume_seen, |x| x.seen);
         for (&id, &n) in &self.picks {
             if let Some(b) = usize::try_from(id)
                 .ok()
@@ -736,6 +744,9 @@ impl Session {
             let c = CommonSave::read(&data, &layout).ok()?;
             (c.hash == self.vm.script().save_hash()).then_some(c)
         });
+        if let Some(c) = &from_disk {
+            self.options.dress.apply_seen(&c.costume_seen, true);
+        }
         let c = from_disk.unwrap_or_else(|| self.blank_common());
         self.saves.common = Some(c);
     }

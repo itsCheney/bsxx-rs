@@ -8,6 +8,7 @@ use crate::transition;
 use bsxx_format::script::Script;
 use bsxx_vm::Vm;
 
+mod dress;
 mod map_phase;
 
 // ---- a small script assembler ----
@@ -884,11 +885,17 @@ fn composition_draws_all_parts_at_offsets() {
 #[test]
 fn bustup_stems_and_fallbacks() {
     use crate::bustup::{body_stems, face_stems};
-    let b = body_stems("bu01f0011a11", 4);
+    let b = body_stems("bu01f0011a11", 4, None);
     assert_eq!(b, ["bu01f0011a", "bu01f1011a", "bu01f2011a", "bu01f3011a"]);
-    let b = body_stems("bu01f2011a11", 4);
-    assert_eq!(b, ["bu01f2011a", "bu01f3011a", "bu01f0011a", "bu01f1011a"]);
-    assert!(body_stems("bu01f001", 7).is_empty());
+    // The name's own digit is the start; the search only goes upward.
+    let b = body_stems("bu01f2011a11", 4, None);
+    assert_eq!(b, ["bu01f2011a", "bu01f3011a"]);
+    // A given start replaces the digit of the name.
+    let b = body_stems("bu01f2011a11", 4, Some(1));
+    assert_eq!(b, ["bu01f1011a", "bu01f2011a", "bu01f3011a"]);
+    // A start past the last stage keeps the name's digit.
+    assert_eq!(body_stems("bu01f2011a11", 4, Some(4)), ["bu01f2011a"]);
+    assert!(body_stems("bu01f001", 7, None).is_empty());
     let f = face_stems("bu01f0022a11", "bu01f3011a");
     assert_eq!(
         f,

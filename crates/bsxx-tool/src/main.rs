@@ -50,7 +50,7 @@ usage: bsxx-tool <command> ...
                                      --trace writes the calls as a trace
   snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
        [--until map] [--mouse X,Y] [--click X,Y] [--title N] [--museum N]
-       [--museum-click X,Y] [--museum-mouse X,Y] [--wheel N]
+       [--museum-click X,Y] [--museum-mouse X,Y] [--wheel N] [--no-windows]
        [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
@@ -729,11 +729,11 @@ fn save_command(a: &[&str]) -> Res {
         );
         out!("option types {:?}", c.option_types);
         let groups: Vec<String> = c
-            .cg_groups
+            .costume_seen
             .iter()
             .map(|g| format!("{}/{}", g.iter().filter(|&&b| b != 0).count(), g.len()))
             .collect();
-        out!("CG groups (seen/total) {}", groups.join(" "));
+        out!("costume tables (seen/total) {}", groups.join(" "));
         let set = |v: &[u8]| v.iter().filter(|&&b| b != 0).count();
         out!(
             "choice flags {} ({} set), read flags {} ({} set), cg.dat {} ({} set), scene.dat {} ({} set)",
@@ -818,12 +818,12 @@ fn save_command(a: &[&str]) -> Res {
             out!("play time block {:?}", p);
         }
         out!(
-            "ui mode {}, text {:?}, byte {}, counters {:?}, CG groups {}",
+            "ui mode {}, text {:?}, byte {}, counters {:?}, costume tables {}",
             s.ui_mode,
             String::from_utf16_lossy(&s.unknown_text),
             s.unknown_byte,
             s.counters,
-            s.cg_groups.len()
+            s.costume_stage.len()
         );
         let v = &s.vm;
         out!(
@@ -1049,6 +1049,7 @@ fn snap(a: &[&str]) -> Res {
     let mut museum_mouse = None::<(i32, i32)>;
     let mut wheel = 0i32;
     let mut until_map = false;
+    let mut no_windows = false;
     let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
     let mut screen_clicks: Vec<(i32, i32)> = Vec::new();
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
@@ -1082,6 +1083,7 @@ fn snap(a: &[&str]) -> Res {
                 other => return Err(format!("--until {other}: only `map` is known").into()),
             },
             "--saves" => saves = Some(value()?),
+            "--no-windows" => no_windows = true,
             "--mouse" | "--click" => {
                 let v = value()?;
                 let (x, y) = v.split_once(',').ok_or(format!("{arg} is X,Y"))?;
@@ -1286,6 +1288,9 @@ fn snap(a: &[&str]) -> Res {
     }
     s.advance(ms)?;
     shown(&mut s)?;
+    if no_windows {
+        s.windows = [false; 4];
+    }
     fs::write(out, s.snapshot().to_png())?;
     if let Some(f) = wav {
         let pcm: Vec<u8> = s

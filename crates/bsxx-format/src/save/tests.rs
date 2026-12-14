@@ -49,7 +49,7 @@ fn sample_common(g: SaveGeneration) -> CommonSave {
         unknown_858: [0; 4],
         unknown_85c: 0,
         option_types: vec![0, 0],
-        cg_groups: vec![vec![1, 0, 1], vec![1, 1]],
+        costume_seen: vec![vec![1, 0, 1], vec![1, 1]],
         tree: None,
         unlock: None,
         choice_flags: vec![0; 5],
@@ -229,7 +229,7 @@ fn sample_slot(g: SaveGeneration) -> SlotSave {
         unknown_text: "ab".encode_utf16().collect(),
         unknown_byte: 1,
         counters: [0, 1, 2],
-        cg_groups: vec![vec![0, 1], vec![1]],
+        costume_stage: vec![vec![0, 1], vec![1]],
         tree: None,
         vm: VmState {
             pc: 0x1234,

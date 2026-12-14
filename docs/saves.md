@@ -60,8 +60,8 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 13 | 4 x u8 | Not known |
 | 14 | u32 | Not known, 0 |
 | 15 | N x u8 | One byte per select-window type. No length; N = 2 in the files |
-| 16 | u32 | Number of CG groups, 5 in the files |
-| 17 | per group: u32 n, n x u8 | Per CG group, the "ever seen" byte of each element |
+| 16 | u32 | Number of costume tables (one per character), 5 in the files |
+| 17 | per table: u32 n, n x u8 | Per costume table, the "costume seen ever" byte of each element (one element per costume number, element 0 is the all-costumes entry) |
 | 18 | optional | "Common" config tree: u32 node count; per node u32, u32 pair count, pairs of two u32. Never seen in a file. **Unverified** |
 | 19 | optional | "Unlock" list: u32 count; per entry u32 length, name bytes, u32 value. Never seen in a file |
 | 20 | u32 + bytes | Choice flags, one byte per choice: how many times it was picked, saturating at 255 (script header 0x18) |
@@ -194,7 +194,7 @@ System state (item 5), in order:
 2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal. Files: 1 in every real slot (normal play). The runtime keeps the mode of a loaded file, stores 9 while the custom map phase runs and 1 after a slot of mode 9, and a load of mode 9 goes back into the phase (see [runtime.md](runtime.md#map-phase)).
 3. u32 length, then that many UTF-16 units: a text not known (perhaps a chapter name).
 4. u8, initial value 1.
-5. Three u32 counters (reset on a new game), then the CG groups as in common item 16 and 17, but with the "seen in this playthrough" byte (the third byte of each element).
+5. Three u32 counters (reset on a new game), then the costume tables as in common item 16 and 17, but with the "dress stage" byte (the third byte of each element). The third counter (+0x884) is the global dress stage: 0 = off, 1..7 = stage 0..6 for everybody. In a costume table each element is 3 bytes in memory: seen ever (saved in common.dat), a "base body" flag set from the config (not saved), and the dress stage 0..6 chosen for this playthrough (saved in the slot). In element 0 the stage byte is 0 = off, k = stage k-1 for all costumes of that character. See [runtime.md](runtime.md#dress-screen).
 6. Optional config tree block, same layout flag and same unverified layout as common item 18.
 7. Script VM state, below.
 8. 2022 engine only: Lua table text from `StorePrivateData`.
@@ -220,6 +220,10 @@ Counts are checked against the script on load. The `@` variables, choice flags a
 The runtime keeps its layers as a list in which a deleted layer leaves an empty slot, so layer numbers stay put. A save writes each used slot as one node: its kind, visibility (0 shown, 0xFF hidden, 0xFE picture not loaded), name, `x` and `y` (also as `x2` and `y2`), the draw offset, the frame (`src_top` is cell height times frame), alpha, scale and blend mode, with the cell size of its picture. A node of kind 2 gets the animation part with the values of the real files (stop frame 0x7FFFFFFF, stop state 0xFFFFFFFF). Empty slots at the end are dropped; an empty slot before a used one is written as a hidden `reserved` node, the padding the engine writes itself. Screen-effect layers are not written.
 
 A load puts the nodes in the list in order, so the positions are the node numbers. A `reserved` node becomes an empty slot. The rest load their picture by name and then take position, draw offset, frame, alpha, scale, blend mode and visibility from the node. The 17 colour adjustment bytes are kept and written back; the runtime does not tint with them. When a loaded slot is saved again, the nodes it came from keep every field the runtime has no state for (cell size, rotation, the two unknown fields, the alpha padding bytes), so an unchanged slot gives the same bytes. The background colour of a new save comes from `[bu color adjustment]` of the game's config, by the name of the first layer. The values of the info record that stand for the day and the time of day are kept from the loaded file; for a new save the first two registers are written, which is a Guess.
+
+## How the runtime maps the dress state
+
+The costume tables of common item 17 and slot item 5 are the dress state of [runtime.md](runtime.md#dress-screen). `load_common` (and the folder's `common.dat` when a slot is saved or loaded) takes the seen bytes, `load_slot` takes the three counters (view position as the bits of a float, view preset, global dress stage) and the stage bytes, before the layers are rebuilt; the saves write the live values back into the file's own tables, element by element, so a file keeps its table sizes (the real ones: 12, 12, 12, 11 and 8 elements, one more than `chN max wear no`). The base-body marker byte is not in any file; it comes from the config. A new game clears the counters and the stage bytes and keeps the seen bytes.
 
 ## Generations
 

@@ -33,6 +33,10 @@ pub struct Options {
     pub eye_frames: u32,
     /// Outfit stages are 0 to this minus 1 (bsxx.cfg `max strip`).
     pub outfit_stages: u32,
+    /// The stage the body search starts at, from the dress state (see
+    /// [`crate::dress::DressState::start_stage`]). `None` starts at the
+    /// stage digit of the name.
+    pub start_stage: Option<u32>,
 }
 
 impl Default for Options {
@@ -42,6 +46,7 @@ impl Default for Options {
             hair_suffix: "_hair".to_string(),
             eye_frames: 6,
             outfit_stages: 7,
+            start_stage: None,
         }
     }
 }
@@ -58,11 +63,25 @@ fn with_char(name: &str, at: usize, c: char) -> String {
     s
 }
 
-/// Body stems to try, best first. The first is the name's own stage digit;
-/// then the stages above it up to the last one, then (Guess) those below it.
-/// The original starts from the character's current stage, which is not
-/// modelled, and tries upward to the last stage.
-pub fn body_stems(name: &str, outfit_stages: u32) -> Vec<String> {
+/// The character number (0-based) and the outfit number a name holds:
+/// chars 2-3 and 6-7. `None` when those are not digits or the character
+/// number is 0.
+pub fn name_parts(name: &str) -> Option<(usize, usize)> {
+    if !is_bustup_name(name) {
+        return None;
+    }
+    let b = name.as_bytes();
+    let d = |i: usize| b[i].is_ascii_digit().then(|| (b[i] - b'0') as usize);
+    let ch = d(2)? * 10 + d(3)?;
+    let wear = d(6)? * 10 + d(7)?;
+    Some((ch.checked_sub(1)?, wear))
+}
+
+/// Body stems to try, best first: the stage digit runs from `start` (the
+/// name's own digit when `None`) up to the last stage, and only upward (a
+/// stage that has no picture falls through to a later one). A start at or
+/// past the last stage leaves the name's own digit.
+pub fn body_stems(name: &str, outfit_stages: u32, start: Option<u32>) -> Vec<String> {
     if !is_bustup_name(name) {
         return Vec::new();
     }
@@ -74,11 +93,11 @@ pub fn body_stems(name: &str, outfit_stages: u32) -> Vec<String> {
         0
     };
     let last = outfit_stages.clamp(1, 10);
-    let mut stages = vec![own];
-    stages.extend(own + 1..last);
-    stages.extend((0..own.min(last)).filter(|&d| d != own));
-    stages
-        .into_iter()
+    let start = start.unwrap_or(own);
+    if start >= last {
+        return vec![body.to_string()];
+    }
+    (start..last)
         .filter(|&d| d < 10)
         .map(|d| with_char(body, 5, char::from(b'0' + d as u8)))
         .collect()
@@ -199,7 +218,10 @@ impl Bustup {
 /// Collects the parts of the character picture `name`; `None` when no body
 /// is found.
 pub fn build_bustup(assets: &mut dyn Assets, name: &str, opts: &Options) -> Option<Bustup> {
-    let (body_stem, body) = first_found(assets, &body_stems(name, opts.outfit_stages))?;
+    let (body_stem, body) = first_found(
+        assets,
+        &body_stems(name, opts.outfit_stages, opts.start_stage),
+    )?;
     let hair = if opts.hair && !opts.hair_suffix.is_empty() {
         assets.picture(&format!("{body_stem}{}", opts.hair_suffix))
     } else {

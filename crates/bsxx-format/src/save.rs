@@ -430,8 +430,9 @@ pub struct CommonSave {
     pub unknown_85c: u32,
     /// 15: one byte per select-window type.
     pub option_types: Vec<u8>,
-    /// 16, 17: per CG group, byte 0 ("ever seen") of every element.
-    pub cg_groups: Vec<Vec<u8>>,
+    /// 16, 17: per character costume table, byte 0 ("costume seen ever") of
+    /// every element (one element per costume number, 0 = all costumes).
+    pub costume_seen: Vec<Vec<u8>>,
     /// 18: optional "common" tree block (unverified).
     pub tree: Option<Vec<TreeNode>>,
     /// 19: optional "unlock" block.
@@ -495,9 +496,9 @@ impl CommonSave {
         let unknown_858 = r.array::<4>("common 0x858")?;
         let unknown_85c = r.u32("common 0x85c")?;
         let option_types = r.take(layout.option_types, "option types")?.to_vec();
-        let ng = r.count(4, "CG groups")?;
-        let cg_groups = (0..ng)
-            .map(|_| r.bytes_vec("CG group"))
+        let ng = r.count(4, "costume tables")?;
+        let costume_seen = (0..ng)
+            .map(|_| r.bytes_vec("costume table"))
             .collect::<Result<Vec<_>>>()?;
         let tree = if layout.tree_common {
             Some(r.tree("common tree")?)
@@ -582,7 +583,7 @@ impl CommonSave {
             unknown_858,
             unknown_85c,
             option_types,
-            cg_groups,
+            costume_seen,
             tree,
             unlock,
             choice_flags,
@@ -637,8 +638,8 @@ impl CommonSave {
         w.raw(&self.unknown_858);
         w.u32(self.unknown_85c);
         w.raw(&self.option_types);
-        w.u32(self.cg_groups.len() as u32);
-        for g in &self.cg_groups {
+        w.u32(self.costume_seen.len() as u32);
+        for g in &self.costume_seen {
             w.bytes_vec(g);
         }
         if let Some(t) = &self.tree {
@@ -904,10 +905,12 @@ pub struct SlotSave {
     /// The unknown wide string (UTF-16 units).
     pub unknown_text: Vec<u16>,
     pub unknown_byte: u8,
-    /// The three counters at sys +0x87c, +0x880, +0x884.
+    /// The three counters at sys +0x87c, +0x880, +0x884. The third one is the
+    /// global dress stage (0 = off, 1..=7 = stage 0..=6 for everybody).
     pub counters: [u32; 3],
-    /// CG groups, byte 2 ("seen in this playthrough") of each element.
-    pub cg_groups: Vec<Vec<u8>>,
+    /// Per character costume table, byte 2 ("dress stage chosen for this
+    /// playthrough") of each element; element 0 is the all-costumes entry.
+    pub costume_stage: Vec<Vec<u8>>,
     /// Optional private tree block (unverified).
     pub tree: Option<Vec<TreeNode>>,
     pub vm: VmState,
@@ -953,9 +956,9 @@ impl SlotSave {
         let unknown_text = r.wstring("sys text")?;
         let unknown_byte = r.u8("sys byte")?;
         let counters = [r.u32("counter")?, r.u32("counter")?, r.u32("counter")?];
-        let ng = r.count(4, "CG groups")?;
-        let cg_groups = (0..ng)
-            .map(|_| r.bytes_vec("CG group"))
+        let ng = r.count(4, "costume tables")?;
+        let costume_stage = (0..ng)
+            .map(|_| r.bytes_vec("costume table"))
             .collect::<Result<Vec<_>>>()?;
         let tree = if layout.tree_common {
             Some(r.tree("private tree")?)
@@ -1029,7 +1032,7 @@ impl SlotSave {
             unknown_text,
             unknown_byte,
             counters,
-            cg_groups,
+            costume_stage,
             tree,
             vm,
             lua,
@@ -1068,8 +1071,8 @@ impl SlotSave {
         w.wstring(&self.unknown_text);
         w.u8(self.unknown_byte);
         self.counters.iter().for_each(|&v| w.u32(v));
-        w.u32(self.cg_groups.len() as u32);
-        for g in &self.cg_groups {
+        w.u32(self.costume_stage.len() as u32);
+        for g in &self.costume_stage {
             w.bytes_vec(g);
         }
         if let Some(t) = &self.tree {

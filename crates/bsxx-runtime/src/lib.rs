@@ -15,6 +15,7 @@ pub mod actions;
 pub mod bustup;
 pub mod clock;
 pub mod compose;
+pub mod dress;
 pub mod effects;
 pub mod kernels;
 pub mod keyframes;

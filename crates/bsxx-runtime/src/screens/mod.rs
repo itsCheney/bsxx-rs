@@ -16,6 +16,7 @@ pub mod cg;
 pub mod config;
 pub mod dialog;
 pub mod draw;
+pub mod dress;
 pub mod museum;
 pub mod saveload;
 pub mod scene;
@@ -271,6 +272,7 @@ pub fn open_for(cmd: &str, ctx: &mut ScreenCtx) -> Option<Box<dyn Screen>> {
         "title" => title::TitleScreen::open(ctx).map(|t| Box::new(t) as Box<dyn Screen>),
         "config" => config::ConfigScreen::open(ctx).map(|c| Box::new(c) as Box<dyn Screen>),
         "backlog" => backlog::Backlog::open(ctx).map(|b| Box::new(b) as Box<dyn Screen>),
+        "dress" => dress::DressScreen::open(ctx).map(|d| Box::new(d) as Box<dyn Screen>),
         "museum" => museum::Museum::open(ctx).map(|m| Box::new(m) as Box<dyn Screen>),
         "save" if first == "open" => Some(saveload::open(saveload::SaveLoadKind::Save, ctx)),
         "load" if first == "open" => Some(saveload::open(saveload::SaveLoadKind::Load, ctx)),

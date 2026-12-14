@@ -16,7 +16,9 @@ use bsxx_vm::{opcodes, Choice, Error, Fetched, Vm};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+mod dress;
 mod map;
+pub use dress::KEY_F7;
 pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -142,6 +144,9 @@ pub struct Options {
     pub scene_seen_names: Vec<String>,
     /// What the museum remembers between visits.
     pub museum: crate::screens::museum::MuseumMemory,
+    /// The costume tables and the dress stage (kept in saves; the dress
+    /// screen edits them).
+    pub dress: crate::dress::DressState,
 }
 
 impl Options {
@@ -176,6 +181,7 @@ impl Options {
             scene_seen: Vec::new(),
             scene_seen_names: Vec::new(),
             museum: Default::default(),
+            dress: crate::dress::DressState::default(),
         }
     }
 }
@@ -373,6 +379,8 @@ pub struct Session {
     buttons: BTreeMap<u64, map::Button>,
     /// The pointer in screen pixels, -1 when unknown.
     pointer: (i32, i32),
+    /// A press began on the game menu's dress button.
+    menu_press: bool,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -462,8 +470,22 @@ impl Session {
             map: None,
             buttons: BTreeMap::new(),
             pointer: (-1, -1),
+            menu_press: false,
             config,
         };
+        s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
+        if let Some(v) = s
+            .game_cfg
+            .as_ref()
+            .and_then(|c| c.section("bustup setting"))
+            .and_then(|b| b.int("max strip"))
+        {
+            // 0 means 6, above 9 is 9.
+            s.config.outfit_stages = match v {
+                0 => 6,
+                v => v.clamp(1, 9) as u32,
+            };
+        }
         if let Some(c) = &s.game_cfg {
             crate::screens::config::default_volumes(&mut s.options, c);
             crate::screens::config::default_window_color(&mut s.options, c);
@@ -704,12 +726,32 @@ impl Session {
                 return c;
             }
         }
+        let dress_open = self.screens.last().is_some_and(|s| s.name() == "dress");
+        if dress_open && self.options.dress.hide_bustups {
+            return self.draw_over(self.scene_without_bustups());
+        }
         self.draw_over(self.snapshot_scene())
+    }
+
+    /// The committed scene without the character pictures (the dress screen
+    /// hides them while one character is selected).
+    fn scene_without_bustups(&self) -> Canvas {
+        let (w, h) = (self.config.width, self.config.height);
+        let shown = Some(&self.display);
+        if self.live {
+            compose_slots_where(&self.layers.slots, w, h, self.view.cur, shown, |s| {
+                s.kind != 3 && self.committed_ids.contains(&s.id)
+            })
+        } else {
+            compose_slots_where(&self.committed, w, h, self.view.cur, shown, |s| s.kind != 3)
+        }
     }
 
     /// The windows that are on and the open screens, drawn over a scene.
     fn draw_over(&self, mut c: Canvas) -> Canvas {
-        if let Some(ui) = &self.ui {
+        // The dress screen shows the scene without the windows.
+        let windows_hidden = self.screens.last().is_some_and(|s| s.name() == "dress");
+        if let Some(ui) = self.ui.as_ref().filter(|_| !windows_hidden) {
             let revealing = self.ui_revealing();
             let st = DrawState {
                 now_ms: self.now_ms,
@@ -762,6 +804,14 @@ impl Session {
     /// one; returns whether it did.
     pub fn open_named(&mut self, cmd: &str) -> bool {
         self.sync_museum_flags();
+        self.options.dress.live = self
+            .layers
+            .slots
+            .iter()
+            .filter(|s| s.kind == 3 && s.state == State::Visible)
+            .map(|s| s.name.clone())
+            .filter(|n| crate::bustup::is_bustup_name(n))
+            .collect();
         let (opened, notes) = {
             let mut ctx = self.screen_ctx();
             let r = crate::screens::open_for(cmd, &mut ctx);
@@ -839,6 +889,13 @@ impl Session {
                 self.end_replay();
                 return;
             }
+            match ev {
+                Input::Key(k) => {
+                    self.plain_key(k);
+                }
+                Input::Down(..) | Input::Up(..) => self.menu_pointer(ev),
+                _ => {}
+            }
             let up = matches!(ev, Input::Wheel(d) if d > 0)
                 || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
             if up && matches!(self.wait, Wait::Message | Wait::Select) {
@@ -858,6 +915,7 @@ impl Session {
         }) {
             self.apply_step(step);
         }
+        self.dress_after();
     }
 
     /// Hands the CG and scene seen flags of the common file to the options,
@@ -1040,6 +1098,12 @@ impl Session {
                     }
                     ScreenResult::ResetJump(name) => {
                         self.screens.clear();
+                        // The title's start buttons begin a new game.
+                        if name == crate::screens::title::LABEL_PROLOGUE
+                            || name == crate::screens::title::LABEL_OPENING
+                        {
+                            self.options.dress.new_game();
+                        }
                         let done = self.vm.reset().and_then(|()| self.vm.jump_to_label(&name));
                         match done {
                             Ok(()) => {
@@ -1435,6 +1499,7 @@ impl Session {
             hair_suffix: self.config.hair_suffix.clone(),
             eye_frames: self.config.eye_frames,
             outfit_stages: self.config.outfit_stages,
+            start_stage: self.options.dress.start_stage(name),
         };
         match crate::bustup::build_bustup(self.assets.as_mut(), name, &opts) {
             Some(b) => Some(Rc::new(b)),
@@ -2016,6 +2081,7 @@ impl Session {
             if let Some(step) = self.with_top(|sc, ctx| sc.frame(ctx)) {
                 self.apply_step(step);
             }
+            self.dress_after();
             return Ok(!self.quit);
         }
         self.step_transition();
