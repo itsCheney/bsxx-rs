@@ -2,7 +2,7 @@
 
 | Game | Release | Script | Status |
 | --- | --- | --- | --- |
-| [館 ～官能奇譚～ インモラルエディション](games/yakata.md) | 2020 | 3.2 | All archives, pictures and the script read; run check (headless, 200 clicks from the title): scenes, title and load screen draw (1280x720); missing: config screen, `op`, `set scene`, `達成率`, `image_load_ex` kind 3 |
+| [館 ～官能奇譚～ インモラルエディション](games/yakata.md) | 2020 | 3.2 | All archives, pictures and the script read; run check: title, scenes, load and config screens draw (1280x720); 400 clicks run without a stop; missing: `is animeted`, the info window's day and time pictures |
 | [淫獄の放課後](games/ingoku.md) | 2023 | 3.3 | All archives, pictures and the script read; static check: same engine code as 侵蝕; run check: script runs 3M opcodes without error, title, story, config, load, museum and first map draw like 侵蝕 |
 | [侵蝕](games/shinshoku.md) | 2023 | 3.3 | All archives, pictures and the script read |
 | [キョウセイ支配](games/kyouseishihai.md) | 2024 | 3.3 | All archives, pictures and the script read; static check: disc build of the same engine, like 侵蝕 plus a status screen; run check: script runs 3M opcodes without error, title, story, config, load, museum and first map draw like 侵蝕; the status screen opens from its menu button and F6 and draws its layout |
