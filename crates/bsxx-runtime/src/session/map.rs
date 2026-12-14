@@ -1,0 +1,315 @@
+//! The custom map phase (`system "custom map"`) and the button objects
+//! (layer kind 0xA0) it works on.
+//!
+//! The phase has no art of its own: the script lays the icons out as layers
+//! of kind 0xA0, and the phase hit-tests them against the pointer, writes
+//! the select value of the hovered icon into the script variable named by
+//! `[custom map phase] result`, and ends on a left click on an icon. See
+//! docs/runtime.md.
+
+use super::*;
+use crate::picture::{HitMask, Part, Picture};
+
+/// Layer kind of a button object.
+pub(super) const KIND_BUTTON: u32 = 0xA0;
+/// UI mode a slot stores while the phase runs.
+pub const UI_MODE_CUSTOM_MAP: u32 = 9;
+/// UI mode of normal play (Files: 1 in every real slot).
+pub const UI_MODE_NORMAL: u32 = 1;
+/// System sound played when the pointer enters an icon.
+const SE_HOVER: &str = "check";
+
+/// A script variable by place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Var {
+    Global(usize),
+    Hash(usize),
+}
+
+/// A phase that is running.
+pub(super) struct MapPhase {
+    /// The variable that gets the select value; `None` until it is found.
+    result: Option<Var>,
+    /// Skip and auto as they were on entry, put back when the phase ends.
+    stored: Option<(bool, bool)>,
+}
+
+/// What a button layer needs besides its picture.
+pub(super) struct Button {
+    /// The value from `[button object]`.
+    value: i32,
+    mask: HitMask,
+    hover: bool,
+}
+
+impl Session {
+    /// Whether the custom map phase is running.
+    pub fn map_active(&self) -> bool {
+        self.map.is_some()
+    }
+
+    fn map_cfg_flag(&self, key: &str) -> bool {
+        let Some(v) = self.game_cfg().and_then(|c| c.get("custom map phase", key)) else {
+            return false;
+        };
+        let v = v.trim().to_ascii_lowercase();
+        v == "true" || v.parse::<i64>().is_ok_and(|n| n != 0)
+    }
+
+    /// The variable a cfg name (`#name` or `@name`) stands for.
+    fn find_var(&self, name: &str) -> Option<Var> {
+        use bsxx_format::script::{GLOBAL_TABLE, VARIABLE_TABLE};
+        let name = name.trim();
+        let (table, bare, global) = match (name.strip_prefix('#'), name.strip_prefix('@')) {
+            (Some(n), _) => (VARIABLE_TABLE, n, false),
+            (_, Some(n)) => (GLOBAL_TABLE, n, true),
+            _ => return None,
+        };
+        let sc = self.vm.script();
+        (0..sc.string_count(table)).find_map(|i| {
+            let s = sc.string(table, i).ok()?;
+            let s = s.trim_start_matches(['#', '@']);
+            (s == bare).then_some(if global { Var::Global(i) } else { Var::Hash(i) })
+        })
+    }
+
+    fn var_mut(&mut self, v: Var) -> Option<&mut i32> {
+        match v {
+            Var::Global(i) => self.vm.globals.get_mut(i),
+            Var::Hash(i) => self.vm.variables.get_mut(i),
+        }
+    }
+
+    /// `system "custom map"` (also callable by a host): the UI mode becomes 9, slot 0 is saved (unless
+    /// the cfg says not to), and the phase begins.
+    pub fn custom_map(&mut self) {
+        self.map = Some(MapPhase {
+            result: None,
+            stored: None,
+        });
+        if !self.map_cfg_flag("no auto save") {
+            self.auto_save();
+        }
+        self.begin_map_phase();
+    }
+
+    /// Looks up the result variable, stores skip and auto, and starts
+    /// waiting. On failure the phase ends at once and the script goes on.
+    pub(crate) fn begin_map_phase(&mut self) {
+        let var = self
+            .game_cfg()
+            .and_then(|c| c.get("custom map phase", "result"))
+            .and_then(|n| self.find_var(n));
+        let Some(var) = var else {
+            self.report("custom map: the result variable of [custom map phase] is not found");
+            self.map = None;
+            return;
+        };
+        if self
+            .game_cfg()
+            .and_then(|c| c.get("custom map phase", "result table"))
+            .is_some()
+            || self
+                .game_cfg()
+                .and_then(|c| c.get("custom map phase", "select object"))
+                .is_some()
+        {
+            self.report("custom map: result table and select object are not used");
+        }
+        let stored = (!self.map_cfg_flag("no store flag")).then_some((self.skip, self.auto));
+        self.skip = false;
+        self.auto = false;
+        self.map = Some(MapPhase {
+            result: Some(var),
+            stored,
+        });
+        self.wait = Wait::Map;
+        self.pointer = (-1, -1);
+        self.map_hover();
+    }
+
+    /// Writes slot 0 with the picture of the screen as the phase will show
+    /// it. Needs the save folder.
+    fn auto_save(&mut self) {
+        if self.options.save_dir.is_none() {
+            return;
+        }
+        let size = crate::screens::saveload::thumbnail_size(
+            self.game_cfg(),
+            (self.config.width, self.config.height),
+        );
+        let scene = self.snapshot_final();
+        let thumbnail = crate::screens::saveload::make_thumbnail(&scene, size);
+        self.slot_request(crate::screens::SlotRequest::Save { slot: 0, thumbnail });
+    }
+
+    /// Ends the phase: skip and auto come back, the script goes on. No sound
+    /// and no transition.
+    fn end_map_phase(&mut self) {
+        if let Some(MapPhase {
+            stored: Some((skip, auto)),
+            ..
+        }) = self.map.take()
+        {
+            self.skip = skip;
+            self.auto = auto;
+        }
+        self.wait = Wait::None;
+        self.pointer = (-1, -1);
+    }
+
+    /// Hit-tests the buttons against the pointer: every hit button shows
+    /// frame 1 (a `check` sound when it just became one), the others frame
+    /// 0; the last hit button in the list, the topmost, gives the value.
+    /// Returns whether the pointer is on a button.
+    pub(super) fn map_hover(&mut self) -> bool {
+        let Some(var) = self.map.as_ref().and_then(|m| m.result) else {
+            return false;
+        };
+        let (px, py) = self.pointer;
+        let mut value = None;
+        let mut entered = false;
+        let mut changed = false;
+        for s in self.layers.slots.iter_mut() {
+            if s.kind != KIND_BUTTON || s.state != State::Visible {
+                continue;
+            }
+            let Some(b) = self.buttons.get_mut(&s.id) else {
+                continue;
+            };
+            let hit = px >= 0 && py >= 0 && b.mask.at(px - s.x, py - s.y);
+            if hit {
+                value = Some(b.value);
+                entered |= !b.hover;
+            }
+            b.hover = hit;
+            let frame = u32::from(hit);
+            if s.frame != frame {
+                s.frame = frame;
+                changed = true;
+            }
+        }
+        if changed {
+            self.live = true;
+        }
+        if entered {
+            if let Some(side) = &mut self.sound {
+                side.sound.sound_play(SE_HOVER, 0);
+            }
+        }
+        if let Some(v) = value {
+            if let Some(slot) = self.var_mut(var) {
+                *slot = v;
+            }
+        }
+        value.is_some()
+    }
+
+    /// Input outside a screen. In the phase a move updates the hover, and a
+    /// left press on a button ends it.
+    pub(super) fn map_input(&mut self, ev: Input) {
+        if self.map.is_none() || self.wait != Wait::Map {
+            return;
+        }
+        match ev {
+            Input::Move(x, y) => {
+                self.pointer = (x, y);
+                self.map_hover();
+            }
+            Input::Down(x, y) => {
+                self.pointer = (x, y);
+                if self.map_hover() {
+                    self.end_map_phase();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Makes the button state of the layer at `pos`, which just got the
+    /// picture `name`: the strip is cut into two frames (normal, hover),
+    /// the select value comes from `[button object]` and the mask from
+    /// `<name>_hit`. A button that cannot be made becomes a failed slot.
+    pub(super) fn prepare_button(&mut self, pos: usize, name: &str) {
+        let id = self.layers.slots[pos].id;
+        self.buttons.remove(&id);
+        let Some(pic) = self.layers.slots[pos].picture.clone() else {
+            return;
+        };
+        let sec = self.game_cfg().and_then(|c| c.section("button object"));
+        let listed = sec.and_then(|s| s.get(name)).map(str::to_string);
+        let value = match (&listed, sec.is_some_and(|s| !s.entries().is_empty())) {
+            (Some(v), _) if v.trim_start().starts_with('#') => {
+                self.report(format!("button object {name:?}: definition file"));
+                None
+            }
+            (Some(v), _) => match v.trim().parse::<i32>() {
+                Ok(n) => Some(n),
+                Err(_) => {
+                    self.report(format!("button object {name:?}: value {v:?}"));
+                    None
+                }
+            },
+            (None, true) => {
+                self.report(format!("button object {name:?} is not in bsxx.cfg"));
+                None
+            }
+            (None, false) => Some(0),
+        };
+        let Some(value) = value else {
+            let s = &mut self.layers.slots[pos];
+            s.picture = None;
+            s.state = State::Failed;
+            return;
+        };
+        let strip = split_strip(&pic);
+        let mask = self
+            .assets
+            .hit_mask(&format!("{name}_hit"))
+            .or_else(|| strip.first().map(HitMask::from_part))
+            .unwrap_or(HitMask {
+                width: 0,
+                height: 0,
+                hit: Vec::new(),
+            });
+        self.layers.slots[pos].picture = Some(Rc::new(strip));
+        self.buttons.insert(
+            id,
+            Button {
+                value,
+                mask,
+                hover: false,
+            },
+        );
+    }
+
+    /// Like `snapshot`, but a running transition counts as done: what the
+    /// screen will show.
+    pub(crate) fn snapshot_final(&self) -> Canvas {
+        let scene = match &self.transition {
+            Some(t) => t.new.clone(),
+            None => self.snapshot_scene(),
+        };
+        self.draw_over(scene)
+    }
+}
+
+/// A picture of one part cut into two frames, top and bottom, as two parts
+/// of the same place; a picture of several parts is kept.
+fn split_strip(p: &Picture) -> Picture {
+    let [one] = p.parts.as_slice() else {
+        return p.clone();
+    };
+    let h = one.height / 2;
+    let row = one.width as usize * 4;
+    let part = |k: usize| Part {
+        height: h,
+        rgba: one.rgba[k * h as usize * row..(k + 1) * h as usize * row].to_vec(),
+        ..one.clone()
+    };
+    Picture {
+        width: p.width,
+        height: h,
+        parts: vec![part(0), part(1)],
+    }
+}

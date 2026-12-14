@@ -8,6 +8,8 @@ use crate::transition;
 use bsxx_format::script::Script;
 use bsxx_vm::Vm;
 
+mod map_phase;
+
 // ---- a small script assembler ----
 
 const INT: u16 = 0x100;
@@ -26,6 +28,8 @@ pub(crate) struct Asm {
     strings: Vec<String>,
     messages: Vec<String>,
     names: Vec<String>,
+    /// Names of the `#` variables.
+    variables: Vec<String>,
     labels: Vec<(String, u32)>,
     /// Header entries: register id, variable kind, index.
     entries: Vec<(u16, u16, u32)>,
@@ -51,7 +55,7 @@ impl Asm {
         a
     }
 
-    fn label(&mut self, name: &str) -> u32 {
+    pub(crate) fn label(&mut self, name: &str) -> u32 {
         let n = self.labels.len() as u32;
         let at = self.code.len() as u32;
         self.labels.push((name.to_string(), at));
@@ -139,6 +143,7 @@ impl Asm {
         for n in 1..7 {
             let items: &[String] = match n {
                 1 => &self.strings,
+                3 => &self.variables,
                 5 => &self.names,
                 6 => &self.messages,
                 _ => &[],

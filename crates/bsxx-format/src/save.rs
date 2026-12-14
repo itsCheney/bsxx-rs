@@ -771,8 +771,8 @@ pub struct SlotInfo {
     pub register1: u32,
     /// +0x48: -1 when the global table is empty, else a flag word.
     pub flags: u32,
-    /// +0x4C, unknown.
-    pub unknown_4c: u32,
+    /// +0x4C: index of the script label that was running (the current label of the VM); names the scene caption of the slot list.
+    pub label: u32,
     /// Message text for the slot list, wchar[256] at +0x50, up to its NUL.
     pub text: String,
     /// The whole record as read.
@@ -805,7 +805,7 @@ impl SlotInfo {
             register0: u(0x40),
             register1: u(0x44),
             flags: u(0x48),
-            unknown_4c: u(0x4C),
+            label: u(0x4C),
             text: wchars(&raw[0x50..0x250]),
             raw: raw.to_vec(),
         }
@@ -825,7 +825,7 @@ impl SlotInfo {
             (0x40, self.register0, old.register0),
             (0x44, self.register1, old.register1),
             (0x48, self.flags, old.flags),
-            (0x4C, self.unknown_4c, old.unknown_4c),
+            (0x4C, self.label, old.label),
         ] {
             if new != was {
                 out[at..at + 4].copy_from_slice(&new.to_le_bytes());

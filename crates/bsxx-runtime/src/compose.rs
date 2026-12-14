@@ -268,7 +268,9 @@ fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
     let x = s.x.wrapping_add(s.delta.0).wrapping_add(offset.0);
     let y = s.y.wrapping_add(s.delta.1).wrapping_add(offset.1);
     let single;
-    let p = match s.part {
+    // A button object is a strip of frames: its frame picks the part.
+    let part = s.part.or((s.kind == 0xA0).then_some(s.frame));
+    let p = match part {
         Some(k) if p.parts.len() > 1 => {
             let k = k as usize % p.parts.len();
             single = Picture {

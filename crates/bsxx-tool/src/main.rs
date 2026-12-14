@@ -49,8 +49,8 @@ usage: bsxx-tool <command> ...
                                      choice, a quit, or after max engine opcodes;
                                      --trace writes the calls as a trace
   snap <dir|iso> [options] [--load slot-file] [--open screen] [--saves dir]
-       [--mouse X,Y] [--click X,Y] [--title N] [--museum N] [--wheel N]
-       [--font file] [--wav out.wav] -o out.png
+       [--until map] [--mouse X,Y] [--click X,Y] [--title N] [--museum N]
+       [--wheel N] [--font file] [--wav out.wav] -o out.png
                                      run the game headless and write the screen as
                                      a PNG. Options: --clicks N (messages and
                                      waits to click through, 0) --ms T (more
@@ -803,13 +803,13 @@ fn save_command(a: &[&str]) -> Res {
             l.generation
         );
         out!(
-            "date {} {}, registers {} {}, flags {:#x}, unknown 4c {:#x}",
+            "date {} {}, registers {} {}, flags {:#x}, label index {}",
             s.info.date,
             s.info.time,
             s.info.register0,
             s.info.register1,
             s.info.flags,
-            s.info.unknown_4c
+            s.info.label
         );
         out!("text {:?}", s.info.text);
         out!("thumbnail {} bytes", s.thumbnail.len());
@@ -998,6 +998,8 @@ fn diff_run(a: &[&str]) -> std::result::Result<bool, Box<dyn std::error::Error>>
 const SNAP_PHASE_MS: u64 = 600_000;
 /// Most phases `--title` runs while it waits for the title to open.
 const TITLE_ROUNDS: u32 = 50;
+/// Most phases `--until map` runs while it waits for the map.
+const MAP_ROUNDS: u32 = 20_000;
 
 /// Whether `snap` runs another phase: `--clicks` of them, and while a
 /// `--title` press is still waiting, up to `TITLE_ROUNDS`.
@@ -1043,6 +1045,7 @@ fn snap(a: &[&str]) -> Res {
     let mut title_button = None::<usize>;
     let mut museum_button = None::<usize>;
     let mut wheel = 0i32;
+    let mut until_map = false;
     let (mut open, mut saves, mut mouse) = (None, None, None::<(i32, i32)>);
     let mut screen_clicks: Vec<(i32, i32)> = Vec::new();
     let (mut clicks, mut ms, mut size) = (0u32, 0u64, None::<(u32, u32)>);
@@ -1061,6 +1064,10 @@ fn snap(a: &[&str]) -> Res {
             "--museum" => museum_button = Some(value()?.parse()?),
             "--wheel" => wheel = value()?.parse()?,
             "--open" => open = Some(value()?),
+            "--until" => match value()? {
+                "map" => until_map = true,
+                other => return Err(format!("--until {other}: only `map` is known").into()),
+            },
             "--saves" => saves = Some(value()?),
             "--mouse" | "--click" => {
                 let v = value()?;
@@ -1156,9 +1163,10 @@ fn snap(a: &[&str]) -> Res {
             return Err(format!("no screen named {name}").into());
         }
     }
-    {
+    // The pointer inputs: with `--until map` they wait for the map phase.
+    let pointer = |s: &mut Session, clicks: &[(i32, i32)], mouse: Option<(i32, i32)>| {
         use bsxx_runtime::screens::Input;
-        for (x, y) in screen_clicks {
+        for &(x, y) in clicks {
             s.input(Input::Move(x, y));
             s.input(Input::Down(x, y));
             s.input(Input::Up(x, y));
@@ -1166,6 +1174,9 @@ fn snap(a: &[&str]) -> Res {
         if let Some((x, y)) = mouse {
             s.input(Input::Move(x, y));
         }
+    };
+    if !until_map {
+        pointer(&mut s, &screen_clicks, mouse);
     }
     let shown = |s: &mut Session| -> Res {
         for e in s.take_events() {
@@ -1176,12 +1187,24 @@ fn snap(a: &[&str]) -> Res {
     // With --title the loop goes on past --clicks until the button is pressed
     // (the title only opens after the first phase runs).
     let mut round = 0u32;
-    while snap_wants_round(
-        round,
-        clicks,
-        title_button.is_some() || museum_button.is_some(),
-    ) {
-        round += 1;
+    // `--until map` first runs on, clicking, until the map phase waits.
+    let mut to_map = until_map;
+    let mut map_rounds = 0u32;
+    loop {
+        if to_map {
+            map_rounds += 1;
+            if map_rounds > MAP_ROUNDS {
+                return Err("the map phase was not reached".into());
+            }
+        } else if !snap_wants_round(
+            round,
+            clicks,
+            title_button.is_some() || museum_button.is_some(),
+        ) {
+            break;
+        } else {
+            round += 1;
+        }
         let stop = s.run_until_blocked(SNAP_PHASE_MS)?;
         shown(&mut s)?;
         match stop {
@@ -1222,7 +1245,11 @@ fn snap(a: &[&str]) -> Res {
                     s.choose(k);
                 }
             }
-            Stop::Quit | Stop::Time => break,
+            Stop::Map if to_map => {
+                to_map = false;
+                pointer(&mut s, &screen_clicks, mouse);
+            }
+            Stop::Map | Stop::Quit | Stop::Time => break,
         }
     }
     if wheel != 0 {

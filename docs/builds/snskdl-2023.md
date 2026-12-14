@@ -155,3 +155,19 @@ How these fit together is in [../sound.md](../sound.md).
 | Museum: per-mode click, page rebuild, draw one thumb, close activity, leave | 0x4C5510, 0x4C5BA0, 0x4C6000, 0x4C6340, 0x4C65D0 |
 | CG list: load `cg.dat`, seen write and read, unlock variants, prev and next CG, prev and next variant, percent | 0x470950, 0x471190 and 0x471260, 0x471660, 0x471860 and 0x471970, 0x471A90 and 0x471AF0, 0x471EF0 |
 | CG viewer: open, per-frame hit and draw | 0x501A30, 0x501F60 |
+| Command table builder (`map`, `custom map`, `auto save`, `state`, `title`, ...) | 0x40FA70 |
+| `map` command, `custom map` command, `state` command | 0x417590, 0x417600, 0x417690 |
+| Auto save (core virtual 0x134), snapshot with thumbnail (0x130) | 0x411F70, 0x411DF0 |
+| Clear skip, clear auto | 0x411CC0, 0x411DB0 |
+| Begin map, map click; begin custom map, custom map click, begin custom state | 0x413440, 0x413580; 0x413740, 0x413890, 0x413B00 |
+| Per-frame state switch (hover in states 1, 3, 9); input event handler | 0x40B330, 0x40BB60 |
+| Window show/hide toggle | 0x40D770 |
+| Custom map phase object: vtable; begin, hover update, click, draw | 0x5771C4; 0x45C1C0, 0x45C280, 0x45C3D0, 0x4FA300 |
+| Plain map phase begin (key list of `[map phase]`) | 0x4BE5E0 |
+| Day and time block of the info window and slot viewer: cfg loader, draw | 0x4BE1F0, 0x4BE340 |
+| Button object: vtable, load by name, update, hover test, click feedback, select value | 0x578934, 0x4FB1C0, 0x4FB480, 0x4FB700, 0x4FB7B0, 0x42A100 |
+| Layer kinds 0xA0 and 0xB0: creation | 0x42D390, 0x42D400 |
+| Slot viewer draw (scene caption), slot viewer loader | 0x4E1280, 0x4E0BD0 |
+| Scene name db: system initialiser that reads the key, loader, lookup | 0x44D6E0, 0x481BF0, 0x481DF0 |
+| Label mark opcode sets the current label; label call and return | 0x44A120; 0x44BDC0, 0x44B2C0 |
+| Text draw at an anchor with alignment, font creation | 0x446280, 0x443040 |

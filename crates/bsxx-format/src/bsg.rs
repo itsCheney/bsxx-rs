@@ -196,9 +196,75 @@ pub fn decode_all(data: &[u8]) -> Result<Frames> {
     })
 }
 
+/// The palette indices of an 8-bit graphics file (or of the first frame of a
+/// composition), rows top-down, with its size. `None` when the picture is
+/// not indexed.
+pub fn decode_indices(data: &[u8]) -> Result<Option<(u32, u32, Vec<u8>)>> {
+    let base = if data.starts_with(COMPOSITION) {
+        0x20
+    } else {
+        0
+    };
+    let h = Header::parse_at(data, base)?;
+    if h.color != ColorMode::Indexed {
+        return Ok(None);
+    }
+    let (w, ht) = (h.width as usize, h.height as usize);
+    let buf = unpack(data, &h)?;
+    let mut out = Vec::with_capacity(w * ht);
+    for y in 0..ht {
+        let from = (ht - 1 - y) * w;
+        out.extend_from_slice(&buf[from..from + w]);
+    }
+    Ok(Some((w as u32, ht as u32, out)))
+}
+
 /// Decodes the graphics header at `base` and its pixels.
 pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
     let h = Header::parse_at(data, base)?;
+    let (w, ht) = (h.width as usize, h.height as usize);
+    let pixel = if h.color == ColorMode::Indexed { 1 } else { 4 };
+    let buf = unpack(data, &h)?;
+    let palette = match (h.color, h.palette_offset) {
+        (ColorMode::Indexed, Some(at)) => Some(slice(data, at, 0x400, "palette")?),
+        _ => None,
+    };
+    let mut rgba = vec![0u8; w * ht * 4];
+    for y in 0..ht {
+        let src_row = (ht - 1 - y) * w * pixel;
+        for x in 0..w {
+            let out = &mut rgba[(y * w + x) * 4..][..4];
+            match (h.color, palette) {
+                (ColorMode::Indexed, Some(pal)) => {
+                    let c = &pal[buf[src_row + x] as usize * 4..][..4];
+                    out.copy_from_slice(&[c[2], c[1], c[0], 255]);
+                }
+                (ColorMode::Indexed, None) => {
+                    let v = buf[src_row + x];
+                    out.copy_from_slice(&[v, v, v, 255]);
+                }
+                _ => {
+                    let p = &buf[src_row + x * 4..][..4];
+                    let a = if h.color == ColorMode::Bgr { 255 } else { p[3] };
+                    out.copy_from_slice(&[p[2], p[1], p[0], a]);
+                }
+            }
+        }
+    }
+    Ok(Image {
+        width: w as u32,
+        height: ht as u32,
+        offset_x: h.offset_x as i32,
+        offset_y: h.offset_y as i32,
+        rgba,
+        blend_mode: h.blend_mode,
+        opacity: h.opacity,
+    })
+}
+
+/// The pixel data of a graphics file, unpacked: bottom-up rows of one byte
+/// (indexed) or four bytes (BGRA) per pixel.
+fn unpack(data: &[u8], h: &Header) -> Result<Vec<u8>> {
     let (w, ht) = (h.width as usize, h.height as usize);
     let pixel = if h.color == ColorMode::Indexed { 1 } else { 4 };
     let len = (h.unpacked_size as usize).max(w * ht * pixel);
@@ -238,41 +304,7 @@ pub fn decode_at(data: &[u8], base: usize) -> Result<Image> {
             }
         }
     }
-    let palette = match (h.color, h.palette_offset) {
-        (ColorMode::Indexed, Some(at)) => Some(slice(data, at, 0x400, "palette")?),
-        _ => None,
-    };
-    let mut rgba = vec![0u8; w * ht * 4];
-    for y in 0..ht {
-        let src_row = (ht - 1 - y) * w * pixel;
-        for x in 0..w {
-            let out = &mut rgba[(y * w + x) * 4..][..4];
-            match (h.color, palette) {
-                (ColorMode::Indexed, Some(pal)) => {
-                    let c = &pal[buf[src_row + x] as usize * 4..][..4];
-                    out.copy_from_slice(&[c[2], c[1], c[0], 255]);
-                }
-                (ColorMode::Indexed, None) => {
-                    let v = buf[src_row + x];
-                    out.copy_from_slice(&[v, v, v, 255]);
-                }
-                _ => {
-                    let p = &buf[src_row + x * 4..][..4];
-                    let a = if h.color == ColorMode::Bgr { 255 } else { p[3] };
-                    out.copy_from_slice(&[p[2], p[1], p[0], a]);
-                }
-            }
-        }
-    }
-    Ok(Image {
-        width: w as u32,
-        height: ht as u32,
-        offset_x: h.offset_x as i32,
-        offset_y: h.offset_y as i32,
-        rgba,
-        blend_mode: h.blend_mode,
-        opacity: h.opacity,
-    })
+    Ok(buf)
 }
 
 struct Reader<'a> {
@@ -425,6 +457,18 @@ mod tests {
         assert_eq!((h.blend_mode, h.opacity), (5, 0xBF));
         let img = decode(&data).unwrap();
         assert_eq!((img.blend_mode, img.opacity), (5, 0xBF));
+    }
+
+    #[test]
+    fn indices_top_down() {
+        // 2x2, indexed, no palette: the bottom row is stored first.
+        let data = header(2, 2, 2, 0, 4, &[3, 4, 1, 0]);
+        assert_eq!(
+            decode_indices(&data).unwrap(),
+            Some((2, 2, vec![1, 0, 3, 4]))
+        );
+        let bgra = header(1, 1, 0, 0, 4, &[1, 2, 3, 4]);
+        assert_eq!(decode_indices(&bgra).unwrap(), None);
     }
 
     #[test]

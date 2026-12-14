@@ -16,6 +16,9 @@ use bsxx_vm::{opcodes, Choice, Error, Fetched, Vm};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+mod map;
+pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Most layers a script may make by padding; a larger number is refused.
@@ -179,6 +182,8 @@ pub enum Wait {
     Timer(u64),
     /// Until layer actions and the view movement are done.
     Effects,
+    /// Until a left click on a button of the custom map phase.
+    Map,
     /// Until a click.
     Forever,
 }
@@ -224,6 +229,8 @@ pub enum Stop {
     Message,
     Select,
     Forever,
+    /// The custom map phase waits for a click on an icon ([`Session::input`]).
+    Map,
     /// A screen is open; it takes input ([`Session::input`], or
     /// [`Session::click`] for one click in the middle of the screen).
     Screen,
@@ -349,6 +356,12 @@ pub struct Session {
     screens: Vec<Box<dyn Screen>>,
     /// What a loaded save held that the runtime has no state for.
     pub(crate) saves: crate::saves::SaveRest,
+    /// The custom map phase, while it runs.
+    map: Option<map::MapPhase>,
+    /// Button objects (layer kind 0xA0) by slot id.
+    buttons: BTreeMap<u64, map::Button>,
+    /// The pointer in screen pixels, -1 when unknown.
+    pointer: (i32, i32),
 }
 
 /// The optional sound side: the sound state, and what it mixed so far.
@@ -425,6 +438,9 @@ impl Session {
             game_cfg,
             screens: Vec::new(),
             saves: Default::default(),
+            map: None,
+            buttons: BTreeMap::new(),
+            pointer: (-1, -1),
             config,
         };
         if let Some(c) = &s.game_cfg {
@@ -448,6 +464,8 @@ impl Session {
         self.flash = None;
         self.auto_deadline = None;
         self.choices.clear();
+        self.map = None;
+        self.buttons.clear();
         if let Some(ui) = &mut self.ui {
             ui.clear_message();
             ui.clear_select();
@@ -665,7 +683,11 @@ impl Session {
                 return c;
             }
         }
-        let mut c = self.snapshot_scene();
+        self.draw_over(self.snapshot_scene())
+    }
+
+    /// The windows that are on and the open screens, drawn over a scene.
+    fn draw_over(&self, mut c: Canvas) -> Canvas {
         if let Some(ui) = &self.ui {
             let revealing = self.ui_revealing();
             let st = DrawState {
@@ -781,6 +803,7 @@ impl Session {
     /// backlog (Read).
     pub fn input(&mut self, ev: Input) {
         if self.screens.is_empty() {
+            self.map_input(ev);
             let up = matches!(ev, Input::Wheel(d) if d > 0)
                 || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
             if up && matches!(self.wait, Wait::Message | Wait::Select) {
@@ -1316,6 +1339,9 @@ impl Session {
         s.picture = pic;
         s.state = state;
         s.blink = blink;
+        if self.layers.slots[pos].kind == map::KIND_BUTTON && state == State::Visible {
+            self.prepare_button(pos, name);
+        }
     }
 
     /// Moves every eye blink to the current time; returns whether a picture
@@ -1443,6 +1469,16 @@ impl Session {
                 self.set_picture(p, name);
             }
             0xE => self.load_centered(name, a3, a4),
+            map::KIND_BUTTON => {
+                // A button is found by name first; loading it again moves it.
+                let p = match self.layers.find_name(name) {
+                    Some(p) => p,
+                    None => self.layers.alloc(kind, name),
+                };
+                self.set_picture(p, name);
+                let s = &mut self.layers.slots[p];
+                (s.x, s.y) = (a3, a4);
+            }
             _ => {
                 self.report(format!("picture kind {kind:#x}: handled like kind 2"));
                 let p = self.layers.alloc(kind, name);
@@ -1844,6 +1880,9 @@ impl Session {
             self.report(n);
         }
         self.step_view();
+        if self.wait == Wait::Map {
+            self.map_hover();
+        }
         if self
             .flash
             .as_ref()
@@ -1909,7 +1948,7 @@ impl Session {
                 None if blocked_too => limit,
                 None => return,
             },
-            Wait::Select | Wait::Forever if blocked_too => limit,
+            Wait::Select | Wait::Forever | Wait::Map if blocked_too => limit,
             _ => return,
         };
         let fm = self.config.frame_ms.max(1) as u64;
@@ -1933,6 +1972,7 @@ impl Session {
                 Wait::Message if !self.ui_revealing() => return Ok(Stop::Message),
                 Wait::Select => return Ok(Stop::Select),
                 Wait::Forever => return Ok(Stop::Forever),
+                Wait::Map => return Ok(Stop::Map),
                 _ => {}
             }
             if self.now_ms >= limit {
@@ -2030,7 +2070,7 @@ impl Session {
                 let (a3, a4) = (self.vm.arg(3)?, self.vm.arg(4)?);
                 match name {
                     Some(n) => {
-                        if kind != 0xE {
+                        if kind != 0xE && kind != map::KIND_BUTTON as i32 {
                             self.report(format!("image_load_ex for kind {kind:#x}"));
                         }
                         self.load_layer(kind, &n, a3, a4);
@@ -2195,6 +2235,10 @@ impl Session {
             }
             0x37 => match self.arg_text(1)? {
                 Some(cmd) => {
+                    if cmd.trim().eq_ignore_ascii_case("custom map") {
+                        self.custom_map();
+                        return Ok(());
+                    }
                     if self.open_named(&cmd) {
                         return Ok(());
                     }

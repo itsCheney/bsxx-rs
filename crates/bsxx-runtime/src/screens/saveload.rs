@@ -22,6 +22,8 @@ use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{Assets, Part, Picture};
 use crate::windows::text;
 use bsxx_format::cfg::{Config, Section};
+use bsxx_format::layout::SceneNames;
+use bsxx_vm::Vm;
 use std::cell::RefCell;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -161,6 +163,12 @@ struct Viewer {
     day_adjustment: i32,
     day_no_offset: i32,
     day_no_max: i32,
+    /// The scene caption under the preview (`scene name ...`).
+    scene_size: i32,
+    scene_pos: (i32, i32),
+    scene_align: i32,
+    scene_color: u32,
+    scene_edge: u32,
 }
 
 /// Everything read from the config and the pictures.
@@ -189,6 +197,22 @@ struct Look {
     /// Lines of the preview text (`[default font] number of lines`), 0 for
     /// no limit.
     text_lines: i32,
+    /// Display names of the scenes by label name (`scene_name.db`).
+    scene_names: Option<SceneNames>,
+}
+
+/// The scene names of the game: the file `[main window] scene name db`
+/// names (Guess: with `.db` added when the key has no extension), read from
+/// the game's archives.
+fn scene_names(cfg: Option<&Config>, assets: &mut dyn Assets) -> Option<SceneNames> {
+    let key = cfg?.get("main window", "scene name db")?.trim().to_string();
+    if key.is_empty() {
+        return None;
+    }
+    let data = assets
+        .script(&key)
+        .or_else(|| assets.script(&format!("{key}.db")))?;
+    SceneNames::parse(&data).ok()
 }
 
 fn pair(sec: Option<&Section>, key: &str) -> (i32, i32) {
@@ -305,6 +329,12 @@ impl Look {
         v.day_adjustment = int(sv, "day adjustment");
         v.day_no_offset = int(sv, "day no offset");
         v.day_no_max = int(sv, "day no max");
+        v.scene_size = int(sv, "scene name size");
+        v.scene_pos = pair(sv, "scene name pos");
+        v.scene_align = int(sv, "scene name align");
+        v.scene_color = sv.and_then(|s| s.int("scene name color")).unwrap_or(0) as u32;
+        v.scene_edge = sv.and_then(|s| s.int("scene name edge")).unwrap_or(0) as u32;
+        l.scene_names = scene_names(cfg, assets);
         l
     }
 
@@ -334,6 +364,10 @@ struct Info {
     time: String,
     day: i32,
     zone: i32,
+    /// +0x48: -1 when the scene table is not used.
+    flags: i32,
+    /// +0x4C: index of the script label that was running.
+    label: i32,
     text: String,
 }
 
@@ -353,6 +387,8 @@ fn parse_info(b: &[u8]) -> Info {
         time: wchars(&b[0x20..0x40]),
         day: i(0x40),
         zone: i(0x44),
+        flags: i(0x48),
+        label: i(0x4C),
         text: wchars(&b[0x50..INFO_LEN]),
     }
 }
@@ -402,6 +438,19 @@ fn read_thumb(path: &Path, at: u64, len: usize, size: (u32, u32)) -> Option<Vec<
 
 /// The thumbnail of a screen picture: each output pixel is the mean of a
 /// block of the picture, stored bottom-up as BGRA with alpha 255.
+/// Size of a slot thumbnail: the screen size times `[main window]
+/// thumbnail ratio` (1/8 by default).
+pub fn thumbnail_size(cfg: Option<&Config>, size: (u32, u32)) -> (u32, u32) {
+    let ratio = cfg
+        .and_then(|c| c.section("main window"))
+        .and_then(|s| s.float("thumbnail ratio"))
+        .unwrap_or(0.125);
+    (
+        (size.0 as f64 * ratio).floor() as u32,
+        (size.1 as f64 * ratio).floor() as u32,
+    )
+}
+
 pub fn make_thumbnail(c: &Canvas, size: (u32, u32)) -> Vec<u8> {
     let (tw, th) = (size.0 as usize, size.1 as usize);
     let mut out = vec![255u8; tw * th * 4];
@@ -1007,6 +1056,88 @@ impl SaveLoad {
             v.time_zone.draw(canvas, info.zone as u32, (0, 0));
         }
         self.draw_text(ctx, canvas, &info.text);
+        self.draw_caption(ctx, canvas, info);
+    }
+
+    /// The caption of a slot: the display name of the label the slot was
+    /// saved in, in `【】より`. `None` for a label without a name.
+    fn caption_text(&self, vm: &Vm, info: &Info) -> Option<String> {
+        if info.flags != -1 || info.label < 0 {
+            return None;
+        }
+        let label = vm.script().label_name(info.label as usize).ok()?;
+        let name = self.look.scene_names.as_ref()?.get(&label)?;
+        Some(format!("【{name}】より"))
+    }
+
+    /// `【name】より` under the preview, when the label the slot was saved in
+    /// has a name. Only the plain form is done: a slot with a scene chart
+    /// entry (+0x48 not -1) has another text that is not known.
+    fn draw_caption(&self, ctx: &DrawCtx, canvas: &mut Canvas, info: &Info) {
+        let v = &self.look.viewer;
+        let Some(ui) = ctx.ui else { return };
+        let Some(text) = self.caption_text(ctx.vm, info) else {
+            return;
+        };
+        let size = text::pixel_size(v.scene_size).max(1);
+        let style = text::Style {
+            width: size,
+            height: size,
+            line_length: 10_000,
+            prohibited: Vec::new(),
+        };
+        let lay = text::layout(&text, &style, [255, 255, 255]);
+        // Full-width characters take the size, others half of it.
+        let width = lay
+            .glyphs
+            .iter()
+            .map(|g| g.x + if g.ch.is_ascii() { size / 2 } else { size })
+            .max()
+            .unwrap_or(0);
+        let x = match v.scene_align {
+            1 => v.scene_pos.0 - width,
+            2 => v.scene_pos.0 - width / 2,
+            _ => v.scene_pos.0,
+        };
+        let pad = 2;
+        let (bw, bh) = (width + 2 * pad, size + 2 * pad);
+        let mut fill = text::Bitmap::new(bw, bh);
+        let mut edge = text::Bitmap::new(bw, bh);
+        let argb = |c: u32| ([(c >> 16) as u8, (c >> 8) as u8, c as u8], (c >> 24) as u8);
+        let (fill_rgb, fill_a) = argb(v.scene_color);
+        let (edge_rgb, edge_a) = argb(v.scene_edge);
+        for p in &lay.glyphs {
+            let Some(g) = ui.fonts().glyph(p.ch, size, p.scale) else {
+                continue;
+            };
+            let (gx, gy) = (pad + p.x + g.dx, pad + p.y + g.dy);
+            for j in 0..g.h as i32 {
+                for i in 0..g.w as i32 {
+                    let a = g.a[j as usize * g.w + i as usize];
+                    if a == 0 {
+                        continue;
+                    }
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            put_max(&mut edge, gx + i + dx, gy + j + dy, edge_rgb, a, edge_a);
+                        }
+                    }
+                    put_max(&mut fill, gx + i, gy + j, fill_rgb, a, fill_a);
+                }
+            }
+        }
+        for bmp in [edge, fill] {
+            let part = Part {
+                x: 0,
+                y: 0,
+                width: bmp.w as u32,
+                height: bmp.h as u32,
+                rgba: bmp.rgba,
+                blend: crate::picture::BLEND_ALPHA,
+                opacity: 255,
+            };
+            blit_part(canvas, &part, x - pad, v.scene_pos.1 - pad, 255);
+        }
     }
 
     /// The message text in its area, in the font of the game's windows.
@@ -1053,6 +1184,20 @@ impl SaveLoad {
             opacity: 255,
         };
         blit_part(canvas, &part, x, y, 255);
+    }
+}
+
+/// Sets a pixel to `rgb` with the alpha `glyph * colour_alpha / 255` unless
+/// it already has more.
+fn put_max(bmp: &mut text::Bitmap, x: i32, y: i32, rgb: [u8; 3], glyph: u8, colour_alpha: u8) {
+    if !(0..bmp.w).contains(&x) || !(0..bmp.h).contains(&y) {
+        return;
+    }
+    let o = (y as usize * bmp.w as usize + x as usize) * 4;
+    let a = (glyph as u32 * colour_alpha as u32 / 255) as u8;
+    if a >= bmp.rgba[o + 3] {
+        bmp.rgba[o..o + 3].copy_from_slice(&rgb);
+        bmp.rgba[o + 3] = a;
     }
 }
 
@@ -1167,5 +1312,40 @@ mod tests {
         let yes = exit_box.buttons()[0];
         click(exit_box.as_mut(), &mut ctx, yes);
         assert!(matches!(take_close(&mut ctx), ScreenResult::Quit));
+    }
+
+    #[test]
+    fn caption_follows_the_label_of_the_slot() {
+        let mut a = Asm::new();
+        a.label("map_main");
+        a.label("L01_003");
+        let vm = Vm::new(a.build()).unwrap();
+        let mut m = MemAssets::new();
+        m.files.insert(
+            "bsxx.cfg".into(),
+            b"[main window]\nscene name db = scene_name\n".to_vec(),
+        );
+        m.scripts.insert(
+            "scene_name.db".into(),
+            b"{\r\n\"L01_003\": \"Name\"\r\n}\r\n".to_vec(),
+        );
+        let cfg = bsxx_format::cfg::Config::parse(&m.files["bsxx.cfg"]).unwrap();
+        let mut screen = load_screen();
+        screen.look.scene_names = scene_names(Some(&cfg), &mut m);
+        let info = |label: i32, flags: i32| Info {
+            label,
+            flags,
+            ..Info::default()
+        };
+        // Label 0 is `boot`, 1 `map_main` (no name), 2 `L01_003`.
+        assert_eq!(
+            screen.caption_text(&vm, &info(2, -1)).as_deref(),
+            Some("【Name】より")
+        );
+        assert_eq!(screen.caption_text(&vm, &info(1, -1)), None);
+        assert_eq!(screen.caption_text(&vm, &info(9, -1)), None);
+        assert_eq!(screen.caption_text(&vm, &info(-1, -1)), None);
+        // A slot with a scene chart entry has another caption: not drawn.
+        assert_eq!(screen.caption_text(&vm, &info(2, 0x105)), None);
     }
 }

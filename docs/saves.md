@@ -20,7 +20,7 @@ The game creates `save\` at start-up. If that fails, it tells the player that no
 | `save\no%03d` | One slot per file, no extension. Thumbnail and text are inside. |
 | `save\buex_ds%02d.dat` | Raw pixels of an extra drawing surface, width x height x 4 bytes. Not decoded. |
 
-Slot numbers (Files): the manual slot n is the file `no%03d` with n starting at 1, so `no001` is the first slot on the data screen. The quick save is `no-01` (slot -1). The auto save is slot 0 (`no000`, the top-left cell of the data screen); it is Read only, because the game wrote none in about 60 messages of play. Files are rewritten in place, with no backup. (Read)
+Slot numbers (Files): the manual slot n is the file `no%03d` with n starting at 1, so `no001` is the first slot on the data screen. The quick save is `no-01` (slot -1). The auto save is slot 0 (`no000`, the top-left cell of the data screen); it is Read only, because the game wrote none in about 60 messages of play. The game writes it every time the custom map phase begins (Read); the runtime does the same, and the slot then holds UI mode 9. Files are rewritten in place, with no backup. (Read)
 
 ## The header hash
 
@@ -183,7 +183,7 @@ Info record, 0x250 bytes, read by the slot list:
 | 0x040 | Value of script register 0 (a `#` variable, see [formats.md](formats.md)) |
 | 0x044 | Value of register 1 |
 | 0x048 | -1 when the global flag table is empty, else a flag word |
-| 0x04C | u32 not known |
+| 0x04C | u32 index of the script label that was running (the VM's current label when the slot was saved); the name of the scene caption comes from it. Files: 41 (`L90_100`) in `no001` and `no002`, 42 (`L01_003`) in `no003` and `no-01`; a slot saved in the map has `map_main` |
 | 0x050 | 256 units: the text of the current and previous messages, `\r\n` between them |
 
 The list sorts slots by the digits of date and time joined. When the date cannot be read, the field holds whatever was on the stack.
@@ -191,7 +191,7 @@ The list sorts slots by the digits of date and time joined. When the date cannot
 System state (item 5), in order:
 
 1. 2022 engine only: the play-time block, 9 u32. Two of them are elapsed milliseconds that the loader re-bases; the rest are counters, meaning not known.
-2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal.
+2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal. Files: 1 in every real slot (normal play). The runtime keeps the mode of a loaded file, stores 9 while the custom map phase runs and 1 after a slot of mode 9, and a load of mode 9 goes back into the phase (see [runtime.md](runtime.md#map-phase)).
 3. u32 length, then that many UTF-16 units: a text not known (perhaps a chapter name).
 4. u8, initial value 1.
 5. Three u32 counters (reset on a new game), then the CG groups as in common item 16 and 17, but with the "seen in this playthrough" byte (the third byte of each element).
@@ -236,7 +236,7 @@ A load puts the nodes in the list in order, so the positions are the node number
 
 - The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
 - The layout of the museum items (item 34), of the flag table when it is not empty, of the optional tree and unlock blocks.
-- The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the 0x4C info field, the auto save file (never produced), the window state values (all 0 in the files) and a non-empty slot flag table.
+- The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the on-disk form of a button object node (kind 0xA0; the runtime writes it like the other picture nodes) and the slot 0 the game writes on entering the map (no real file exists; the runtime's is made as a normal slot with UI mode 9), the window state values (all 0 in the files) and a non-empty slot flag table.
 - What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
 
 ## bsxx.ini

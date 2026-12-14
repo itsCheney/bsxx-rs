@@ -10,7 +10,7 @@
 use crate::layers::{is_effect_kind, State};
 use crate::picture::{BLEND_ALPHA, BLEND_MAX};
 use crate::screens::{SlotRequest, SlotsView};
-use crate::session::{Result, Session};
+use crate::session::{Result, Session, UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 use bsxx_audio::SoundState;
 use bsxx_format::save::{
     choice_bytes, choice_words, ColourAdjust, CommonSave, FlagTable, LayerState, LuaText,
@@ -262,6 +262,10 @@ impl Session {
             .map(|l| l.windows.iter().map(|w| w.state).collect())
             .unwrap_or_default();
         self.after_load(&states);
+        // A slot saved in the map phase goes back into it, without a save.
+        if save.ui_mode == UI_MODE_CUSTOM_MAP {
+            self.begin_map_phase();
+        }
         Ok(())
     }
 
@@ -460,12 +464,12 @@ impl Session {
                 register0: 0,
                 register1: 0,
                 flags: u32::MAX,
-                unknown_4c: 0,
+                label: 0,
                 text: String::new(),
                 raw,
             },
             play_time: Some([0; 9]),
-            ui_mode: 0,
+            ui_mode: UI_MODE_NORMAL,
             unknown_text: Vec::new(),
             unknown_byte: 1,
             counters: [0; 3],
@@ -518,6 +522,17 @@ impl Session {
             None => self.blank_slot(),
         };
         s.hash = self.vm.script().save_hash();
+        // The mode of the loaded file stays, except that the map phase and
+        // its leftovers are mapped: 9 inside the phase, else 1 (Files: the
+        // value in normal play).
+        s.ui_mode = match (self.map_active(), s.ui_mode) {
+            (true, _) => UI_MODE_CUSTOM_MAP,
+            (false, UI_MODE_CUSTOM_MAP) => UI_MODE_NORMAL,
+            (false, m) => m,
+        };
+        if self.vm.label >= 0 {
+            s.info.label = self.vm.label as u32;
+        }
         let old = s.vm.clone();
         let v = &mut s.vm;
         v.pc = self.vm.pc as u32;
@@ -599,6 +614,14 @@ impl Session {
         if let Some(l) = &mut s.layers {
             l.objects = objects;
             l.colour = colour;
+            // Guess: a shown window is state 0 (the only value seen), a
+            // hidden one 1.
+            for (w, &on) in l.windows.iter_mut().zip(&self.windows) {
+                let shown = w.state == 0;
+                if shown != on {
+                    w.state = u32::from(!on);
+                }
+            }
         }
         s
     }

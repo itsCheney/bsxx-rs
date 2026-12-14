@@ -109,6 +109,45 @@ pub fn parse(bytes: &[u8]) -> Result<Value> {
     Ok(v)
 }
 
+/// The display names of `scene_name.db`: script label name to the title
+/// shown under a save preview.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SceneNames {
+    entries: Vec<(String, String)>,
+}
+
+impl SceneNames {
+    /// Reads the file. Members whose value is not a string are skipped.
+    pub fn parse(bytes: &[u8]) -> Result<SceneNames> {
+        let v = parse(bytes)?;
+        let map = v
+            .as_map()
+            .ok_or_else(|| Error::Invalid("scene name db is not an object".into()))?;
+        let entries = map
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+            .collect();
+        Ok(SceneNames { entries })
+    }
+
+    /// The name of a label; the whole label name is compared, case
+    /// included.
+    pub fn get(&self, label: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(k, _)| k == label)
+            .map(|(_, v)| v.as_str())
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 struct Parser<'a> {
     s: &'a [u8],
     at: usize,
@@ -292,6 +331,18 @@ mod tests {
         assert_eq!(r[2], Value::Int(-3));
         assert!(v.get("menu.nope").is_none());
         assert_eq!(v.get("menu").unwrap().as_map().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn scene_names_by_label() {
+        let db = "{\r\n\"L01_003\": \"A name\"\r\n\"L01_004\": \"Another\",\r\n}\r\n";
+        let n = SceneNames::parse(db.as_bytes()).unwrap();
+        assert_eq!(n.len(), 2);
+        assert_eq!(n.get("L01_003"), Some("A name"));
+        assert_eq!(n.get("L01_004"), Some("Another"));
+        assert_eq!(n.get("l01_003"), None);
+        assert_eq!(n.get("map_main"), None);
+        assert!(SceneNames::parse(b"[1]").is_err());
     }
 
     #[test]

@@ -126,6 +126,44 @@ pub trait Assets {
         let _ = name;
         None
     }
+
+    /// The hit mask of an 8-bit picture by name: a pixel with a non-zero
+    /// palette index is a hit. `None` when there is no such picture or it
+    /// is not 8-bit.
+    fn hit_mask(&mut self, name: &str) -> Option<HitMask> {
+        let _ = name;
+        None
+    }
+}
+
+/// Which pixels of a button count as under the pointer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HitMask {
+    pub width: u32,
+    pub height: u32,
+    /// Rows top-down.
+    pub hit: Vec<bool>,
+}
+
+impl HitMask {
+    /// Whether the point (relative to the picture's top-left) is a hit.
+    pub fn at(&self, x: i32, y: i32) -> bool {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return false;
+        }
+        self.hit[y as usize * self.width as usize + x as usize]
+    }
+
+    /// Guess: without a mask picture the pixels that are not transparent
+    /// count (the original builds a mask from the picture in some way not
+    /// known).
+    pub fn from_part(p: &Part) -> HitMask {
+        HitMask {
+            width: p.width,
+            height: p.height,
+            hit: p.rgba.chunks_exact(4).map(|px| px[3] != 0).collect(),
+        }
+    }
 }
 
 /// Pictures held in memory, for tests.
@@ -134,6 +172,7 @@ pub struct MemAssets {
     pub pictures: HashMap<String, Picture>,
     pub scripts: HashMap<String, Vec<u8>>,
     pub files: HashMap<String, Vec<u8>>,
+    pub masks: HashMap<String, HitMask>,
 }
 
 impl MemAssets {
@@ -163,6 +202,10 @@ impl Assets for MemAssets {
 
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.files.get(name).cloned()
+    }
+
+    fn hit_mask(&mut self, name: &str) -> Option<HitMask> {
+        self.masks.get(name).cloned()
     }
 }
 
@@ -383,6 +426,21 @@ impl Assets for GameAssets {
 
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.game.read(name).ok()
+    }
+
+    fn hit_mask(&mut self, name: &str) -> Option<HitMask> {
+        if self.index.is_none() {
+            self.index = Some(self.build_index());
+        }
+        let ((arc, path), _guess) = self.index.as_ref()?.find(name)?;
+        let mut archive = self.game.archive(arc).ok()?;
+        let data = archive.read_path(path).ok()??;
+        let (width, height, idx) = bsg::decode_indices(&data).ok()??;
+        Some(HitMask {
+            width,
+            height,
+            hit: idx.iter().map(|&i| i != 0).collect(),
+        })
     }
 }
 
