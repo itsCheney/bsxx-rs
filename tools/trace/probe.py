@@ -476,6 +476,7 @@ def run(opts, spec):
     proc = None
     by_address = {}
     stepping = {}  # thread id -> breakpoint to put back after one step
+    attach_break_seen = False  # the first break is the one the debugger start makes
     held = {}  # values kept by a `hold` breakpoint for a later call
     calls, errors = [], []
     # Each call as it is read, one per line, for a script that drives the
@@ -535,8 +536,13 @@ def run(opts, spec):
                 elif rec.ExceptionCode == EXCEPTION_SINGLE_STEP and ev.dwThreadId in stepping:
                     b = stepping.pop(ev.dwThreadId)
                     proc.write(b.address, b"\xcc")
-                elif rec.ExceptionCode != EXCEPTION_BREAKPOINT:
-                    # The program's own exceptions go to its own handlers.
+                elif rec.ExceptionCode == EXCEPTION_BREAKPOINT and not attach_break_seen:
+                    # The break that attaching makes; the debugger takes it.
+                    attach_break_seen = True
+                else:
+                    # The program's own exceptions go to its own handlers. A
+                    # break it raises itself to see whether a debugger swallows
+                    # it must reach them as well, or the program notices us.
                     status = DBG_EXCEPTION_NOT_HANDLED
             k32.ContinueDebugEvent(ev.dwProcessId, ev.dwThreadId, status)
     finally:
