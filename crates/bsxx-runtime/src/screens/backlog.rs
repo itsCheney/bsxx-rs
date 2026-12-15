@@ -287,12 +287,14 @@ impl Backlog {
                 let Some(e) = self.entries.get(self.top + r) else {
                     return;
                 };
+                let cfg = ctx.cfg;
                 if let Some(snd) = ctx.sound.as_mut() {
                     // Read: a replay cuts what plays, then starts every
                     // voice of the row at once.
                     snd.stop_voices();
                     for v in &e.voices {
-                        snd.voice_play(v, None);
+                        let who = super::config::voice_speaker(cfg, v);
+                        snd.voice_play(v, who);
                     }
                 }
             }

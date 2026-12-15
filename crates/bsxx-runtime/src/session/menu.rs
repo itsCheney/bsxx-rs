@@ -109,16 +109,10 @@ impl Session {
         matches!(self.wait, Wait::Message | Wait::Select | Wait::Map)
     }
 
-    /// Whether the button can be used now. The open gates of the screens are
-    /// read (the engine opens them at a message, a choice or the map, and
-    /// in a few other modes that are not modelled). The rule that
-    /// picks the disabled frame of a button (skip needs a message, the
-    /// voice button a voice that played). Followed: the name table of
-    /// `[system button]` hands each name an id and a handler, and the
-    /// state code with the condition expressions (frame 3 while the
-    /// disabling condition holds) belongs to the script-button class; the
-    /// per-id handlers of the menu buttons were not traced to a test of
-    /// their own.
+    /// Whether a click on the button does anything now. The open gates of
+    /// the screens are read (the engine opens them at a message, a choice
+    /// or the map, and in a few other modes that are not modelled). The
+    /// frame a button shows is a separate rule, see `button_disabled`.
     fn button_usable(&self, action: Action) -> bool {
         if !self.screens.is_empty() {
             return false;
@@ -140,6 +134,22 @@ impl Session {
         }
     }
 
+    /// Whether the button shows its disabled frame (Read: each button class
+    /// has its own rule; skip, auto and voice are disabled only at a choice
+    /// and at the custom map, whatever the message state; the others here
+    /// follow what a click needs).
+    fn button_disabled(&self, action: Action) -> bool {
+        if !self.screens.is_empty() {
+            return true;
+        }
+        match action {
+            Action::Skip | Action::Auto | Action::Voice => {
+                matches!(self.wait, Wait::Select | Wait::Map)
+            }
+            _ => !self.button_usable(action),
+        }
+    }
+
     fn hold_on(&self) -> bool {
         // Read: the window's hold byte is set to 1 when the window is made.
         self.options.flags.get(HOLD_FLAG).copied().unwrap_or(true)
@@ -154,11 +164,16 @@ impl Session {
         (0..ui.buttons().len())
             .map(|i| {
                 let a = self.button_action(i);
-                if !self.button_usable(a) {
+                if self.button_disabled(a) {
                     return 3;
                 }
                 let on = match a {
                     Action::Skip => self.skip,
+                    // Read: frame 2 while a voice plays.
+                    Action::Voice => self
+                        .sound
+                        .as_ref()
+                        .is_some_and(|s| s.sound.voices_playing()),
                     Action::Auto => self.auto,
                     Action::View(n) => self.options.dress.view[1] == n,
                     _ => false,
@@ -256,10 +271,12 @@ impl Session {
             Action::Skip => self.skip_button(),
             Action::Voice => {
                 let names = self.menu.voice.clone();
+                let cfg = self.game_cfg.as_ref();
                 if let Some(side) = &mut self.sound {
                     side.sound.stop_voices();
                     for n in &names {
-                        side.sound.voice_play(n, None);
+                        let who = crate::screens::config::voice_speaker(cfg, n);
+                        side.sound.voice_play(n, who);
                     }
                 }
                 true

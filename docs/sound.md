@@ -41,11 +41,11 @@ A user-set BGM selector can replace the name before the lookup, if its flag is o
 
 **0x31.** A negative argument stops all kind-5 voices and clears the map (986 of 1007 calls); a name stops that voice. (Read, Scripts)
 
-**0x32.** The second argument is the track's loop counter: 0 plays once, N above 0 repeats N more times, negative loops forever. It also picks the group: 0 and up is `se`, negative is `bgs`, the same group as 0x2E. The script always passes 0. Each call makes a new track; a new effect does not stop an earlier one and there is no limit on how many play. The engine skips the opcode while the skip bit of its flag word is set. That bit is the one the skip key sets (message skipping) and "clear skip" resets; auto mode has its own bit. (Read, Scripts)
+**0x32.** The second argument is the track's loop counter: 0 plays once, N above 0 repeats N more times, negative loops forever. It also picks the group: 0 and up is `se`, negative is `bgs`, the same group as 0x2E. The script always passes 0. Each call makes a new track; a new effect does not stop an earlier one and there is no limit on how many play. The engine skips the opcode while the skip bit of its flag word is set. That bit is bit 1 of the engine's state word (Read): the skip button and the Ctrl and mouse-chord starts set it, a message that is not read clears it (see [runtime.md](runtime.md#skip-and-the-mouse)); auto mode has bit 2. (Read, Scripts)
 
 **0x3E.** Inline: a count and that many string indices. The script always has one, `01_99999_999` to `05_99999_999`, in start-up code. For each name the engine calls the voice manager as for a message voice (kind 4). Whether this loads, plays or only registers is not known; `bsxx-audio` only logs it. Skipped while the skip bit is set. (Read for the call, UNKNOWN for the purpose)
 
-**Message voices (0x1D).** For each voice name in a message the engine starts a kind-4 voice, once. It then asks for the voice's total length and sets the auto-advance wait from it (seconds times 1000). That is the only link between sound and script flow. Skipping and auto mode, message end, a scene reset and a return to the title stop the one-shot effects and the message voices; whether a plain click stops the running voice is not known. (Read)
+**Message voices (0x1D).** For each voice name in a message the engine starts a kind-4 voice, once, passing the skip bit (bit 1 of the state word): the voice is loaded, and starts only when the skip bit is clear and the actor's switch is on. The actor is found from the first two characters of the name (the `voiceNN` keys of `[config screen]`, each with a mask bit, a voice volume and a bgv volume; a prefix with no key uses the `voice ex` entry); a voice is started when its mask and the voice manager's flag word share a bit. It then asks for the voice's total length and sets the auto-advance wait from it (seconds times 1000). That is the only link between sound and script flow. Nothing is stopped when a message starts. The end of a message (a click or the auto wait), skip, a scene reset and a return to the title stop the message voices (Read). (Read)
 
 ## Files and lookup
 
@@ -122,11 +122,9 @@ Fade steps count from the fade's own start, not from a global clock. `Sound::ren
 ## Not known yet
 
 - The meaning of the second value in the looping-voice map, and exactly which voices duck the BGM.
-- Whether a plain click stops the message voice.
 - What 0x3E does with its `NN_99999_999` names.
 - What the `bgs` index is used for, and how the BGM selector table is built.
 - What sets the master volume after start-up.
-- What bit of the flag word the skip check tests (message skipping is assumed; see [open guesses](guesses.md)).
 - Whether Lua code (0x41) touches sound.
 - When finished one-shot tracks are freed.
 

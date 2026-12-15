@@ -416,6 +416,23 @@ fn voices_and_lengths() {
 }
 
 #[test]
+fn a_voice_replaces_the_one_with_its_prefix_only() {
+    let mut f = files();
+    f.insert(Class::Voice, "01_002", MONO);
+    f.insert(Class::Voice, "02_001", MONO);
+    let mut s = Sound::new(Box::new(f), 44100);
+    assert!(s.voice_play("01_001", None));
+    assert!(s.voice_play("02_001", None));
+    assert!(s.voice_play("01_002", None));
+    let mut n = names(&s, Group::Voice);
+    n.sort();
+    assert_eq!(n, ["01_002", "02_001"]);
+    assert!(s.voices_playing());
+    s.stop_voices();
+    assert!(!s.voices_playing());
+}
+
+#[test]
 fn voices_duck_the_bgm() {
     let mut s = sound();
     s.set_volumes(Volumes {

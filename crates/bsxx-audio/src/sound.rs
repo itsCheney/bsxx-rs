@@ -298,10 +298,18 @@ impl Sound {
     }
 
     /// The voice of a message (started by the message opcode 0x1D, not by a
-    /// sound opcode). Plays once. Returns whether the file was found. Starting
-    /// one does not stop an earlier one here.
+    /// sound opcode). Plays once. Returns whether the file was found. The
+    /// manager keeps one message track for each name prefix (Read), so a
+    /// voice with the prefix of a playing one takes its place; other
+    /// voices go on.
     pub fn voice_play(&mut self, name: &str, speaker: Option<usize>) -> bool {
         self.note(format!("voice_play {name}"));
+        let key = Self::voice_prefix(name);
+        for t in self.mixer.tracks_in(Group::Voice) {
+            if Self::voice_prefix(&t.name) == key {
+                self.mixer.stop(t.id);
+            }
+        }
         self.start(Class::Voice, Group::Voice, name, speaker, 0, 0)
             .is_some()
     }
@@ -319,6 +327,11 @@ impl Sound {
     /// read yet. Skipped by the engine while skipping messages.
     pub fn preload_voice(&mut self, name: &str) {
         self.note(format!("preload_voice {name}"));
+    }
+
+    /// Whether a message voice plays now.
+    pub fn voices_playing(&self) -> bool {
+        self.mixer.has_group(Group::Voice)
     }
 
     /// Stops every message voice (skip, auto and message end paths).

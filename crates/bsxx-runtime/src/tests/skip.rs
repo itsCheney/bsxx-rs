@@ -10,24 +10,25 @@ const TONE: &[u8] = include_bytes!("../../../bsxx-audio/tests/data/tone-mono.ogg
 const CFG: &str = "[default font]\nsize = 12\nwidth = 10\nheight = 12\nline length = 5\n\
 eudcfontface = none.ttf\n[message window]\nbase window = base\nbase pos = 0, 2\nspeed = 100\n\
 text = 1, 1, 6, 3\n[system button]\nskip = sbtn, 4, 1, 2, game\nvoice = vbtn, 4, 3, 2, game\n\
-[game menu]\nbase pos = 0, 2\nsync button pos = 1\n";
+[game menu]\nbase pos = 0, 2\nsync button pos = 1\n\
+[config screen]\nvoice01 = 01\nvoice02 = 02\n";
 
 fn sound() -> Sound {
     let mut f = MemoryFiles::new();
-    f.insert(Class::Voice, "v01", TONE);
-    f.insert(Class::Voice, "v02", TONE);
+    f.insert(Class::Voice, "01_a", TONE);
+    f.insert(Class::Voice, "02_a", TONE);
     Sound::new(Box::new(f), 8000)
 }
 
-/// `n` messages; every message of the list `voiced` carries the voice v01
-/// and v02.
+/// `n` messages; every message of the list `voiced` carries the voice 01_a
+/// and 02_a.
 fn session_of(n: usize, voiced: bool) -> Session {
     let mut a = Asm::new();
     a.engine(0x26, &[I(0), I(1)]);
     for i in 0..n {
         let text = format!("m{i}");
         if voiced {
-            a.message_voiced(&text, &["v01", "v02"]);
+            a.message_voiced(&text, &["01_a", "02_a"]);
         } else {
             a.message(&text);
         }
@@ -186,7 +187,7 @@ fn a_message_starts_its_voices_and_holds_auto() {
     let mut s = session_of(2, true);
     s.set_sound(sound());
     s.auto = true;
-    let len = u64::from(sound().voice_length_ms("v01").unwrap());
+    let len = u64::from(sound().voice_length_ms("01_a").unwrap());
     assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
     let voices = s
         .sound()
@@ -233,4 +234,72 @@ fn skipping_starts_no_voice() {
         .playing()
         .iter()
         .any(|p| p.0 == Group::Voice));
+}
+
+#[test]
+fn a_message_ends_its_voices_and_an_unvoiced_one_stops_nothing() {
+    let mut a = Asm::new();
+    a.message_voiced("m0", &["01_a"]);
+    a.message("m1");
+    a.quit();
+    let mut s = session(&a, MemAssets::new());
+    s.set_sound(sound());
+    s.options.skip_unread = true;
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    let playing = |s: &Session| s.sound().unwrap().voices_playing();
+    assert!(playing(&s));
+    // The click that ends the message ends its voices; the next message,
+    // which has none, starts nothing.
+    s.click();
+    assert!(!playing(&s));
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    assert_eq!(text_of(&s), "m1");
+    assert!(!playing(&s));
+}
+
+#[test]
+fn a_voice_is_started_for_its_actor() {
+    let mut s = session_of(1, true);
+    s.set_sound(sound());
+    s.run_until_blocked(10_000).unwrap();
+    let mut who: Vec<Option<usize>> = s
+        .sound()
+        .unwrap()
+        .tracks()
+        .iter()
+        .map(|t| t.speaker)
+        .collect();
+    who.sort();
+    assert_eq!(who, [Some(0), Some(1)]);
+}
+
+#[test]
+fn the_mouse_chord_needs_the_ini_byte() {
+    for chords in [true, false] {
+        let mut s = session_of(3, false);
+        s.options.skip_unread = true;
+        s.options.hero.mouse_chords = chords;
+        s.run_until_blocked(10_000).unwrap();
+        s.set_buttons(false, true);
+        s.left_down(7, 7);
+        assert_eq!(s.skip, chords, "chords {chords}");
+    }
+}
+
+#[test]
+fn skip_auto_and_voice_are_disabled_only_at_a_choice_and_the_map() {
+    let mut s = session_of(3, true);
+    s.set_sound(sound());
+    // Script running, no wait: the buttons are not disabled.
+    assert_ne!(s.menu_frames()[0], 3);
+    assert_ne!(s.menu_frames()[1], 3);
+    s.run_until_blocked(10_000).unwrap();
+    assert_ne!(s.menu_frames()[0], 3);
+    // A voice plays, so the voice button shows frame 2.
+    assert_eq!(s.menu_frames()[1], 2);
+    s.wait = Wait::Select;
+    assert_eq!(s.menu_frames()[0], 3);
+    assert_eq!(s.menu_frames()[1], 3);
+    s.wait = Wait::Map;
+    assert_eq!(s.menu_frames()[0], 3);
 }

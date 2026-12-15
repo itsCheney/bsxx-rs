@@ -18,6 +18,10 @@ pub struct HeroNames {
     /// the screen's scroll). It sits here because it comes from the same
     /// file.
     pub log_step: i8,
+    /// Read: the third of the four bytes (default 1). While it is zero the
+    /// mouse chords are off: a left press with the right button held does
+    /// not start skip (and the middle button does not hide the windows).
+    pub mouse_chords: bool,
 }
 
 impl Default for HeroNames {
@@ -26,6 +30,7 @@ impl Default for HeroNames {
             given: "名前".to_string(),
             family: "苗字".to_string(),
             log_step: bsxx_format::ini::DEFAULT_BYTES[0] as i8,
+            mouse_chords: bsxx_format::ini::DEFAULT_BYTES[2] != 0,
         }
     }
 }
@@ -39,6 +44,7 @@ impl HeroNames {
                 given: i.given_name,
                 family: i.family_name,
                 log_step: i.bytes[0] as i8,
+                mouse_chords: i.bytes[2] != 0,
             },
             None => HeroNames::default(),
         }
@@ -90,6 +96,7 @@ mod tests {
             given: "Taro".into(),
             family: "Yamada".into(),
             log_step: 1,
+            mouse_chords: true,
         }
     }
 
@@ -118,6 +125,7 @@ mod tests {
             given: "\\A".into(),
             family: "x".into(),
             log_step: 1,
+            mouse_chords: true,
         };
         assert_eq!(n.expand("\\B"), "\\A");
     }

@@ -2118,6 +2118,12 @@ impl Session {
             ui.clear_select();
         }
         self.tasks.finish_all(&mut self.layers);
+        if self.wait == Wait::Message {
+            // Read: the end of a message stops its voices.
+            if let Some(side) = &mut self.sound {
+                side.sound.stop_voices();
+            }
+        }
         self.wait = Wait::None;
         self.auto_deadline = None;
         self.ui_hidden = false;

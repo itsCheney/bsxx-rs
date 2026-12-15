@@ -133,7 +133,11 @@ impl Session {
 
     /// A left press with the right button held (Read: skip starts).
     pub(super) fn chord_skip(&mut self) -> bool {
-        if !self.sk.right || self.skip || self.wait != Wait::Message {
+        if !self.options.hero.mouse_chords
+            || !self.sk.right
+            || self.skip
+            || self.wait != Wait::Message
+        {
             return false;
         }
         self.try_hold_skip();
@@ -186,19 +190,22 @@ impl Session {
     }
 
     /// Starts the voices of a message and returns the longest length in
-    /// milliseconds. The voices of the message before stop; while skipping
-    /// nothing plays (Read: the manager is told to skip).
+    /// milliseconds. Nothing stops here (Read: the voices of the message
+    /// before stop when that message ends, or are replaced by a voice with
+    /// the same name prefix); while skipping nothing plays (Read: the
+    /// manager is told to skip).
     pub(super) fn start_voices(&mut self, voices: &[String]) -> u64 {
         let skip = self.skip;
+        let cfg = self.game_cfg.as_ref();
         let Some(side) = &mut self.sound else {
             return 0;
         };
-        side.sound.stop_voices();
         let mut longest = 0;
         for v in voices {
             longest = longest.max(side.sound.voice_length_ms(v).map_or(0, u64::from));
             if !skip {
-                side.sound.voice_play(v, None);
+                let who = crate::screens::config::voice_speaker(cfg, v);
+                side.sound.voice_play(v, who);
             }
         }
         self.menu.voice = voices.to_vec();

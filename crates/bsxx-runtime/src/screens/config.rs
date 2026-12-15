@@ -45,6 +45,19 @@ const ACTORS: usize = 6;
 
 // ---- options ----
 
+/// The actor a voice file belongs to (Read): the first two characters of
+/// the voice name are matched with the value of the `voiceNN` keys of
+/// `[config screen]`; actor `NN` is slot `NN - 1`. A name that matches none
+/// uses the shared extra entry, which has no slot (`None`).
+pub fn voice_speaker(cfg: Option<&GameCfg>, name: &str) -> Option<usize> {
+    let sec = cfg?.section("config screen")?;
+    let prefix: String = name.chars().take(2).collect();
+    (1..=ACTORS).find_map(|n| {
+        let v = sec.get(&format!("voice{n:02}"))?;
+        (v.trim() == prefix).then_some(n - 1)
+    })
+}
+
 /// Writes the `[default volume]` values of the cfg into the options.
 pub fn default_volumes(o: &mut Options, cfg: &GameCfg) {
     o.master_volume = 1.0;
@@ -125,14 +138,8 @@ pub fn reset_options_for(o: &mut Options, cfg: Option<&GameCfg>, classic: bool) 
     o.voice_mode = 0;
     o.bgm_selector = 0;
     o.window_color = [0, 0, 0, 0x80];
-    // The per-actor settings go back too. The engine's reset routine
-    // (volumes, colour, option word, layer actions, dress state) leaves
-    // them alone, and the layout reset buttons dispatch through a control
-    // class that the factory table does not list, so what they reset was
-    // not found.
-    o.actor_voice_on = [true; ACTORS];
-    o.actor_voice = [1.0; ACTORS];
-    o.actor_bgv = [1.0; ACTORS];
+    // The per-actor voice settings stay (Read): the reset only applies the
+    // voice manager's switches again.
     if let Some(c) = cfg {
         default_volumes(o, c);
         default_window_color(o, c);
@@ -151,10 +158,9 @@ pub fn push_volumes(o: &Options, sound: &mut bsxx_audio::Sound) {
     v.bgs = o.bgs_volume;
     v.voice = o.voice_volume;
     v.bgv = o.bgv_volume;
-    // Speaker `n` of the sound side is actor `n + 1`; a switched-off
-    // actor is silent. The controls test one bit per actor of the voice
-    // manager's flag word, but the voice start path that applies it was
-    // not followed to the mixer.
+    // Speaker `n` of the sound side is actor `n + 1` (Read: the voice
+    // manager's entries are the `voiceNN` keys in order); a switched-off
+    // actor's voices load but do not start, which is silence here.
     v.speaker_voice = (0..ACTORS)
         .map(|i| {
             if o.actor_voice_on[i] {
@@ -991,6 +997,32 @@ impl Screen for ConfigScreen {
 mod tests {
     use super::*;
     use crate::session::Config;
+
+    #[test]
+    fn a_voice_name_prefix_picks_the_actor() {
+        let cfg = GameCfg::parse(
+            b"[config screen]\nvoice01 = 01\nvoice01 mask = 1\nvoice02 = 02\nvoice03 = 05\n",
+        )
+        .unwrap();
+        assert_eq!(voice_speaker(Some(&cfg), "01_00001_001"), Some(0));
+        assert_eq!(voice_speaker(Some(&cfg), "02_x"), Some(1));
+        assert_eq!(voice_speaker(Some(&cfg), "05_x"), Some(2));
+        // A prefix with no key uses the shared extra entry.
+        assert_eq!(voice_speaker(Some(&cfg), "03_x"), None);
+        assert_eq!(voice_speaker(None, "01_x"), None);
+    }
+
+    #[test]
+    fn a_reset_leaves_the_actor_settings() {
+        let mut o = Options::from_config(&Config::default());
+        o.actor_voice_on[1] = false;
+        o.actor_voice[2] = 0.3;
+        o.actor_bgv[0] = 0.2;
+        reset_options(&mut o, None);
+        assert!(!o.actor_voice_on[1]);
+        assert_eq!(o.actor_voice[2], 0.3);
+        assert_eq!(o.actor_bgv[0], 0.2);
+    }
 
     #[test]
     fn slider_maps_the_region() {

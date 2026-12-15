@@ -259,4 +259,12 @@ How these fit together is in [../sound.md](../sound.md).
 | Mouse: left down with the right button held starts skip (event 0x1000B), with the middle button the hide event 0x10008; wheel up 0x10006 and down 0x10007; click 0x10000 stops skip at a running script | 0x447860; 0x40BB60 |
 | Message show routine: read byte per message (`skip unread` or read, else stops skip), voice list start (voice manager kind 4, skip flag passed), auto time from the longest voice | 0x410FB0 (called from the engine step, opcode 0x1D); voice manager start 0x467000, stop 0x467450, length 0x4684B0 |
 | Message wait reached: skip ends it at once (voices stop, state 0), else auto timer starts | 0x411A80 |
+| Message end: stops the kind-4 voices (the only stop on the message path; the show routine stops none), clears the state | 0x411B90 |
+| Clear the skip bit (called by the show routine for a message that is not read); held-skip poll | 0x411CC0; 0x411D00 |
+| Voice manager: per-actor entries from `[config screen]` (`voiceNN` key, `mask`, `voice`, `bgv`, and `voice ex ...`; flag word starts as all ones), entry lookup by the name's two-character key, flag toggle, re-apply, play (entry volume times group volume; started only when entry mask and flag word share a bit and the skip argument is 0) | 0x468C60; 0x468FE0; 0x4685D0; 0x468790; 0x469070 |
+| Voice button handler (needs state 1, skip and auto bits clear, nothing playing; replays every held voice, sets the playing byte +0x735 that a per-frame check clears) | 0x40CD80; 0x467120; 0x40B330 |
+| Game menu button state code (0 normal, 2 on, 3 disabled; the draw base is 0x405190): skip, auto, voice, quick save and hold style, fire, view, disabled in replay | 0x405460, 0x405500, 0x4055A0, 0x405610, 0x405680, 0x405730, 0x4057A0 |
+| Open gates of config and similar screens (state 1, 3, 9, 10 with a flag, 7 or 6, state bits 3 to 7 clear, button state below 2) | 0x40D160, 0x40CF90 |
+| Config reset button (control 124, case 0x7C): defaults, BGM controller, voice manager re-apply; no per-actor value is set | 0x4129F0 (calls 0x44E2F0, 0x45ABB0, 0x468790) |
+| Mouse chords: the third `bsxx.ini` byte (+0x76, default 1) gates left-with-right (skip) and left-with-middle (hide) in the left-down case | 0x447860 (case 0x201), reader 0x43C510 |
 | Choice and map phase: skip and auto saved, cleared, restored (`cease skip` drops skip from the saved copy) | 0x412DD0 |
