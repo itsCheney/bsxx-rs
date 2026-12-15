@@ -1383,6 +1383,29 @@ impl Session {
         }
     }
 
+    /// Read: the original marks the whole screen dirty on every frame while
+    /// an afterimage slot is shown, so the trail keeps building between
+    /// commits. Draws the committed layers again each frame then.
+    fn step_afterimage(&mut self) {
+        let shown = |s: &Slot| {
+            s.state == State::Visible
+                && s.effect
+                    .is_some_and(|(k, _, _)| k == crate::effects::AFTERIMAGE)
+                && is_effect_kind(s.kind)
+        };
+        let on = if self.live {
+            self.layers
+                .slots
+                .iter()
+                .any(|s| self.committed_ids.contains(&s.id) && shown(s))
+        } else {
+            self.committed.iter().any(shown)
+        };
+        if on {
+            self.recompose();
+        }
+    }
+
     /// One step of the view, at most once in `view_step_ms`: the chase
     /// towards the target, then the shake.
     fn step_view(&mut self) {
@@ -1969,7 +1992,14 @@ impl Session {
             }
             7 => {
                 let n = self.vm.arg(3)?;
-                self.layers.slots[pos].frame = n.max(0) as u32;
+                let s = &mut self.layers.slots[pos];
+                // Read: a frame number past the end of the strip is not
+                // applied (the frame keeps what it was). A button's strip
+                // is cut into its frames.
+                let frames = s.picture.as_ref().map_or(1, |p| p.parts.len() as i64);
+                if s.kind != map::KIND_BUTTON || (n as i64) < frames {
+                    s.frame = n.max(0) as u32;
+                }
             }
             0..=3 | 1999 => {
                 let time = self.vm.arg(3)?;
@@ -2342,6 +2372,7 @@ impl Session {
             self.report(n);
         }
         self.step_view();
+        self.step_afterimage();
         if self.wait == Wait::Map {
             self.map_hover();
         }

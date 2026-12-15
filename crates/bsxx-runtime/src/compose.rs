@@ -59,19 +59,17 @@ pub fn blit(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8) {
     }
 }
 
-/// The opacity a part is drawn with: its own opacity times the layer alpha.
-/// In the original a picture object has one opacity byte,
+/// The opacity a part is drawn with: its own opacity, or the layer alpha
+/// once that is set (Read). In the original a picture object has one opacity byte,
 /// set from the file header at load and overwritten by an alpha action, so
 /// an action alpha replaces the header opacity instead of multiplying with
-/// it; the two agree while the header opacity is 255. Whether the layer's
-/// byte reaches the parts of a multi-part picture was not found (the blitter
-/// ignores the byte of an object that has parts). The product is rounded to
-/// nearest (open: docs/guesses.md).
+/// it; the two agree while the header opacity is 255 (the runtime cannot
+/// tell an action that set 255 from no action). A picture with parts never
+/// gets the layer alpha (see `draw_slot`).
 fn combined_opacity(alpha: u8, opacity: u8) -> u32 {
     match (alpha, opacity) {
         (255, o) => o as u32,
-        (a, 255) => a as u32,
-        (a, o) => (a as u32 * o as u32 + 127) / 255,
+        (a, _) => a as u32,
     }
 }
 
@@ -480,24 +478,34 @@ fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
     let single;
     // A button object is a strip of frames: its frame picks the part.
     let part = s.part.or((s.kind == 0xA0).then_some(s.frame));
+    // Read: the blitter of a picture with parts reads each part's own
+    // opacity byte and never the picture's, so a layer alpha does not
+    // reach a composition; choosing a part sets that part's byte to 255
+    // and the others' to 0.
+    let multi = p.parts.len() > 1 && s.kind != 0xA0;
+    let alpha = if multi { 255 } else { s.alpha };
     let p = match part {
         Some(k) if p.parts.len() > 1 => {
             let k = k as usize % p.parts.len();
+            let mut part = p.parts[k].clone();
+            if multi {
+                part.opacity = 255;
+            }
             single = Picture {
                 width: p.width,
                 height: p.height,
-                parts: vec![p.parts[k].clone()],
+                parts: vec![part],
             };
             &single
         }
         _ => &**p,
     };
     if s.rotation.iter().any(|&a| a != 0.0) {
-        blit_rotated(canvas, p, x, y, s.alpha, s.scale, s.rotation);
+        blit_rotated(canvas, p, x, y, alpha, s.scale, s.rotation);
     } else if (s.scale - 1.0).abs() < 1e-9 {
-        blit(canvas, p, x, y, s.alpha);
+        blit(canvas, p, x, y, alpha);
     } else {
-        blit_scaled(canvas, p, x, y, s.alpha, s.scale);
+        blit_scaled(canvas, p, x, y, alpha, s.scale);
     }
 }
 

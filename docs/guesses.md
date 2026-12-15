@@ -6,23 +6,14 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 
 | What | Why it is open | Where |
 |---|---|---|
-| How a layer fade reaches a multi-part picture, and whether an action alpha replaces the header opacity. | The blitter ignores the opacity byte of an object that has parts, and no code that copies it to the parts was found. | [runtime.md](runtime.md#drawing), `crates/bsxx-runtime/src/compose.rs` |
-| The afterimage effect is computed only when the screen is drawn, not on every frame. | no reason recorded | [runtime.md](runtime.md#drawing) |
-| The surface for a character's face is sized to hold the face, clipped to the body canvas. | The two agree only when every piece lies inside the body canvas and the body has no offset; a face offset against a body with an offset was not settled. | [runtime.md](runtime.md#drawing), `crates/bsxx-runtime/src/bustup.rs` |
-| Turned pictures: the rounding of the texture lookup and the origin of the buffer rows. | no reason recorded | [runtime.md](runtime.md#layer-actions) |
-| An animation on a slot of the last commit redraws the whole set of slots that commit drew. | What raises the redraw for an animation and which rectangle it gets was not followed. | [runtime.md](runtime.md#layer-actions) |
-| The view step of 16 ms stands in for the original's frame time. | The original's main loop only sleeps 1 ms between frames, so its rate is set by the display. | [runtime.md](runtime.md#view-shake-and-flash) |
+| An animation on a slot of the last commit redraws the whole screen from the slots that commit drew. | The original redraws the live layer list over the rectangle the changed objects marked (Read), which also shows layers not yet committed and cuts the screen effects at the rectangle's edge; whether a script can wait between a layer command and its commit with the layer showing, and how the effects look at the edge, was not tested. | [runtime.md](runtime.md#layer-actions) |
 
 ## Windows and menu
 
 | What | Why it is open | Where |
 |---|---|---|
-| The select window is drawn last, while a choice is waited for, and its place is a guess. | no reason recorded | [runtime.md](runtime.md#windows-and-text), `crates/bsxx-runtime/src/windows/mod.rs` |
 | The hero name words `\A` and `\B` stay fixed while a game runs. | Nothing that changes them was found (no writer was found). | [runtime.md](runtime.md#windows-and-text) |
-| The font used for characters the main font lacks is the game's eudc font. | no reason recorded | [runtime.md](runtime.md#windows-and-text) |
-| The game window's lamp icons are drawn over its system buttons. | The window draws its base and lamps itself; the buttons are separate objects, and their order against the lamps was not found. | [runtime.md](runtime.md#windows-and-text), `crates/bsxx-runtime/src/windows/mod.rs` |
 | The disabled frame of the game menu buttons other than skip, auto and voice (save, load, quick save, config, log, status, dress). | The button state classes were found (skip, auto and voice, hold, fire, view, disabled in replay; one class test is bit 3 of the engine state word, another the replay byte), but which class each of the other ids uses, and the condition of the plain system button, were not matched. The runtime shows the disabled frame when a click would do nothing. | `crates/bsxx-runtime/src/session/menu.rs` |
-| Which frame a map button shows when the script sets it to 2 (a dim variant in a three-frame strip). | no reason recorded | [runtime.md](runtime.md#map-phase) |
 
 ## Screens
 
@@ -69,7 +60,7 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 |---|---|---|
 | The six switch words of each character entry in the BU data file, read as pose, view, undress level, outfit, underwear and face. | What the words stand for is mostly not known. | `crates/bsxx-format/src/budata.rs` |
 | Which lines a set-scene command marks as seen. | The handler only parses the text, clamps the number against the scene list and stores it as the current scene; the marking is in a callee that was not followed. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds) |
-| The movie picture is fitted into the game size with its shape kept, centred on black, without the windows. | Where the engine draws the movie was not followed. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds), `crates/bsxx-runtime/src/session/gaps.rs` |
+| The movie picture is fitted into the game size with its shape kept, centred on black. | The engine presents the video frame to the whole window (`0x490630`, not through the display buffer, so without windows; Read), and the fit is done by `Canvas.dll` (`Render` with the client rectangle) or `StretchDIBits`; whether `Canvas.dll` keeps the shape was not read. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds), `crates/bsxx-runtime/src/session/gaps.rs` |
 | A movie of unknown length (0) ends at once. | no reason recorded | `crates/bsxx-runtime/src/session/gaps.rs` |
 | The BGM is not touched while a movie plays. | The engine's movie class was not followed to the sound. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds) |
 | The player runs one script frame per 16 ms, so skip and waits run at about 60 frames per second. | The original's rate is set by the display; the display rate was not read. | [runtime.md](runtime.md#skip-and-the-mouse), `crates/bsxx-player/src/main.rs` |

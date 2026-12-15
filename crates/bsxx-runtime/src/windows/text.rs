@@ -326,11 +326,11 @@ impl Fonts {
         if (0xE000..=0xF8FF).contains(&c) {
             return None;
         }
-        self.main
-            .iter()
-            .chain(eudc)
-            .find(|f| has(f, ch))
-            .map(|f| (f, ch))
+        // Read: any other character is asked of the main font alone (the
+        // engine only calls GetGlyphOutline on it, with no font linking and
+        // no try of the eudc font). The faces after the first stand in for
+        // what a Windows system would hold in that one face.
+        self.main.iter().find(|f| has(f, ch)).map(|f| (f, ch))
     }
 
     /// Rasterises one character for a font of `px` pixels at `scale`.
@@ -648,6 +648,18 @@ mod tests {
     fn pixel_size_follows_96_over_72() {
         assert_eq!(pixel_size(17), 23);
         assert_eq!(pixel_size(12), 16);
+    }
+
+    #[test]
+    fn the_eudc_font_is_not_a_fallback_for_ordinary_characters() {
+        // Needs any font file of the system; skipped without one.
+        let Ok(data) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf") else {
+            return;
+        };
+        let fonts = Fonts::new(Vec::new(), Some(data));
+        // Read: the eudc font only draws the private-use codes.
+        assert!(fonts.glyph('A', 16, 1.0).is_none());
+        assert!(fonts.glyph('\u{E041}', 16, 1.0).is_none());
     }
 
     #[test]

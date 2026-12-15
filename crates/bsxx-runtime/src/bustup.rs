@@ -183,22 +183,20 @@ impl Bustup {
                 }
             })
             .collect();
-        // The surface covers the body's canvas and everything drawn outside
-        // it. The original composes into the body's own
-        // bitmap (the face and the other pieces are blitted into it at
-        // their offsets and clipped to it), so nothing outside the body's
-        // canvas is kept there; the two agree when every piece lies inside
-        // the canvas and the body offset is 0. Whether a face offset counts
-        // from the bitmap or from the layer origin when the body has an
-        // offset of its own was not settled
-        // (open: docs/guesses.md).
+        // Read: the original composes into the body's own bitmap, the size
+        // of the body's canvas: the pieces are blitted into it at their own
+        // offsets, counted from the bitmap's origin whatever offset the body
+        // has, and clipped to it. A body of size 0 (no canvas) takes the
+        // pieces' bounds.
         let (mut x0, mut y0) = (0i32, 0i32);
         let (mut x1, mut y1) = (self.body_size.0 as i32, self.body_size.1 as i32);
-        for p in &pieces {
-            x0 = x0.min(p.x);
-            y0 = y0.min(p.y);
-            x1 = x1.max(p.x.saturating_add(p.width as i32));
-            y1 = y1.max(p.y.saturating_add(p.height as i32));
+        if x1 == 0 || y1 == 0 {
+            for p in &pieces {
+                x0 = x0.min(p.x);
+                y0 = y0.min(p.y);
+                x1 = x1.max(p.x.saturating_add(p.width as i32));
+                y1 = y1.max(p.y.saturating_add(p.height as i32));
+            }
         }
         let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
         let mut canvas = Canvas::new(w, h);

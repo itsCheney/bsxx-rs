@@ -62,6 +62,17 @@
 | Resource name table: find (exact wide string compare, no case folding), name compare | 0x47E5A0, 0x425C80 |
 | Picture decoder | 0x5498C0 |
 | Probe point: fetch has returned, opcode in `eax`, VM in `ebx` | 0x40E5F2 |
+| Blitter reads each part's own opacity byte (a picture with parts recurses over its parts); part choice sets the bytes to 0 and 0xFF | 0x494330, 0x496790 |
+| Per-frame object draw pass (the afterimage slot marks the screen dirty), scene compose over the dirty rectangle | 0x4978E0, 0x44F230 |
+| Redraw of the live list into the display (core virtual 0xF4), then window pictures, window contents and the select window | 0x410640, 0x40B330 |
+| Window manager vtable; draw of window pictures (window virtual 0xC), draw of window contents (window virtual 0x70) | 0x57F9D4; 0x5085A0, 0x508AB0 |
+| Game window: base and lamps; buttons | 0x5046D0; 0x41AA30 |
+| Game window lamp frames, set in the window's own draw just before it draws base, auto, cut-in, hold and sp strip lamps in that order: auto = the auto-mode byte (state +0x858), cut-in = bit 3 of the effect flags when their top bit is set (state +0x854), hold = the window's hold byte, sp strip = a variable equal to a reference | 0x5046D0 |
+| Game window setup: loads the lamp pictures from `autoex icon`, `cut-in icon`, `hold icon`, `sp strip icon` (each strip 2 frames, frame = height / 2, starting at 0) | 0x5043C0 |
+| Turned picture: texture lookup (constant 0.4 at 0x57FAA8), rows from the smallest y | 0x494DE0, 0x495BE0 |
+| Glyph pick (private-use codes, main font otherwise) | 0x4989A0 |
+| Button object per-frame state and frame lists | 0x4FB480 |
+| Movie renderer class vtable, frame to the window, present of a DIB to the client rectangle | 0x57B284, 0x460DB0, 0x490630 |
 
 Save files, see [../saves.md](../saves.md):
 

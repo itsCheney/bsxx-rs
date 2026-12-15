@@ -5,7 +5,8 @@
 //! Windows are not part of the composed scene. They are drawn at the moment a
 //! picture of the screen is asked for, in the order message, game, information,
 //! extra (Read: the message window draws first and then the other windows in
-//! the order they were made), then the select window (its place is open: docs/guesses.md).
+//! the order they were made), then what the windows hold besides (message
+//! text, system buttons), then the select window (Read).
 
 pub mod cfg;
 pub mod text;
@@ -785,13 +786,19 @@ impl Windows {
         );
     }
 
-    fn draw_message(&self, canvas: &mut Canvas, st: &DrawState) {
+    /// The message window, in the two passes the engine draws windows in:
+    /// the base (`content` false), then face, text, name and the click-wait
+    /// glyph (`content` true).
+    fn draw_message(&self, canvas: &mut Canvas, st: &DrawState, content: bool) {
         let c = &self.cfg.message;
         let Some(base) = self.pic(&c.base_window) else {
             return;
         };
         let (bx, by) = self.base_pos(c.base_pos, base);
-        blit_window_base(canvas, base, bx, by, st.window_color);
+        if !content {
+            blit_window_base(canvas, base, bx, by, st.window_color);
+            return;
+        }
         let Some(m) = &self.message else { return };
         // The face sits at the window's base position plus `face pos`,
         // under the text (Read).
@@ -979,8 +986,12 @@ impl Windows {
 
     /// Draws all windows that are on, in order, over `canvas`.
     pub fn draw(&self, canvas: &mut Canvas, st: &DrawState<'_>) {
+        // Read: the engine draws every shown window's own picture first
+        // (base and lamps or icons, in the order the windows were made), then
+        // a second pass that draws what each window holds besides (the
+        // message text, the system buttons), then the select window.
         if st.shown[0] {
-            self.draw_message(canvas, st);
+            self.draw_message(canvas, st, false);
         }
         if st.shown[1] {
             let g = &self.cfg.game;
@@ -988,13 +999,9 @@ impl Windows {
                 let (x, y) = self.base_pos(g.base_pos, p);
                 crate::compose::blit(canvas, p, x, y, 255);
             }
-            self.draw_buttons(canvas, 1, st);
             // The lamps sit at the window's origin plus their own place; the
-            // window's own draw puts them right after its base picture
-            // (Read), and that draw does not draw the system buttons. They
-            // are separate objects of the window list, and the order
-            // between the window and them was not followed (the
-            // buttons are drawn first). Frame 1 is lit.
+            // window's own draw puts them right after its base picture and
+            // does not draw the system buttons (Read). Frame 1 is lit.
             let origin = self.button_origin(1);
             self.draw_icon_at(canvas, &g.autoex, st.lamps[0] as i32, origin);
             self.draw_icon_at(canvas, &g.cut_in, st.lamps[1] as i32, origin);
@@ -1010,11 +1017,17 @@ impl Windows {
             }
             let origin = self.info_origin();
             self.draw_info(canvas, st, origin);
-            self.draw_buttons(canvas, 2, st);
         }
         if st.shown[3] {
             self.draw_plain(canvas, &self.cfg.extra);
-            self.draw_buttons(canvas, 3, st);
+        }
+        if st.shown[0] {
+            self.draw_message(canvas, st, true);
+        }
+        for w in 1..4 {
+            if st.shown[w] && (w != 2 || self.pic(&self.cfg.info.base).is_some()) {
+                self.draw_buttons(canvas, w, st);
+            }
         }
         if st.selecting {
             if let Some(s) = &self.select {

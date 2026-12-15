@@ -45,18 +45,44 @@ fn a_button_value_may_name_the_frame_count() {
     s.input(Input::Move(2, 1));
     assert_eq!(s.vm.variables[0], 7);
     assert!(is_color(px(&s.snapshot(), 1, 0), 1));
-    // The script shows the dim frame; moving over it leaves it.
+    // Read: a frame the script set stays while the hover state does not
+    // change, and the pointer entering or leaving writes frame 1 or 0.
     let p = s.layers.find_name("b3").unwrap();
     s.layers.slots[p].frame = 2;
     s.input(Input::Move(1, 1));
-    s.input(Input::Move(7, 5));
     assert_eq!(s.layers.slots[p].frame, 2);
     s.commit(0, 0, None);
     assert!(is_color(px(&s.snapshot(), 1, 0), 2));
+    s.input(Input::Move(7, 5));
+    assert_eq!(s.layers.slots[p].frame, 0);
     // The cell is 2 pixels high: below it is no hit.
     s.vm.variables[0] = 0;
     s.input(Input::Move(1, 3));
     assert_eq!(s.vm.variables[0], 0);
+}
+
+#[test]
+fn a_frame_past_the_end_of_a_button_strip_is_not_applied() {
+    let cfg =
+        "[button object]\nb2 = 9\n\n[custom map phase]\nresult = #select_value\nno auto save = 1\n";
+    let mut m = MemAssets::new();
+    m.add("bg", solid(W, H, [0, 0, 0, 255]));
+    m.add("b2", strip3());
+    m.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+    let mut a = Asm::new();
+    a.variables.push("select_value".into());
+    a.engine(0x1E, &[S("bg"), I(1)]);
+    a.engine(0x1F, &[S("b2"), I(0xA0), I(1), I(0)]);
+    a.engine(0x23, &[I(1), I(7), I(1)]);
+    a.engine(0x23, &[I(1), I(7), I(2)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.message("m");
+    let mut s = session(&a, m);
+    s.vm.variables = vec![0; 4];
+    assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+    let p = s.layers.find_name("b2").unwrap();
+    // Two frames: 2 is past the end and leaves the 1 the script set.
+    assert_eq!(s.layers.slots[p].frame, 1);
 }
 
 fn is_color(p: [u8; 4], k: usize) -> bool {

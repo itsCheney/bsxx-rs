@@ -237,6 +237,22 @@ fn game_window_draws_base_and_lamp_frame_by_auto_mode() {
 }
 
 #[test]
+fn system_buttons_are_drawn_over_the_lamps() {
+    let cfg = format!("{CFG}[system button]\nsave = sbtn, 2, 5, 5, game\n");
+    let mut a = MemAssets::new();
+    a.files.insert("bsxx.cfg".into(), cfg.into_bytes());
+    a.add("base", Picture::solid(40, 20, RED));
+    a.add("gbase", Picture::solid(6, 3, BLUE));
+    a.add("lamp", strip(3, 2, &[GREEN, YELLOW]));
+    a.add("sbtn", strip(3, 2, &[WHITE, CYAN]));
+    let (w, _) = Windows::load(&mut a, (64, 48), Vec::new()).unwrap();
+    let c = draw(&w, &state(0, false, false, [false, true, false, false]));
+    // Read: the lamps belong to the window's own draw, the buttons come
+    // after it.
+    assert!(is(px(&c, 5, 5), WHITE));
+}
+
+#[test]
 fn select_items_are_stacked_around_the_datum_line() {
     let mut w = windows();
     w.set_select(0, &["a".into(), "b".into()], &[]);

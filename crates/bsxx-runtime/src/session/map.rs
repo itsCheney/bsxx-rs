@@ -189,12 +189,16 @@ impl Session {
                 value = Some(b.value);
                 entered |= !b.hover;
             }
-            b.hover = hit;
-            // A frame the script set (2, the dim one) stays.
-            let frame = u32::from(hit);
-            if s.frame < 2 && s.frame != frame {
-                s.frame = frame;
-                changed = true;
+            // Read: the button writes its frame (0 normal, 1 hover) when its
+            // state changes, so a frame the script set stays until the
+            // pointer enters or leaves.
+            if b.hover != hit {
+                b.hover = hit;
+                let frame = u32::from(hit);
+                if s.frame != frame {
+                    s.frame = frame;
+                    changed = true;
+                }
             }
         }
         if changed {

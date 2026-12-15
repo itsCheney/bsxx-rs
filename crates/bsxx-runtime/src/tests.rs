@@ -1020,6 +1020,19 @@ fn bustup_is_built_from_body_hair_and_face() {
     assert_eq!(px(&c, 1, 0), [10, 10, 10, 255]);
     // No body at all.
     assert!(load_bustup(&mut m, "bu02f0011a11", &opts).is_none());
+    // Read: a face piece outside the body's canvas is clipped, the surface
+    // keeps the canvas size.
+    m.add(
+        "bu03f0001a11",
+        canvas(vec![part(5, 5, 4, 4, [0, 99, 0, 255], BLEND_COPY)]),
+    );
+    m.add(
+        "bu03f1011a",
+        canvas(vec![part(0, 0, 6, 6, [10, 10, 10, 255], BLEND_ALPHA)]),
+    );
+    let p = load_bustup(&mut m, "bu03f0011a11", &opts).unwrap();
+    assert_eq!((p.parts[0].width, p.parts[0].height), (6, 6));
+    assert_eq!((p.parts[0].x, p.parts[0].y), (0, 0));
 }
 
 #[test]
@@ -1438,16 +1451,30 @@ fn blend_special_cases() {
     assert_eq!(px(&c, 1, 0), [1, 2, 3, 9]);
     // Mode 0 with a part opacity below 255 draws as alpha.
     assert_eq!(blend_one(0, 128)[..3], blend_one(2, 128)[..3]);
-    // The part opacity and the layer alpha multiply.
+    // Read: a layer alpha replaces the part opacity.
     let mut c = canvas_of([0, 0, 0, 0]);
     let mut p = solid(1, 1, [200, 200, 200, 255]);
-    p.parts[0].opacity = 128;
+    p.parts[0].opacity = 64;
     blit(&mut c, &p, 0, 0, 128);
     let mut d = canvas_of([0, 0, 0, 0]);
     let mut q = solid(1, 1, [200, 200, 200, 255]);
-    q.parts[0].opacity = 64;
+    q.parts[0].opacity = 128;
     blit(&mut d, &q, 0, 0, 255);
     assert_eq!(px(&c, 0, 0), px(&d, 0, 0));
+}
+
+#[test]
+fn layer_alpha_does_not_reach_a_composition() {
+    let mut layers = Layers::new();
+    let i = layers.push(1, "x");
+    let mut pic = solid(2, 1, [200, 200, 200, 255]);
+    pic.parts[0].blend = BLEND_COPY;
+    pic.parts.push(pic.parts[0].clone());
+    layers.slots[i].picture = Some(std::rc::Rc::new(pic));
+    layers.slots[i].alpha = 64;
+    let c = compose(&layers, 2, 1);
+    // Read: the blitter of a picture with parts ignores the layer's byte.
+    assert_eq!(px(&c, 0, 0)[..3], [200, 200, 200]);
 }
 
 // ---- screen effects ----
@@ -1550,6 +1577,24 @@ fn effect_opcode_draws_and_reports_nothing() {
         .take_events()
         .iter()
         .any(|e| matches!(e, Event::Unsupported(_))));
+}
+
+#[test]
+fn afterimage_trail_builds_on_every_frame() {
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("white"), I(1)]);
+    a.engine(0x24, &[I(4), I(128), I(0)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.message("m");
+    let mut s = session(&a, MemAssets::new());
+    assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+    let first = px(&s.snapshot(), 0, 0)[0];
+    for _ in 0..4 {
+        s.frame().unwrap();
+    }
+    // Read: the screen is drawn again every frame while the effect shows,
+    // each time mixing with the picture shown, so the trail catches up.
+    assert!(px(&s.snapshot(), 0, 0)[0] > first);
 }
 
 // ---- flash and view ----
