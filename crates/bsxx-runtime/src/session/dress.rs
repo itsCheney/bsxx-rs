@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::screens::KeyCode;
+use std::collections::HashMap;
 
 /// Windows virtual key code of F7.
 pub const KEY_F7: u32 = 0x76;
@@ -108,15 +109,41 @@ impl Session {
     }
 
     /// The free-sight settings the tall pictures need: whether the mode is
-    /// on, and the three fixed top positions (face, bust, hip).
-    pub(super) fn tall_cfg(&self) -> Option<[i32; 3]> {
+    /// on, the three default top positions (face, bust, hip) and the ones
+    /// of single characters.
+    pub(super) fn tall_cfg(&self) -> Option<TallCfg> {
         let sec = self.game_cfg()?.section("free-sight screen")?;
         if sec.int("mode").unwrap_or(0) == 0 {
             return None;
         }
-        let v = sec.int_list("fixed position");
-        let at = |i: usize| v.get(i).copied().flatten().unwrap_or(0) as i32;
-        Some([at(0), at(1), at(2)])
+        let triple = |key: &str| -> Option<[i32; 3]> {
+            let v = sec.int_list(key);
+            if v.is_empty() {
+                return None;
+            }
+            let at = |i: usize| v.get(i).copied().flatten().unwrap_or(0) as i32;
+            Some([at(0), at(1), at(2)])
+        };
+        let mut per = HashMap::new();
+        // `pose signature` lists the pose letters that have their own
+        // lines, `abc` when it is not set (Read). A line is
+        // `fixed position`, the character number (2 digits, 1 to 9) and the
+        // letter.
+        let letters = sec.get("pose signature").filter(|v| !v.is_empty());
+        for no in 1..=9u32 {
+            for l in letters.unwrap_or("abc").chars() {
+                if !l.is_ascii_lowercase() {
+                    break;
+                }
+                if let Some(t) = triple(&format!("fixed position{no:02}{l}")) {
+                    per.insert((no, l), t);
+                }
+            }
+        }
+        Some(TallCfg {
+            default: triple("fixed position").unwrap_or([0; 3]),
+            per,
+        })
     }
 
     /// The vertical shift the view gives a slot. Only character pictures
@@ -130,7 +157,7 @@ impl Session {
     /// offset are the first part's).
     pub(super) fn tall_shift(
         &self,
-        fixed: Option<[i32; 3]>,
+        fixed: Option<&TallCfg>,
         kind: u32,
         name: &str,
         first: (u32, i32),
@@ -139,6 +166,15 @@ impl Session {
         if kind != 3 || name.chars().nth(4) != Some('u') {
             return 0;
         }
+        // The character number is the 2 digits after `bu` and the pose
+        // letter the tenth character; a line of that pair wins over the
+        // default (Read).
+        let own = name
+            .get(2..4)
+            .and_then(|n| n.parse::<u32>().ok())
+            .zip(name.chars().nth(9))
+            .and_then(|k| fixed.per.get(&k));
+        let fixed = *own.unwrap_or(&fixed.default);
         let screen_h = self.config.height as i32;
         let [pos, preset] = self.options.dress.view;
         match preset {
@@ -162,7 +198,7 @@ impl Session {
         for i in 0..self.layers.slots.len() {
             let s = &self.layers.slots[i];
             let h = first_part(s.picture.as_deref());
-            let v = self.tall_shift(fixed, s.kind, &s.name, h);
+            let v = self.tall_shift(fixed.as_ref(), s.kind, &s.name, h);
             if self.layers.slots[i].view_y != v {
                 self.layers.slots[i].view_y = v;
                 changed |= self.layers.slots[i].is_drawn();
@@ -171,7 +207,7 @@ impl Session {
         for i in 0..self.committed.len() {
             let s = &self.committed[i];
             let h = first_part(s.picture.as_deref());
-            let v = self.tall_shift(fixed, s.kind, &s.name, h);
+            let v = self.tall_shift(fixed.as_ref(), s.kind, &s.name, h);
             if self.committed[i].view_y != v {
                 self.committed[i].view_y = v;
                 changed |= self.committed[i].is_drawn();
@@ -189,6 +225,13 @@ impl Session {
             _ => false,
         }
     }
+}
+
+/// The `[free-sight screen]` positions the tall pictures use.
+#[derive(Clone, Debug)]
+pub(super) struct TallCfg {
+    default: [i32; 3],
+    per: HashMap<(u32, char), [i32; 3]>,
 }
 
 /// Height and y offset of the first part of a picture, which is what the

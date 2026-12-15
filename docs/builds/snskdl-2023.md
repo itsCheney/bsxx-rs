@@ -142,6 +142,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Save, load (BGM, looping SEs, looping voices) | 0x414740, 0x415230 |
 | Scene reset (stops sounds) | 0x411B90 |
 | Message window: cfg loader, position, draw (base), draw (parts) | 0x504D20, 0x5063E0, 0x505AC0, 0x506020 |
+| Message window base picture: blend mode 0xD set in the loader; draw passes the window colour (`+0x84C` of the system object) as the tint; tinted blit (picture colour times tint, alpha times tint alpha) and its pixel blend | 0x504D20; 0x505AC0; 0x494330 (mode above 0xB), 0x4975C0, 0x491AF0 |
 | Message window: per-frame reveal and click glyph, show/hide, set message, flush, clear | 0x505780, 0x505BB0, 0x5066D0, 0x506920, 0x506BC0 |
 | Text object: constructor, init, render at position, next glyph, measure | 0x498AC0, 0x498CD0, 0x498D80, 0x499660, 0x4998E0 |
 | Text: prohibited table, escape and tag reader, glyph rasteriser | 0x499B30, 0x499C40, 0x49AB40 |
@@ -248,6 +249,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Picture opacity: blitter reads the byte at `+0x68`; header opacity set; action alpha apply; image object draw and vtable | 0x494330; 0x492640; 0x501620; 0x5006B0, 0x57857C |
 | Voice manager: per-frame ducking (no speaker filter), play (one record per name prefix, message track `+0x18`, loop track `+0x38`, track reused), stop by prefix | 0x466620; 0x467000, 0x469070; 0x467250 |
 | Tall picture shift (bustup vtable 0x57870C slot 0x70; first part height and offset; floor; added to y) | 0x4FA780; 0x429B40 |
+| Fixed position table: cfg read (`pose signature`, default `abc` at 0x57A968, keys `fixed position%02d%c` for characters 1 to 9), lookup by character number and pose letter with the default as fallback | 0x44D6E0 (the loader holding `free-sight screen`); 0x44F4C0 |
 | Layer script attach (casts to the parts class; kinds 2, 0xB, 0x10, 0x11, 0x12 are parts, others log `変更できないlayerです`) and the parts creators | 0x42BD60, 0x501380; 0x42EB70, 0x42EC80, 0x42F0C0, 0x42F1D0, 0x42F2E0 |
 | Camera anchor name (only the bustup object returns one; key from name chars 0 to 4 and 9) | 0x42C390, 0x4299C0, 0x45BA70 |
 | Museum wheel handlers (vtable 0x57D374 slots 0x6C and 0x70; mode 2 CG viewer, 3 scene step, 4 bu background and characters), scene step, bu wheel | 0x4C4400, 0x4C4530; 0x4C8AC0; 0x4A2810 |

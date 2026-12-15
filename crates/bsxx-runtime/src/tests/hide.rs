@@ -145,6 +145,29 @@ fn the_view_moves_tall_pictures_only() {
 }
 
 #[test]
+fn a_character_line_replaces_the_default_view_positions() {
+    let cfg = "[free-sight screen]\nmode = 1\nfixed position = 1, 2, 3\n\
+        fixed position01a = 10, 20, 30\nfixed position01c = 40, 50, 60\n";
+    let mut s = session_with(cfg, false);
+    s.load_layer(3, "bu01u0011a11", 0, 0);
+    let t = s.layers.find_name("bu01u0011a11").unwrap();
+    s.apply_tall_view();
+    assert_eq!(s.layers.slots[t].view_y, H as i32 - 10);
+    s.options.dress.view[1] = 2;
+    s.apply_tall_view();
+    assert_eq!(s.layers.slots[t].view_y, H as i32 - 30);
+    // A letter outside the pose signature is not read, so the default
+    // applies.
+    let cfg = "[free-sight screen]\nmode = 1\nfixed position = 1, 2, 3\n\
+        fixed position01d = 40, 50, 60\npose signature = ab\n";
+    let mut s = session_with(cfg, false);
+    s.load_layer(3, "bu01u0011d11", 0, 0);
+    s.apply_tall_view();
+    let t = s.layers.find_name("bu01u0011d11").unwrap();
+    assert_eq!(s.layers.slots[t].view_y, H as i32 - 1);
+}
+
+#[test]
 fn status_slots_follow_the_hash_variables() {
     let mut a = Asm::new();
     a.variables.push("#status_ch01".into());

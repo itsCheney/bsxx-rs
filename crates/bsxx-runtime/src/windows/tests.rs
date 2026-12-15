@@ -77,6 +77,7 @@ fn state(now: u64, waiting: bool, auto: bool, shown: [bool; 4]) -> DrawState<'st
         lamps: [auto as u8, 0, 0],
         day: None,
         time: None,
+        window_color: [255; 4],
     }
 }
 
@@ -514,4 +515,28 @@ fn select_text_colour_follows_hover_and_picked() {
     assert_eq!(item_color(&d, false, 4), 2);
     assert_eq!(item_color(&d, true, 4), 3);
     assert_eq!(item_color(&d, true, 0), 3);
+}
+
+#[test]
+fn the_window_colour_tints_the_base_and_scales_its_alpha() {
+    let w = windows();
+    let mut st = state(0, false, false, [true, false, false, false]);
+    st.window_color = [0x80, 0, 0x80, 0x40];
+    let mut c = Canvas::new(64, 48);
+    for p in c.rgba.chunks_exact_mut(4) {
+        p.copy_from_slice(&[200, 200, 200, 255]);
+    }
+    w.draw(&mut c, &st);
+    // The red base times the colour is (127, 0, 0); it is mixed in with a
+    // quarter of its weight over the grey.
+    let p = px(&c, 2, 20);
+    assert!(
+        (p[0] as i32 - 182).abs() <= 2 && (p[1] as i32 - 150).abs() <= 2,
+        "{p:?}"
+    );
+    // A colour of all zero draws no base.
+    st.window_color = [0; 4];
+    let mut c2 = Canvas::new(64, 48);
+    w.draw(&mut c2, &st);
+    assert_eq!(px(&c2, 2, 20), [0; 4]);
 }

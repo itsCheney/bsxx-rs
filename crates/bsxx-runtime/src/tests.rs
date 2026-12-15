@@ -2493,11 +2493,13 @@ fn skip_shows_text_at_once() {
 #[test]
 fn snapshot_has_windows_and_scene_snapshot_does_not() {
     let mut s = window_session("abcd");
+    // A white colour leaves the picture's own colours.
+    s.options.window_color = [255; 4];
     assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
     let with = s.snapshot();
     let without = s.snapshot_scene();
     assert_eq!(px(&without, 0, 2), [0; 4]);
-    assert_eq!(px(&with, 0, 2)[0..2], [253, 0]);
+    assert!(px(&with, 0, 2)[0] >= 250 && px(&with, 0, 2)[1] == 0);
     // Hiding the window takes it off the picture again.
     s.click();
     s.run_until_blocked(10_000).unwrap();

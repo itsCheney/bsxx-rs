@@ -848,6 +848,7 @@ impl Session {
                 lamps: self.menu_lamps(),
                 day,
                 time,
+                window_color: self.options.window_color,
             };
             ui.draw(&mut c, &st);
         }
@@ -1685,7 +1686,7 @@ impl Session {
         s.blink = blink;
         let (kind, h) = (s.kind, dress::first_part(s.picture.as_deref()));
         let fixed = self.tall_cfg();
-        let shift = self.tall_shift(fixed, kind, name, h);
+        let shift = self.tall_shift(fixed.as_ref(), kind, name, h);
         self.layers.slots[pos].view_y = shift;
         if self.layers.slots[pos].kind == map::KIND_BUTTON && state == State::Visible {
             self.prepare_button(pos, name);

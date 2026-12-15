@@ -108,6 +108,9 @@ pub struct DrawState<'a> {
     /// The day count and the time of day the information window shows.
     pub day: Option<i32>,
     pub time: Option<i32>,
+    /// The message window colour as red, green, blue and alpha (the option
+    /// the game starts from `bg color`).
+    pub window_color: [u8; 4],
 }
 
 /// A button of `[system button]`: its picture, place and hit mask.
@@ -788,7 +791,7 @@ impl Windows {
             return;
         };
         let (bx, by) = self.base_pos(c.base_pos, base);
-        crate::compose::blit(canvas, base, bx, by, 255);
+        blit_window_base(canvas, base, bx, by, st.window_color);
         let Some(m) = &self.message else { return };
         // The face sits at the window's base position plus `face pos`,
         // under the text (Read).
@@ -1023,3 +1026,45 @@ impl Windows {
 
 #[cfg(test)]
 mod tests;
+
+/// Draws the base picture of the message window: the picture's colours are
+/// multiplied by the window colour and its alpha by the colour's alpha, then
+/// it is blended over the canvas (Read). A colour of all zero draws nothing.
+fn blit_window_base(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, rgba: [u8; 4]) {
+    if rgba == [0; 4] {
+        return;
+    }
+    let (cw, ch) = (canvas.width as i64, canvas.height as i64);
+    for part in &pic.parts {
+        let (px0, py0) = (x as i64 + part.x as i64, y as i64 + part.y as i64);
+        for py in 0..part.height as i64 {
+            let cy = py0 + py;
+            if !(0..ch).contains(&cy) {
+                continue;
+            }
+            for px in 0..part.width as i64 {
+                let cx = px0 + px;
+                if !(0..cw).contains(&cx) {
+                    continue;
+                }
+                let s = ((py * part.width as i64 + px) * 4) as usize;
+                let src = &part.rgba[s..s + 4];
+                let mut a = (src[3] as u32 * rgba[3] as u32) >> 8;
+                if part.opacity != 255 {
+                    a = (a * part.opacity as u32) >> 8;
+                }
+                if a == 0 {
+                    continue;
+                }
+                let d = ((cy * cw + cx) * 4) as usize;
+                let dst = &mut canvas.rgba[d..d + 4];
+                for c in 0..3 {
+                    let t = ((src[c] as u32 * rgba[c] as u32) >> 8) as i32;
+                    let o = dst[c] as i32;
+                    dst[c] = (o + (((t - o) * a as i32) >> 8)) as u8;
+                }
+                dst[3] = dst[3].saturating_add(a as u8);
+            }
+        }
+    }
+}

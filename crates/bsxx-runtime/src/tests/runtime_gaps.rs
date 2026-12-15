@@ -84,6 +84,8 @@ fn face_session() -> Session {
 #[test]
 fn the_face_sits_at_face_pos_on_the_window_and_goes_with_the_message() {
     let mut s = face_session();
+    // A white colour leaves the picture's own colours.
+    s.options.window_color = [255; 4];
     assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
     let c = s.snapshot();
     // The window is at y 2; the face at (1, 1) from its corner.
