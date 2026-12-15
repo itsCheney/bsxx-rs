@@ -258,10 +258,12 @@ impl Session {
                     None
                 }
             },
-            // The 2014 to 2018 programs (script 3.1 and 3.2) take a name
-            // that the cfg lacks as value 0 with two frames, and say nothing;
-            // from 2020 (3.3) it is an error and the button is not made.
-            (None, true) if self.vm.script().minor >= 3 => {
+            // Script 3.1 (the 2014 and 2016 programs) takes a name that the
+            // cfg lacks as value 0 with two frames, and says nothing. The
+            // 2018 program (3.2) reads through a null string there and the
+            // 2020 program and later (3.2 for 館, 3.3) report an error and
+            // do not make the button.
+            (None, true) if self.vm.script().minor >= 2 => {
                 self.report(format!("button object {name:?} is not in bsxx.cfg"));
                 None
             }

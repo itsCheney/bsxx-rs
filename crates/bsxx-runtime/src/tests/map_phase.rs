@@ -152,7 +152,7 @@ fn a_button_missing_from_the_cfg_fails() {
 
 #[test]
 fn the_old_programs_take_a_button_missing_from_the_cfg_as_value_zero() {
-    // Script 3.1 and 3.2 (2014 to 2018): no error, value 0, two frames.
+    // Script 3.1 (2014 and 2016): no error, value 0, two frames.
     let cfg = "[button object]\nother = 9\n\n[custom map phase]\nresult = #select_value\n";
     let mut script = script().build();
     script.minor = 1;
@@ -164,6 +164,19 @@ fn the_old_programs_take_a_button_missing_from_the_cfg_as_value_zero() {
     s.input(Input::Down(3, 2));
     assert!(!s.map_active());
     assert_eq!(s.vm.variables[0], 0);
+}
+
+#[test]
+fn script_three_two_fails_a_button_missing_from_the_cfg() {
+    // The 2018 program (3.2) has no default there, and 館 (2020, also 3.2)
+    // reports it, so 3.2 is not taken as the old case.
+    let cfg = "[button object]\nother = 9\n\n[custom map phase]\nresult = #select_value\n";
+    let mut script = script().build();
+    script.minor = 2;
+    let mut s = Session::new(Vm::new(script).unwrap(), Box::new(assets(cfg)), config());
+    s.vm.variables = vec![0; 4];
+    s.run_until_blocked(1000).unwrap();
+    assert!(s.unsupported.keys().any(|k| k.contains("not in bsxx.cfg")));
 }
 
 #[test]
