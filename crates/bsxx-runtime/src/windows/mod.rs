@@ -251,7 +251,7 @@ impl Windows {
     pub fn load(
         assets: &mut dyn Assets,
         screen: (u32, u32),
-        main_font: Option<Vec<u8>>,
+        main_font: Vec<text::FontFile>,
     ) -> Option<(Windows, Vec<String>)> {
         let bytes = assets.file("bsxx.cfg")?;
         let cfg = cfg::load(&bytes);
@@ -269,7 +269,7 @@ impl Windows {
         if !f.eudcfontface.is_empty() && eudc.is_none() {
             notes.push(format!("font file {:?} not found", f.eudcfontface));
         }
-        if main_font.is_none() {
+        if main_font.is_empty() {
             notes.push(format!(
                 "font face {:?} is not available: only the game's own font file draws",
                 f.fontface

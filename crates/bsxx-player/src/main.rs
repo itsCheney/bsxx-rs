@@ -75,26 +75,37 @@ fn run(a: &[String]) -> Result<(), String> {
         .and_then(|s| bsxx_vm::Vm::new(s).map_err(|e| e.to_string()))?;
     let size = game_size(&files);
 
-    let font = match &args.font {
+    let user = match &args.font {
         Some(p) => {
-            let data = font::load(p).map_err(|e| format!("{}: {e}", p.display()))?;
-            if !font::usable(&data) {
+            let c = font::load(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if !font::usable(&c.file.data) {
                 eprintln!("bsxx-player: {} may lack Japanese characters", p.display());
             }
-            Some(data)
+            Some(c)
         }
-        None => match font::find_system() {
-            Some((p, data)) => {
-                eprintln!("font: {}", p.display());
-                Some(data)
-            }
-            None => {
-                eprintln!(
-                    "bsxx-player: no Japanese font found; text will be blank (use --font FILE)"
-                );
-                None
-            }
-        },
+        None => None,
+    };
+    let face = files
+        .config()
+        .ok()
+        .and_then(|c| {
+            c.get("default font", "fontface")
+                .map(|s| s.trim().to_string())
+        })
+        .unwrap_or_default();
+    let chosen = font::choose(user, &face);
+    let font = if chosen.is_empty() {
+        eprintln!("bsxx-player: no font found; text will be blank (use --font FILE)");
+        Vec::new()
+    } else {
+        for (i, c) in chosen.iter().enumerate() {
+            eprintln!(
+                "font{}: {}",
+                if i == 0 { "" } else { " (fallback)" },
+                c.label
+            );
+        }
+        chosen.into_iter().map(|c| c.file).collect()
     };
 
     let sounds = bsxx_audio::GameSounds::scan(&files).map_err(|e| e.to_string())?;

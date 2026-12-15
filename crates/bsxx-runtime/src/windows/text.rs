@@ -254,11 +254,20 @@ pub fn box_filter(mask: &[bool], w: usize, h: usize) -> (usize, usize, Vec<u8>) 
     (bw, bh, out)
 }
 
-/// The fonts: the main face, if the caller has one, and the game's own font
+/// One face for the text: the bytes of a font file and the face's number
+/// in it (0 unless it is a collection).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FontFile {
+    pub data: Vec<u8>,
+    pub index: u32,
+}
+
+/// The fonts: the faces for the main text, first choice first (each
+/// character comes from the first that has it), and the game's own font
 /// file with the private-use characters.
 #[derive(Default)]
 pub struct Fonts {
-    main: Option<FontVec>,
+    main: Vec<FontVec>,
     eudc: Option<FontVec>,
 }
 
@@ -267,7 +276,7 @@ impl std::fmt::Debug for Fonts {
         write!(
             f,
             "Fonts {{ main: {}, eudc: {} }}",
-            self.main.is_some(),
+            self.main.len(),
             self.eudc.is_some()
         )
     }
@@ -278,16 +287,20 @@ fn has(f: &FontVec, ch: char) -> bool {
 }
 
 impl Fonts {
-    /// A `.ttc` collection is read at its first face.
-    pub fn new(main: Option<Vec<u8>>, eudc: Option<Vec<u8>>) -> Fonts {
+    /// `main` holds the faces for the text, first choice first; faces that
+    /// do not load are left out.
+    pub fn new(main: Vec<FontFile>, eudc: Option<Vec<u8>>) -> Fonts {
         Fonts {
-            main: main.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok()),
+            main: main
+                .into_iter()
+                .filter_map(|f| FontVec::try_from_vec_and_index(f.data, f.index).ok())
+                .collect(),
             eudc: eudc.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok()),
         }
     }
 
     pub fn has_main(&self) -> bool {
-        self.main.is_some()
+        !self.main.is_empty()
     }
 
     /// The font and character to draw for `ch`; none when it is not drawn.
@@ -635,5 +648,14 @@ mod tests {
     fn pixel_size_follows_96_over_72() {
         assert_eq!(pixel_size(17), 23);
         assert_eq!(pixel_size(12), 16);
+    }
+
+    #[test]
+    fn faces_that_are_not_fonts_are_left_out() {
+        let bad = FontFile {
+            data: vec![1, 2, 3],
+            index: 0,
+        };
+        assert!(!Fonts::new(vec![bad], None).has_main());
     }
 }

@@ -67,10 +67,11 @@ pub struct Config {
     /// between frames and draws with plain GDI, no vertical sync), so 16 is
     /// a choice of the runtime, not a value of the original.
     pub view_step_ms: u32,
-    /// Bytes of the font file that draws the text (the game names a face of
-    /// the system, which the runtime does not have). Without it only the
-    /// game's own font file draws, which holds private-use characters.
-    pub font: Option<Vec<u8>>,
+    /// The faces that draw the text, first choice first (the game names a
+    /// face of the system, which the runtime does not have): each character
+    /// comes from the first face that has it. Without any only the game's
+    /// own font file draws, which holds private-use characters.
+    pub font: Vec<crate::windows::text::FontFile>,
     /// The user's message speed factor: a glyph is shown every
     /// `round(speed * factor)` ms; 0 shows all text at once. The default is
     /// 0.5, as the original's reset sets it (Read).
@@ -91,7 +92,7 @@ impl Default for Config {
             eye_frames: 6,
             outfit_stages: 7,
             view_step_ms: 16,
-            font: None,
+            font: Vec::new(),
             text_speed: 0.5,
         }
     }
@@ -466,7 +467,7 @@ impl Session {
         let loaded = Windows::load(
             assets.as_mut(),
             (config.width, config.height),
-            config.font.take(),
+            std::mem::take(&mut config.font),
         );
         let (ui, notes) = match loaded {
             Some((w, n)) => (Some(w), n),

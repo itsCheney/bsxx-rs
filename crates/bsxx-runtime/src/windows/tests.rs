@@ -59,7 +59,7 @@ fn windows() -> Windows {
             hit: (0..40).map(|i| i % 10 < 3).collect(),
         },
     );
-    let (w, notes) = Windows::load(&mut a, (64, 48), None).unwrap();
+    let (w, notes) = Windows::load(&mut a, (64, 48), Vec::new()).unwrap();
     // The font file and the face are not there; the rest loads.
     assert!(notes.iter().any(|n| n.contains("none.ttf")));
     assert!(!notes.iter().any(|n| n.contains("picture not found")));
@@ -99,7 +99,7 @@ fn draw(w: &Windows, st: &DrawState) -> Canvas {
 #[test]
 fn no_cfg_means_no_windows() {
     let mut a = MemAssets::new();
-    assert!(Windows::load(&mut a, (64, 48), None).is_none());
+    assert!(Windows::load(&mut a, (64, 48), Vec::new()).is_none());
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn info_windows(cfg: &str, without: &[&str]) -> Windows {
             a.add(n, p);
         }
     }
-    Windows::load(&mut a, (64, 48), None).unwrap().0
+    Windows::load(&mut a, (64, 48), Vec::new()).unwrap().0
 }
 
 fn info_state(day: Option<i32>, time: Option<i32>) -> DrawState<'static> {
@@ -420,12 +420,12 @@ fn missing_strips_are_silent_and_missing_bases_are_reported() {
     a.files
         .insert("bsxx.cfg".into(), INFO_CFG.as_bytes().to_vec());
     a.add("ibase", Picture::solid(60, 40, [9, 9, 9, 255]));
-    let notes = Windows::load(&mut a, (64, 48), None).unwrap().1;
+    let notes = Windows::load(&mut a, (64, 48), Vec::new()).unwrap().1;
     assert!(!notes.iter().any(|n| n.contains("picture not found")));
     let mut a = MemAssets::new();
     a.files
         .insert("bsxx.cfg".into(), INFO_CFG.as_bytes().to_vec());
-    let notes = Windows::load(&mut a, (64, 48), None).unwrap().1;
+    let notes = Windows::load(&mut a, (64, 48), Vec::new()).unwrap().1;
     assert!(notes.iter().any(|n| n.contains("\"ibase\"")));
 }
 
@@ -483,7 +483,7 @@ fn select_without_a_mask_picture_has_no_hit() {
     a.files.insert("bsxx.cfg".into(), CFG.as_bytes().to_vec());
     a.add("base", Picture::solid(40, 20, RED));
     a.add("it", strip(10, 4, &[YELLOW, CYAN]));
-    let mut w = Windows::load(&mut a, (64, 48), None).unwrap().0;
+    let mut w = Windows::load(&mut a, (64, 48), Vec::new()).unwrap().0;
     w.set_select(0, &["a".into()], &[]);
     assert_eq!(w.select_at(30, 40), None);
 }

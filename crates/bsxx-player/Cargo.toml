@@ -18,6 +18,7 @@ bsxx-format = { path = "../bsxx-format" }
 bsxx-vm = { path = "../bsxx-vm" }
 bsxx-runtime = { path = "../bsxx-runtime" }
 ab_glyph = "0.2.33"
+ttf-parser = "0.25"
 cpal = { version = "0.15", optional = true }
 softbuffer = "0.4"
 winit = "0.30"

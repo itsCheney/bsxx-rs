@@ -215,6 +215,7 @@ dependencies = [
  "bsxx-vm",
  "cpal",
  "softbuffer",
+ "ttf-parser",
  "winit",
 ]
 

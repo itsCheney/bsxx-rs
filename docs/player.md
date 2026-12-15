@@ -13,7 +13,7 @@ With no path, the current folder is used when it holds `bsxx.dat`; otherwise the
 
 ## Window
 
-The window opens at the game's size (`[main window]` of `bsxx.cfg`, else 800x600). It can be resized; the picture keeps its aspect ratio and the rest is black. Mouse positions are mapped back to game pixels. Alt+Enter or F11 switches borderless full screen. Closing the window quits. So does the game's own quit (Esc asks first).
+The window opens at the game's size (`[main window]` of `bsxx.cfg`, else 800x600). It can be resized; the picture keeps its aspect ratio and the rest is black. It is scaled bilinearly (a plain copy at scale 1), so a window of 125% or 150% on a high-DPI screen stays smooth. Mouse positions are mapped back to game pixels. Alt+Enter or F11 switches borderless full screen. Closing the window quits. So does the game's own quit (Esc asks first).
 
 The game advances by the real time between frames (about 60 a second); one step is at most 100 ms, so a stalled window does not make the game jump ahead.
 
@@ -41,17 +41,20 @@ Saves go to the `save` folder inside the game folder. For a disc image (`.iso`) 
 
 ## Font
 
-The games name a font of the system that is not in their files, so the player looks for a Japanese one, in this order:
+The games name a font of the system that is not in their files (`fontface` in `[default font]` of `bsxx.cfg`, such as `ＭＳ 明朝` or `WenQuanYi`). The player picks faces in this order and prints each one:
 
-- Windows: `msgothic.ttc`, `msmincho.ttc`, `YuGothR.ttc`, `meiryo.ttc` in the `Fonts` folder of Windows.
-- macOS: the Hiragino collections in `/System/Library/Fonts`, then Arial Unicode.
-- Linux: what `fc-match :lang=ja` names, then the IPA, Noto CJK, Takao and VL Gothic paths.
+1. `--font FILE`, when given.
+2. The system face whose family name is the `fontface`. Names are compared in any language of the font's name table, ignoring case, spaces and full-width forms (`ＭＳ 明朝` finds MS Mincho); a name that starts with the wanted one also counts (`WenQuanYi` finds `WenQuanYi Zen Hei`). Regular faces and shorter names win. Searched: the `Fonts` folder of Windows and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts`; on Linux `/usr/share/fonts`, `/usr/local/share/fonts`, `~/.fonts`, `~/.local/share/fonts`.
+3. Japanese fonts (a file counts only if it has hiragana, katakana and a common kanji): on Windows `msgothic.ttc`, `msmincho.ttc`, `YuGothR.ttc`, `meiryo.ttc`; on macOS the Hiragino collections, then Arial Unicode; on Linux what `fc-match :lang=ja` names, then the IPA, Noto CJK, Takao and VL Gothic paths.
+4. Chinese fonts: `msyh.ttc`, `simsun.ttc`, `simhei.ttf`, `mingliu.ttc`, `msjh.ttc`, `malgun.ttf`; `PingFang`, Hiragino Sans GB, STHeiti, Songti; on Linux `fc-match :lang=zh-cn`, Noto CJK, WenQuanYi.
 
-A file counts only if it has hiragana, katakana and a common kanji. A `.ttc` collection is read at its first face. `--font FILE` overrides the search. Without a font the text is blank and a note is printed.
+Each character of the message text is drawn from the first face that has it, as Windows fills in missing characters. The game's own font file (`eudcfontface`) still draws the private-use characters. A `.ttc` collection is read at the face found (the first face for the fixed lists). Without any font the text is blank and a note is printed.
+
+The runtime takes the faces as one byte string, made with `windows::text::bundle_fonts` (a single plain font file also works).
 
 ## Sound
 
-Sound comes out through the system's default output device (`cpal`). The runtime mixes at 44100 Hz on its own clock; the player passes what was mixed each frame to the device, converting the rate and channels when the device differs. Without a device, or with `--no-audio`, a note is printed and the game goes on silent.
+Sound comes out through the system's default output device (`cpal`). The runtime mixes at 44100 Hz on its own clock; the player passes what was mixed each frame to the device, converting the rate (linearly) and channels when the device differs. Output starts only when 80 ms is queued, goes silent when the queue runs dry and waits for 80 ms again, and what is queued past 250 ms is dropped, so frame jitter does not click. A 5 ms fade-in follows each start. Without a device, or with `--no-audio`, a note is printed and the game goes on silent.
 
 The `audio` cargo feature (on by default) holds this. `cargo build -p bsxx-player --no-default-features` leaves it out and needs no system sound library. On Linux the build needs ALSA headers (`libasound2-dev` on Debian and Ubuntu).
 
@@ -63,4 +66,4 @@ The GitHub workflow in `.github/workflows/release.yml` builds the player and the
 
 - Movies are decoded on the main thread; a slow machine may stutter.
 - No file dialog; the game is given on the command line.
-- The sound queue is not tuned for latency (up to a second is held).
+- The sound latency is about 80 ms plus the device's own buffer.

@@ -39,8 +39,22 @@ impl Letterbox {
     }
 }
 
-/// Draws RGBA `src` (`sw` x `sh`) into `dst` (`dw` x `dh`, 0x00RRGGBB) by
-/// nearest neighbour inside `lb`; the rest is black.
+/// Source position of the centre of destination pixel `i` along one axis, as
+/// the lower source index and the weight (0..=256) of the next one.
+fn axis_tap(i: u32, origin: f64, len: f64, n: u32) -> (usize, u32) {
+    let u = ((f64::from(i) + 0.5 - origin) / len * f64::from(n) - 0.5).clamp(0.0, f64::from(n - 1));
+    let i0 = (u.floor() as usize).min(n as usize - 1);
+    let w = ((u - i0 as f64) * 256.0).round() as u32;
+    if w >= 256 {
+        ((i0 + 1).min(n as usize - 1), 0)
+    } else {
+        (i0, w)
+    }
+}
+
+/// Draws RGBA `src` (`sw` x `sh`) into `dst` (`dw` x `dh`, 0x00RRGGBB) with
+/// bilinear filtering inside `lb`; the rest is black. At scale 1 the pixels
+/// are copied as they are.
 pub fn blit(dst: &mut [u32], dw: u32, dh: u32, src: &[u8], sw: u32, sh: u32, lb: Letterbox) {
     dst.fill(0);
     if sw == 0 || sh == 0 || lb.w < 1.0 || lb.h < 1.0 {
@@ -53,19 +67,59 @@ pub fn blit(dst: &mut [u32], dw: u32, dh: u32, src: &[u8], sw: u32, sh: u32, lb:
     if x1 <= x0 {
         return;
     }
-    let xs: Vec<usize> = (x0..x1)
+    // Per column: the two source columns and the weight of the second.
+    let xs: Vec<(usize, usize, u32)> = (x0..x1)
         .map(|x| {
-            let u = (f64::from(x) + 0.5 - lb.x) / lb.w * f64::from(sw);
-            (u as usize).min(sw as usize - 1) * 4
+            let (i, w) = axis_tap(x, lb.x, lb.w, sw);
+            (i * 4, ((i + 1).min(sw as usize - 1)) * 4, w)
         })
         .collect();
+    let stride = sw as usize * 4;
+    // A source row filtered along x: three values per output pixel, 8.8 fixed.
+    let hrow = |y: usize, out: &mut Vec<u16>| {
+        let row = &src[y * stride..(y + 1) * stride];
+        out.clear();
+        for &(a, b, w) in &xs {
+            for c in 0..3 {
+                let (p, q) = (u32::from(row[a + c]), u32::from(row[b + c]));
+                out.push((p * (256 - w) + q * w) as u16);
+            }
+        }
+    };
+    let (mut ra, mut rb) = (Vec::new(), Vec::new());
+    let (mut ya, mut yb) = (usize::MAX, usize::MAX);
     for y in y0..y1 {
-        let v = (f64::from(y) + 0.5 - lb.y) / lb.h * f64::from(sh);
-        let row = (v as usize).min(sh as usize - 1) * sw as usize * 4;
+        let (j0, wy) = axis_tap(y, lb.y, lb.h, sh);
+        let j1 = (j0 + 1).min(sh as usize - 1);
+        if ya != j0 {
+            if yb == j0 {
+                std::mem::swap(&mut ra, &mut rb);
+                std::mem::swap(&mut ya, &mut yb);
+            } else {
+                hrow(j0, &mut ra);
+                ya = j0;
+            }
+        }
+        if wy != 0 && yb != j1 {
+            hrow(j1, &mut rb);
+            yb = j1;
+        }
         let out = &mut dst[(y * dw + x0) as usize..(y * dw + x1) as usize];
-        for (o, &sx) in out.iter_mut().zip(&xs) {
-            let p = &src[row + sx..row + sx + 3];
-            *o = u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2]);
+        if wy == 0 {
+            for (o, p) in out.iter_mut().zip(ra.chunks_exact(3)) {
+                let c = |v: u16| (u32::from(v) + 128) >> 8;
+                *o = c(p[0]) << 16 | c(p[1]) << 8 | c(p[2]);
+            }
+        } else {
+            for ((o, p), q) in out
+                .iter_mut()
+                .zip(ra.chunks_exact(3))
+                .zip(rb.chunks_exact(3))
+            {
+                let c =
+                    |a: u16, b: u16| (u32::from(a) * (256 - wy) + u32::from(b) * wy + 32768) >> 16;
+                *o = c(p[0], q[0]) << 16 | c(p[1], q[1]) << 8 | c(p[2], q[2]);
+            }
         }
     }
 }
@@ -94,14 +148,15 @@ mod tests {
     }
 
     #[test]
-    fn blit_scales_and_leaves_bars_black() {
-        // 2x1 picture: red, green; window 4x2 -> each pixel 2 wide, 2 high.
+    fn blit_scales_smoothly_and_leaves_bars_black() {
+        // 2x1 picture: red, green; window 4x2: the outer pixels are the
+        // source colours, the inner ones blend (3/4 and 1/4 of the way).
         let src = [255, 0, 0, 255, 0, 255, 0, 255];
         let mut dst = vec![1u32; 8];
         blit(&mut dst, 4, 2, &src, 2, 1, Letterbox::fit((4, 2), (2, 1)));
         assert_eq!(
             dst,
-            [0xFF0000, 0xFF0000, 0x00FF00, 0x00FF00, 0xFF0000, 0xFF0000, 0x00FF00, 0x00FF00]
+            [0xFF0000, 0xBF4000, 0x40BF00, 0x00FF00, 0xFF0000, 0xBF4000, 0x40BF00, 0x00FF00]
         );
         // Tall window: bars above and below.
         let mut dst = vec![1u32; 4 * 4];
@@ -109,5 +164,31 @@ mod tests {
         assert_eq!(dst[0], 0);
         assert_eq!(dst[3 * 2], 0);
         assert_eq!(dst[4 * 2], 0xFF0000);
+    }
+
+    #[test]
+    fn blit_at_scale_one_copies_exactly() {
+        let src: Vec<u8> = (0..3 * 2 * 4).map(|i| (i * 11) as u8).collect();
+        let mut dst = vec![0u32; 6];
+        blit(&mut dst, 3, 2, &src, 3, 2, Letterbox::fit((3, 2), (3, 2)));
+        let want: Vec<u32> = src
+            .chunks(4)
+            .map(|p| u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2]))
+            .collect();
+        assert_eq!(dst, want);
+    }
+
+    #[test]
+    fn blit_blends_in_both_directions_and_stays_in_range() {
+        // 2x2 black/white checker scaled by 1.5: nothing leaves 0..=255 and
+        // the middle is grey, not one of the two source colours.
+        let px = |v: u8| [v, v, v, 255];
+        let src: Vec<u8> = [0, 255, 255, 0].iter().flat_map(|&v| px(v)).collect();
+        let mut dst = vec![0u32; 9];
+        blit(&mut dst, 3, 3, &src, 2, 2, Letterbox::fit((3, 3), (2, 2)));
+        assert_eq!(dst[0], 0);
+        let mid = dst[4] & 0xFF;
+        assert!(mid > 40 && mid < 215, "{mid:#x}");
+        assert!(dst.iter().all(|&p| p >> 24 == 0));
     }
 }

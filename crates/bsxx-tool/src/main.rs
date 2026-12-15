@@ -1141,7 +1141,9 @@ fn snap(a: &[&str]) -> Res {
         font: match font {
             Some(f) => Some(fs::read(f)?),
             None => system_font(),
-        },
+        }
+        .map(|data| vec![bsxx_runtime::windows::text::FontFile { data, index: 0 }])
+        .unwrap_or_default(),
         ..Config::default()
     };
     let mut s = Session::new(vm, Box::new(GameAssets::new(game)), config);
