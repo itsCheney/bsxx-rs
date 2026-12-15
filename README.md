@@ -38,6 +38,7 @@ cargo run --release -p bsxx-player -- <game folder or .iso>
 - [Sound](docs/sound.md): the sound opcodes, files, mixer, volumes and fades.
 - [Engine and games](docs/engine.md): what all games share, the engine generations, screens set up by data, Lua.
 - [Runtime](docs/runtime.md): what the headless runtime does, and how sure each part is.
+- [Open guesses](docs/guesses.md): what is still a guess and why.
 - [Saves](docs/saves.md): the original save files and how the runtime maps them.
 - [Traces](docs/trace.md): comparing runs with the original program.
 - [Engine builds](docs/builds/): address tables of the programs read.

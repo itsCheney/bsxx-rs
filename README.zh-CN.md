@@ -40,6 +40,7 @@ cargo run --release -p bsxx-player -- <游戏目录或 .iso>
 - [Sound](docs/sound.md)：声音指令、文件、混音、音量和淡入淡出。
 - [Engine and games](docs/engine.md)：各游戏共用的部分、引擎的三代、由数据配置的画面、Lua。
 - [Runtime](docs/runtime.md)：无界面运行时的现状，以及各部分的确定程度。
+- [Open guesses](docs/guesses.md)：仍是推测的部分及原因。
 - [Saves](docs/saves.md)：原版存档文件，以及运行时如何对应它们。
 - [Traces](docs/trace.md)：和原程序对拍。
 - [Engine builds](docs/builds/)：已分析程序的地址表。
