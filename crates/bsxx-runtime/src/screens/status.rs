@@ -21,7 +21,7 @@
 //! only `==` and `!=` against a number. The engine's evaluator knows
 //! `== != < > <= >= && || + - * / % & |` (Read; a division or modulo by zero
 //! ends the whole evaluation with 0, here the part reads 0) and a variable
-//! the script does not have reads as 0 (Read). Guess: the precedence is the
+//! the script does not have reads as 0 (Read). The precedence is the
 //! one of C, and the unary `!` and `-` are accepted although the evaluator
 //! has no case for them. The evaluator works on a postfix token list, so the
 //! precedence is fixed by the tokenizer that builds the list, which was not

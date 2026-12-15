@@ -4,7 +4,7 @@
 //! menu buttons at the top. Done here: the background select (pictures to
 //! use as the backdrop) and the placement of characters (a switch for each
 //! of the five; the standing picture is the first outfit, pose and face of
-//! the character, Guess) and the background voice setting, which is the
+//! the character) and the background voice setting, which is the
 //! background voice room of the museum shown as an overlay (Read: the
 //! editor starts the same layout object; its `overlay_mode` entry of
 //! `bgv_layout` gives the base and a close button). The data store keeps
@@ -177,7 +177,7 @@ impl BuRoom {
             .unwrap_or_default();
         let store_ui = StoreUi::load(ctx, &root);
         // The pictures of the first two pages: the backgrounds that the
-        // scene list uses for its thumbnails. Guess: the original takes
+        // scene list uses for its thumbnails. The original takes
         // the names from a list of the game state (the one `random bg`
         // draws from); where that list is filled was not found.
         let mut pictures: Vec<String> = Vec::new();
@@ -333,7 +333,7 @@ impl BuRoom {
             };
             slot += 1;
             if let Some(part) = pic.first() {
-                // Guess: shown characters stand side by side along the
+                // Shown characters stand side by side along the
                 // bottom edge.
                 let cx = canvas.width as i32 * slot / (n as i32 + 1);
                 let x = cx - part.width as i32 / 2;
@@ -374,7 +374,7 @@ impl BuRoom {
         BuStore {
             thumbnail: super::saveload::make_thumbnail(&stage, self.thumb),
             backdrop: self.backdrop_bytes(),
-            // Guess: the head words are the character number, the switch
+            // The head words are the character number, the switch
             // for showing it and a reserved word.
             characters: self
                 .shown
@@ -619,7 +619,7 @@ impl Room for BuRoom {
 
     fn hit(&self, x: i32, y: i32) -> Option<u32> {
         if self.sub == Sub::Voice {
-            // Guess: the overlay's close button takes the place of the
+            // The overlay's close button takes the place of the
             // menu, which sits at the same spot.
             let v = self.voice.as_ref()?;
             if v.close_hit(x, y) {
@@ -808,7 +808,7 @@ impl Room for BuRoom {
             }
         }
         // The first frame of the menu pictures is a plain mask (Read); the
-        // others are rest, pointer over and chosen (Guess for the last).
+        // others are rest, pointer over and chosen.
         for (i, m) in self.menu.iter().enumerate() {
             let Some(m) = m else { continue };
             let chosen = matches!(

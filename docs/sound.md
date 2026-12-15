@@ -7,7 +7,8 @@ How sure:
 - **Read**: read from the engine program.
 - **Scripts**: from how the scripts use it.
 - **Files**: seen in a game's files.
-- **Guess**: inferred, not read.
+
+What was not read is listed in [guesses.md](guesses.md), and only there.
 
 ## Opcodes
 
@@ -125,7 +126,7 @@ Fade steps count from the fade's own start, not from a global clock. `Sound::ren
 - What 0x3E does with its `NN_99999_999` names.
 - What the `bgs` index is used for, and how the BGM selector table is built.
 - What sets the master volume after start-up.
-- What bit of the flag word the skip check tests (guessed to be message skipping).
+- What bit of the flag word the skip check tests (message skipping is assumed; see [open guesses](guesses.md)).
 - Whether Lua code (0x41) touches sound.
 - When finished one-shot tracks are freed.
 

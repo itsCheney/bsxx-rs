@@ -1,7 +1,7 @@
 //! What the script's sound opcodes do, on top of the mixer.
 //!
-//! The doc comments say what the original engine does. A remark marked
-//! "Guess" is inferred, not read.
+//! The doc comments say what the original engine does. What was not read
+//! is listed in `docs/guesses.md`.
 //!
 //! Every method adds one short line to a log (`take_log` drains it), so a
 //! trace can show what the sound side did.

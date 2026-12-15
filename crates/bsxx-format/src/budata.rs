@@ -20,7 +20,8 @@
 //! What the words stand for is mostly not known. The editor reads the first
 //! one of each character entry as the kind of character and takes six words
 //! per character as its switches (pose, view, undress level, outfit,
-//! underwear, face, Guess from the six switch rows of the layout), so the
+//! underwear, face; taken from the six switch rows of the layout, open:
+//! docs/guesses.md), so the
 //! types here keep the words as they are.
 
 use crate::{Error, Result};

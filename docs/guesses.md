@@ -1,6 +1,6 @@
 # Open guesses
 
-A Guess is a choice made to fit what was read, not something read from the engine program. The authoritative text is where each one lives; this page is an index and should be updated when a guess is settled.
+This is the only place where guesses are recorded. A guess is a choice made to fit what was read, not something read from the engine program. Everything else in the docs and the code is read from the engine program unless it links here. The authoritative text is where each one lives; this page is an index and should be updated when a guess is settled.
 
 ## Layers and drawing
 
@@ -56,6 +56,7 @@ A Guess is a choice made to fit what was read, not something read from the engin
 | What | Why it is open | Where |
 |---|---|---|
 | Speaker `n` of the sound side is actor `n + 1`, and a switched-off actor is silent. | The voice start path that applies the per-actor flag was not followed to the mixer. | `crates/bsxx-runtime/src/screens/config.rs` |
+| The bit of the voice flag word that the skip check tests is message skipping. | The check was seen but not followed to what sets the bit. | [sound.md](sound.md#not-known-yet) |
 
 ## Older builds (2014–20)
 
@@ -75,3 +76,6 @@ A Guess is a choice made to fit what was read, not something read from the engin
 |---|---|---|
 | The six switch words of each character entry in the BU data file, read as pose, view, undress level, outfit, underwear and face. | What the words stand for is mostly not known. | `crates/bsxx-format/src/budata.rs` |
 | Which lines a set-scene command marks as seen. | no reason recorded | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds) |
+| The movie picture is fitted into the game size with its shape kept, centred on black, without the windows. | Where the engine draws the movie was not followed. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds), `crates/bsxx-runtime/src/session/gaps.rs` |
+| A movie of unknown length (0) ends at once. | no reason recorded | `crates/bsxx-runtime/src/session/gaps.rs` |
+| The BGM is not touched while a movie plays. | The engine's movie class was not followed to the sound. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds) |

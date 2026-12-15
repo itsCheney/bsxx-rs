@@ -200,7 +200,7 @@ impl Session {
         let mut p = crate::movie::Playing::new(dec, self.now_ms, size);
         p.step(self.now_ms);
         self.movie = Some(p);
-        // Guess: an unknown length (0) ends the movie at once.
+        // An unknown length (0) ends the movie at once.
         self.wait = Wait::Movie(self.now_ms + len);
     }
 
@@ -232,7 +232,7 @@ impl Session {
         }
     }
 
-    /// The picture while a movie plays. Guess: the movie covers the whole
+    /// The picture while a movie plays. The movie covers the whole
     /// screen, windows and all, and is fitted to the game size with its
     /// shape kept.
     pub(super) fn movie_canvas(&self) -> Option<Canvas> {

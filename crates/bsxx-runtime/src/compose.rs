@@ -60,13 +60,13 @@ pub fn blit(canvas: &mut Canvas, pic: &Picture, x: i32, y: i32, alpha: u8) {
 }
 
 /// The opacity a part is drawn with: its own opacity times the layer alpha.
-/// Guess, narrowed: in the original a picture object has one opacity byte,
+/// In the original a picture object has one opacity byte,
 /// set from the file header at load and overwritten by an alpha action, so
 /// an action alpha replaces the header opacity instead of multiplying with
 /// it; the two agree while the header opacity is 255. Whether the layer's
 /// byte reaches the parts of a multi-part picture was not found (the blitter
 /// ignores the byte of an object that has parts). The product is rounded to
-/// nearest.
+/// nearest (open: docs/guesses.md).
 fn combined_opacity(alpha: u8, opacity: u8) -> u32 {
     match (alpha, opacity) {
         (255, o) => o as u32,

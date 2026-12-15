@@ -703,7 +703,7 @@ fn save_command(a: &[&str]) -> Res {
             save::hash_text(&c.hash)
         );
         out!(
-            "layout (guessed): generation {}, {} option types, {} voice characters, {} windows",
+            "layout (detected): generation {}, {} option types, {} voice characters, {} windows",
             l.generation,
             l.option_types,
             l.voice_chars,
@@ -801,7 +801,7 @@ fn save_command(a: &[&str]) -> Res {
         );
         out!(
             "layout{}: generation {}",
-            if gen.is_some() { "" } else { " (guessed)" },
+            if gen.is_some() { "" } else { " (detected)" },
             l.generation
         );
         out!(

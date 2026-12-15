@@ -886,7 +886,7 @@ fn stem_index_last_wins_and_links_chain() {
     assert_eq!(at("one"), at("target"));
     assert_eq!(at("loop"), None);
     assert_eq!(at("gone"), None);
-    // Case-insensitive match is flagged as a guess.
+    // Case-insensitive match is flagged as inexact.
     assert_eq!(at("PIC01"), Some(("z/pic01.bsg".to_string(), true)));
 }
 

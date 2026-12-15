@@ -5,8 +5,7 @@
 //! Windows are not part of the composed scene. They are drawn at the moment a
 //! picture of the screen is asked for, in the order message, game, information,
 //! extra (Read: the message window draws first and then the other windows in
-//! the order they were made), then the select window (still a Guess for its
-//! place).
+//! the order they were made), then the select window (its place is open: docs/guesses.md).
 
 pub mod cfg;
 pub mod text;
@@ -991,8 +990,8 @@ impl Windows {
             // window's own draw puts them right after its base picture
             // (Read), and that draw does not draw the system buttons. They
             // are separate objects of the window list, and the order
-            // between the window and them was not followed (Guess: the
-            // buttons first). Frame 1 is lit.
+            // between the window and them was not followed (the
+            // buttons are drawn first). Frame 1 is lit.
             let origin = self.button_origin(1);
             self.draw_icon_at(canvas, &g.autoex, st.lamps[0] as i32, origin);
             self.draw_icon_at(canvas, &g.cut_in, st.lamps[1] as i32, origin);

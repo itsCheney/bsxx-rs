@@ -111,7 +111,7 @@ impl Session {
 
     /// Whether the button can be used now. The open gates of the screens are
     /// read (the engine opens them at a message, a choice or the map, and
-    /// in a few other modes that are not modelled). Guess: the rule that
+    /// in a few other modes that are not modelled). The rule that
     /// picks the disabled frame of a button (skip needs a message, the
     /// voice button a voice that played). Followed: the name table of
     /// `[system button]` hands each name an id and a handler, and the

@@ -138,7 +138,7 @@ pub fn write(dir: &Path, slot: usize, data: &BuStore) -> std::io::Result<()> {
 }
 
 /// Where the slot menu opens for a slot: just under the slot's thumbnail,
-/// moved back inside the screen (Read for the place, Guess for the margin).
+/// moved back inside the screen (Read for the place; the margin is open: docs/guesses.md).
 pub fn menu_place(
     slot: (i32, i32),
     thumb_h: u32,

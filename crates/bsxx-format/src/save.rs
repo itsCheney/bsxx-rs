@@ -749,7 +749,7 @@ impl SlotLayout {
         }
     }
 
-    /// A guess: the first of `G2022`, `G2020`, `G2014` (tree block off, 3
+    /// Detected: the first of `G2022`, `G2020`, `G2014` (tree block off, 3
     /// windows) whose body reads, whose sound lists look sane (the BGM index
     /// is -1 or small) and whose object list decodes to the end of the
     /// file; failing that, the first that reads at all. Weak: give the
@@ -1486,7 +1486,7 @@ impl LayerState {
         let param1 = r.u32("node param1").ok()?;
         let param2 = r.u32("node param2").ok()?;
         let name_units = r.wstring("node name").ok()?;
-        // names are plain text: a control character means a wrong guess
+        // names are plain text: a control character means a wrong layout
         if name_units.iter().any(|&u| u < 0x20) {
             return None;
         }

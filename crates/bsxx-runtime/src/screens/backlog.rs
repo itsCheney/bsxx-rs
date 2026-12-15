@@ -300,12 +300,12 @@ impl Backlog {
     }
 
     /// The bitmap of the entry at row `r`: the speaker on a first line in
-    /// the name colour, then the text below. Guess: the original sets the
+    /// the name colour, then the text below. The original sets the
     /// row text first and then draws the name as a separate glyph run in
     /// the name colour from x 0 of the same row object, with a fixed y
     /// argument; the row layout is not recoverable because the text
     /// object's own placement goes through the text-draw routine, where
-    /// the trail went dark.
+    /// the trail went dark (open: docs/guesses.md).
     fn row_bitmap(&self, ui: &crate::windows::Windows, e: &Entry) -> Bitmap {
         let size = (self.width.max(1), self.pitch);
         let lh = ui.line_height();

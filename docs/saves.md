@@ -236,7 +236,7 @@ The costume tables of common item 17 and slot item 5 are the dress state of [run
 
 The play-time block (every generation) and the label field (from 2020) of the 2014 to 2020 builds are Read (2014-20 programs) from the save writers of the old programs; no 2014 to 2020 slot file has been seen. See [builds/engine-2014-20.md](builds/engine-2014-20.md).
 
-`common.dat` has no Lua and no label field, so a guess cannot tell 2014-18 from 2020 and reports the older name. In the older engines the two optional tree blocks are guarded by flags in the system object; they are off in the files. (Files for 放課後3; Read for the 2014 to 2020 programs.) The window, object and museum internals of the older builds were not compared with the 2022 build.
+`common.dat` has no Lua and no label field, so the layout detection cannot tell 2014-18 from 2020 and reports the older name. In the older engines the two optional tree blocks are guarded by flags in the system object; they are off in the files. (Files for 放課後3; Read for the 2014 to 2020 programs.) The window, object and museum internals of the older builds were not compared with the 2022 build.
 
 ## Not known
 
@@ -271,4 +271,4 @@ The file is the editor's state in a fixed order, and `bsxx_format::budata` reads
 
 The section names are plain ASCII with no terminator. A text record is seven words, then `u32 n` and n strings, each a `u32` length in UTF-16 units and the units. The file ends with the last table.
 
-What the runtime does with it: the room writes the thumbnail of the stage, the backdrop bytes, one character entry for each of the five characters with the head words (character number, shown flag, 0; Guess) and six zero switches, empty message parts, a zero option word, and the live dress counters and stage bytes. Loading a slot takes the backdrop, the shown flags and the dress state back. The message parts are not modelled, so a file from the game keeps its message text only as far as the reader holds it.
+What the runtime does with it: the room writes the thumbnail of the stage, the backdrop bytes, one character entry for each of the five characters with the head words (character number, shown flag, 0; see [open guesses](guesses.md)) and six zero switches, empty message parts, a zero option word, and the live dress counters and stage bytes. Loading a slot takes the backdrop, the shown flags and the dress state back. The message parts are not modelled, so a file from the game keeps its message text only as far as the reader holds it.

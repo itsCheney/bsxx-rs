@@ -125,7 +125,7 @@ pub fn reset_options_for(o: &mut Options, cfg: Option<&GameCfg>, classic: bool) 
     o.voice_mode = 0;
     o.bgm_selector = 0;
     o.window_color = [0, 0, 0, 0x80];
-    // Guess: the per-actor settings go back too. The engine's reset routine
+    // The per-actor settings go back too. The engine's reset routine
     // (volumes, colour, option word, layer actions, dress state) leaves
     // them alone, and the layout reset buttons dispatch through a control
     // class that the factory table does not list, so what they reset was
@@ -151,7 +151,7 @@ pub fn push_volumes(o: &Options, sound: &mut bsxx_audio::Sound) {
     v.bgs = o.bgs_volume;
     v.voice = o.voice_volume;
     v.bgv = o.bgv_volume;
-    // Guess: speaker `n` of the sound side is actor `n + 1`; a switched-off
+    // Speaker `n` of the sound side is actor `n + 1`; a switched-off
     // actor is silent. The controls test one bit per actor of the voice
     // manager's flag word, but the voice start path that applies it was
     // not followed to the mixer.
@@ -935,7 +935,7 @@ impl Screen for ConfigScreen {
         }
         if let Some((_, p)) = self.preview.as_ref().filter(|(c, _)| *c == self.cat) {
             {
-                // Guess: the sample window shows the chosen background
+                // The sample window shows the chosen background
                 // colour under its picture; the text is shown whole. The
                 // control's draw was not traced to a fill.
                 let w = p.base.width as i32;

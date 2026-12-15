@@ -184,13 +184,14 @@ impl Bustup {
             })
             .collect();
         // The surface covers the body's canvas and everything drawn outside
-        // it. Guess, narrowed: the original composes into the body's own
+        // it. The original composes into the body's own
         // bitmap (the face and the other pieces are blitted into it at
         // their offsets and clipped to it), so nothing outside the body's
         // canvas is kept there; the two agree when every piece lies inside
         // the canvas and the body offset is 0. Whether a face offset counts
         // from the bitmap or from the layer origin when the body has an
-        // offset of its own was not settled.
+        // offset of its own was not settled
+        // (open: docs/guesses.md).
         let (mut x0, mut y0) = (0i32, 0i32);
         let (mut x1, mut y1) = (self.body_size.0 as i32, self.body_size.1 as i32);
         for p in &pieces {
