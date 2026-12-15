@@ -57,7 +57,7 @@ The script is one file, `bsxx.dat`, next to the archives. The engine accepts onl
 | 5 | Character names |
 | 6 | Messages |
 
-The u32 at 0x18 is the number of choice flags and the u32 at 0x34 the number of messages (one read flag each); both size arrays in the [save files](saves.md). The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
+The u32 at 0x18 is the number of choice flags and the u32 at 0x34 the number of messages (one read flag each); both size arrays in the [save files](saves.md). The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The engine ignores the block size (Read), so a size past the end of the file is cut to the data. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
 
 Opcodes are described in [vm.md](vm.md).
 

@@ -120,7 +120,16 @@ impl Script {
                 block_size: word(at + 12)?,
             };
             slice(&data, t.list_offset, t.list_size, "BSXScript table")?;
-            slice(&data, t.block_offset, t.block_size, "BSXScript table")?;
+            if t.block_offset > data.len() {
+                return Err(Error::Truncated {
+                    what: "BSXScript table",
+                    offset: t.block_offset,
+                });
+            }
+            // The engine never reads a block size, so one that runs past
+            // the end of the file is cut to the data. String reads check
+            // their own offsets against the block.
+            t.block_size = t.block_size.min(data.len() - t.block_offset);
         }
         let entries = word(0x28)?;
         slice(&data, HEADER_LEN, entries * 8, "BSXScript header entries")?;
@@ -409,6 +418,21 @@ mod tests {
         let s = Script::parse(inv).unwrap();
         assert!(s.inverted);
         assert_eq!(s.message(0).unwrap(), "文");
+    }
+
+    #[test]
+    fn block_size_past_the_end_is_cut() {
+        let mut data = build(&[0x0A], &[], &["文", "二"]);
+        // The message table is the last one; its block size word runs past
+        // the end of the file.
+        let at = 0x38 + 0x10 * MESSAGE_TABLE + 12;
+        data[at..at + 4].copy_from_slice(&0x1000u32.to_le_bytes());
+        let s = Script::parse(data).unwrap();
+        let t = s.tables[MESSAGE_TABLE];
+        assert_eq!(t.block_size, s.bytes().len() - t.block_offset);
+        assert_eq!(s.message(0).unwrap(), "文");
+        assert_eq!(s.message(1).unwrap(), "二");
+        assert!(s.message(2).is_err());
     }
 
     #[test]
