@@ -16,7 +16,7 @@ use super::config::{
 };
 use super::dialog::{Confirm, Yes};
 use super::title::LABEL_TITLE;
-use super::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
+use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, Canvas};
 use crate::picture::{load_picture, Picture};
 use crate::session::Options;
@@ -701,6 +701,7 @@ impl Screen for ClassicConfig {
                 self.drag = None;
                 self.press.up();
             }
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => self.fire(ctx, ID_BACK),
             // Read: the original takes Escape as a request to close the game
             // window (a yes/no box "quit?"), not as a back key, so the
             // screen leaves it alone.
@@ -930,6 +931,23 @@ mod tests {
         s.input(&mut ctx, Input::Down(65, 92));
         s.input(&mut ctx, Input::Up(65, 92));
         assert!(matches!(ctx.take_request(), Some(ScreenStep::Push(_))));
+    }
+
+    #[test]
+    fn right_click_goes_back_one_level_then_closes() {
+        let mut r = rig();
+        let mut s = open(&mut r);
+        click(&mut s, &mut r, 62, 12);
+        assert_eq!(s.mode, Mode::Effects);
+        let mut ctx = r.ctx();
+        s.input(&mut ctx, Input::RightDown(1, 1));
+        assert_eq!(s.mode, Mode::Main);
+        assert!(ctx.take_request().is_none());
+        s.input(&mut ctx, Input::RightDown(1, 1));
+        assert!(matches!(
+            ctx.take_request(),
+            Some(ScreenStep::Close(ScreenResult::Resume))
+        ));
     }
 
     #[test]

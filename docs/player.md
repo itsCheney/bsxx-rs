@@ -13,7 +13,7 @@ With no path, the current folder is used when it holds `bsxx.dat`; otherwise the
 
 ## Window
 
-The window opens at the game's size (`[main window]` of `bsxx.cfg`, else 800x600). It can be resized; the picture keeps its aspect ratio and the rest is black. It is scaled bilinearly (a plain copy at scale 1), so a window of 125% or 150% on a high-DPI screen stays smooth. Mouse positions are mapped back to game pixels. Alt+Enter or F11 switches borderless full screen. Closing the window quits. So does the game's own quit (Esc asks first).
+The window opens at the game's size (`[main window]` of `bsxx.cfg`, else 800x600). It can be resized; the picture keeps its aspect ratio and the rest is black. It is scaled bilinearly (a plain copy at scale 1), so a window of 125% or 150% on a high-DPI screen stays smooth. Mouse positions are mapped back to game pixels. Alt+Enter or F11 switches borderless full screen; so does the screen mode switch of the game's config screen, and the two stay in step. Closing the window asks the game's quit question first, as Esc does. So does the game's own quit (Esc asks first).
 
 The game advances by the real time between frames (about 60 a second); one step is at most 100 ms, so a stalled window does not make the game jump ahead.
 

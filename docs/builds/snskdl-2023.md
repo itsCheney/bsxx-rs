@@ -252,6 +252,8 @@ How these fit together is in [../sound.md](../sound.md).
 | Config layout screen (extended): begin, hover and draw, click, initialise | 0x4D8EA0, 0x4D9230, 0x4D9930, 0x4D9B30 |
 | Config control base: hover frames (disabled 4, on 3, rest 1, hover 2), disabled test (master bit off), on test | 0x4D4E60, 0x4D5020, 0x4D4FB0 |
 | Window procedure Escape (key 0x1B sends the close message), close handler with the quit box | 0x447860, 0x40DC70 |
+| Held-Ctrl start: the Ctrl handler tests `skip unread` or the read byte kept at message show (this+0x6C70); the owner sees Ctrl skip unread text anyway, so the runtime does not apply the test to a held skip (Guess) | 0x40BB60, 0x410FB0 |
+| Mouse events: left down 0x10000 (with the chord byte and the right button 0x1000B), right down 0x10001 (delayed behind the chord check), Tab and Enter map to 0x10001 and 0x10000 | 0x447860, 0x448810 |
 | Classic config: slider setter (channels 0 to 6), sub screen draw (copy of the parent, then the base with its own alpha) | 0x4CDA90, 0x4CE330 |
 | Backlog: wheel step from the settings byte at +0x74 (events 0x10006 and 0x10007), knob start and length (`+0x698`, `+0x69C`, ratio `lines / total` at `+0x690`), row set (text then name run), voice list play | 0x40BB60, 0x4CC750, 0x4CBAA0 (init), 0x4CC120 (draw and hit), 0x499080, 0x466940 |
 | `bsxx.ini` four bytes: reader (+0x74 to +0x77, u16 at +0x78 and +0x7A) and the defaults of the base constructor | 0x43C510, 0x43C7E0, 0x43C820, 0x43C320 |

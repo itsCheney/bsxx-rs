@@ -746,6 +746,26 @@ impl Session {
         self.quit
     }
 
+    /// The window was asked to close (its close button): the same "quit?"
+    /// box as Escape, over whatever is shown (Read: the close request is
+    /// the same message the Escape key sends). The host exits only when
+    /// [`Session::has_quit`] says so.
+    pub fn close_requested(&mut self) {
+        self.input(Input::Key(crate::screens::KeyCode::Escape));
+    }
+
+    /// Whether the settings ask for the full-screen mode (the config
+    /// screen's screen mode switch). The host applies it to its window.
+    pub fn fullscreen(&self) -> bool {
+        self.options.full_screen
+    }
+
+    /// The host changed the window mode by itself (Alt+Enter, F11): the
+    /// setting follows, so the config screen shows it.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.options.full_screen = on;
+    }
+
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
     }

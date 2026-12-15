@@ -65,10 +65,20 @@ impl App {
             .unwrap_or((0, 0))
     }
 
-    fn toggle_fullscreen(&self) {
-        if let Some(w) = &self.window {
-            let on = w.fullscreen().is_none();
-            w.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+    /// Alt+Enter and F11: flips the setting; `sync_fullscreen` applies it.
+    fn toggle_fullscreen(&mut self) {
+        let on = !self.session.fullscreen();
+        self.session.set_fullscreen(on);
+        self.sync_fullscreen();
+    }
+
+    /// Makes the window follow the screen mode setting (the config screen
+    /// changes it too).
+    fn sync_fullscreen(&self) {
+        let Some(w) = &self.window else { return };
+        let want = self.session.fullscreen();
+        if want != w.fullscreen().is_some() {
+            w.set_fullscreen(want.then_some(Fullscreen::Borderless(None)));
         }
     }
 
@@ -95,6 +105,7 @@ impl App {
             event_loop.exit();
             return;
         }
+        self.sync_fullscreen();
         self.draw();
     }
 
@@ -164,7 +175,9 @@ impl ApplicationHandler for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            // The close button asks "quit?" like Escape; the frame exits when
+            // the answer is yes.
+            WindowEvent::CloseRequested => self.session.close_requested(),
             WindowEvent::RedrawRequested => {
                 self.frame(event_loop);
                 self.next = Instant::now() + FRAME;

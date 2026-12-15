@@ -81,31 +81,34 @@ fn skip_runs_one_message_per_few_frames_not_at_once() {
 }
 
 #[test]
-fn unread_text_stops_skip_unless_allowed() {
+fn held_ctrl_skips_unread_text_but_the_button_does_not() {
+    // Ctrl goes through unread text although `skip unread` is off.
+    let mut s = session_of(6, false);
+    s.run_until_blocked(10_000).unwrap();
+    s.set_ctrl(true);
+    assert!(s.skip);
+    s.advance(300).unwrap();
+    assert!(s.has_quit() || text_of(&s) == "m5");
+    // The button starts only on read text and stops at unread text.
     let mut s = session_of(6, false);
     s.set_read_flags(&[1, 1, 1, 0, 0, 0]);
     s.run_until_blocked(10_000).unwrap();
-    s.set_ctrl(true);
+    s.input(Input::Down(1, 4));
+    s.input(Input::Up(1, 4));
+    assert!(s.skip);
     s.advance(300).unwrap();
-    s.set_ctrl(false);
     assert!(!s.skip);
     assert_eq!(s.wait, Wait::Message);
     assert_eq!(text_of(&s), "m3");
     assert!(s.message_read(3));
-    // With `skip unread` the same run goes through.
-    let mut s = session_of(6, false);
-    s.options.skip_unread = true;
-    s.run_until_blocked(10_000).unwrap();
-    s.set_ctrl(true);
-    s.advance(300).unwrap();
-    assert!(s.has_quit() || text_of(&s) == "m5");
 }
 
 #[test]
-fn ctrl_does_not_start_on_unread_text() {
+fn the_button_does_not_start_on_unread_text() {
     let mut s = session_of(3, false);
     s.run_until_blocked(10_000).unwrap();
-    s.set_ctrl(true);
+    s.input(Input::Down(1, 4));
+    s.input(Input::Up(1, 4));
     assert!(!s.skip);
     assert_eq!(s.wait, Wait::Message);
 }

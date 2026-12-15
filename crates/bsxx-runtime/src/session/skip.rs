@@ -46,12 +46,13 @@ impl Session {
     }
 
     /// The message opcode is about to show message `index`: unread text
-    /// stops skip unless the user allowed skipping it, and the message
-    /// counts as read afterwards (Read).
+    /// stops skip unless the user allowed skipping it or skip is held with
+    /// Ctrl (the switch only limits the skip button; Guess, see
+    /// docs/guesses.md), and the message counts as read afterwards (Read).
     pub(super) fn note_message(&mut self, index: usize) {
         let was = self.message_read(index);
         self.sk.cur_read = was;
-        if self.skip && !was && !self.options.skip_unread {
+        if self.skip && !was && !self.options.skip_unread && !self.sk.by_hold && !self.sk.ctrl {
             self.stop_skip();
         }
         if self.sk.read.len() <= index {
@@ -60,10 +61,11 @@ impl Session {
         self.sk.read[index] = 1;
     }
 
-    /// Whether skip may start at the message that waits now (Read: the
-    /// text is read or `skip unread` is on).
-    fn skip_may_start(&self) -> bool {
-        self.options.skip_unread || self.sk.cur_read
+    /// Whether skip may start at the message that waits now: the text is
+    /// read or `skip unread` is on, for the button (Read); a held start
+    /// (Ctrl, the mouse chord) always may (Guess).
+    fn skip_may_start(&self, held: bool) -> bool {
+        held || self.options.skip_unread || self.sk.cur_read
     }
 
     /// Starts skip at a message wait: the message ends and the voices
@@ -89,7 +91,7 @@ impl Session {
             || self.auto
             || self.ui_hidden
             || self.ui_revealing()
-            || !self.skip_may_start()
+            || !self.skip_may_start(false)
         {
             return false;
         }
@@ -126,7 +128,7 @@ impl Session {
                 ui.flush(self.now_ms);
             }
         }
-        if self.skip_may_start() {
+        if self.skip_may_start(true) {
             self.start_skip(true);
         }
     }
@@ -173,7 +175,8 @@ impl Session {
     }
 
     /// The wheel turned down with no screen: shows hidden windows, or goes
-    /// on at a finished message while neither skip nor auto runs (Read).
+    /// on at a finished message (a message still being shown is finished
+    /// first) while neither skip nor auto runs (Read).
     pub(super) fn wheel_down(&mut self) {
         if !matches!(self.wait, Wait::Message | Wait::Select | Wait::Map) {
             return;
@@ -184,8 +187,16 @@ impl Session {
         if self.show_windows() {
             return;
         }
-        if self.wait == Wait::Message && !self.ui_revealing() {
-            self.end_wait();
+        if self.wait == Wait::Message {
+            if self.ui_revealing() {
+                // The first notch only shows all of the text (a click
+                // during the reveal); the next one goes on.
+                if let Some(ui) = &mut self.ui {
+                    ui.flush(self.now_ms);
+                }
+            } else {
+                self.end_wait();
+            }
         }
     }
 

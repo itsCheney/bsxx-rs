@@ -9,7 +9,7 @@
 use super::button::{self, HitMask, Hover, Press, Strip, SysSound};
 use super::dialog::{draw_text, Confirm, Yes};
 use super::title::LABEL_TITLE;
-use super::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
+use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{load_picture, Part, Picture, BLEND_ALPHA};
 use crate::session::Options;
@@ -897,6 +897,10 @@ impl Screen for ConfigScreen {
             Input::Up(..) => {
                 self.drag = None;
                 self.press.up();
+            }
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => {
+                button::play(ctx, SysSound::Done);
+                ctx.close(ScreenResult::Resume);
             }
             // Read: the original takes Escape as a request to close the game
             // window (a yes/no box "quit?"), not as a back key, so the

@@ -23,6 +23,15 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 | The place of the three slot-menu commands inside the menu frame, and the margin at the screen edge. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu_store.rs` |
 | Which menu picture frame a chosen menu entry shows (the last of rest, pointer over and chosen). | no reason recorded | `crates/bsxx-runtime/src/screens/bu.rs` |
 
+## Skip and the mouse
+
+| What | Why it is open | Where |
+|---|---|---|
+| A skip held with Ctrl or the mouse chord ignores the `skip unread` switch: it starts on unread text and does not stop at it. | Played in the original, Ctrl skips unread text with the switch off. The Ctrl handler and the message routine, read statically, test the switch and the read byte for both the start and the stop, so the mechanism that lets the held skip through was not found. The runtime follows the played behaviour. | [runtime.md](runtime.md#skip-and-the-mouse), `crates/bsxx-runtime/src/session/skip.rs` |
+| Right click and Tab in the config screens go back (layout: close; classic: sub screen to page, page to close). | Taken from play; the handler of the config screens' mouse events was not traced. | [runtime.md](runtime.md#escape), `crates/bsxx-runtime/src/screens/config.rs` |
+| The screen mode option is not kept in the saved files, so the game starts windowed. | Where the original keeps it was not traced. | [runtime.md](runtime.md#escape) |
+| Wheel down while a message is still being shown only shows the rest of the text; the next notch goes on. | Taken from play. The wheel handler was not traced to the reveal check. | [runtime.md](runtime.md#skip-and-the-mouse), `crates/bsxx-runtime/src/session/skip.rs` |
+
 ## Saves
 
 | What | Why it is open | Where |

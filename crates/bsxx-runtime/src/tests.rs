@@ -2526,6 +2526,18 @@ fn click_during_the_reveal_shows_the_rest_and_keeps_waiting() {
 }
 
 #[test]
+fn wheel_down_during_the_reveal_shows_the_rest_then_goes_on() {
+    let mut s = window_session("abcd");
+    s.advance(60).unwrap();
+    assert!(s.ui_revealing());
+    s.input(crate::screens::Input::Wheel(-1));
+    assert_eq!(s.wait, Wait::Message);
+    assert!(!s.ui_revealing());
+    s.input(crate::screens::Input::Wheel(-1));
+    assert_eq!(s.wait, Wait::None);
+}
+
+#[test]
 fn skip_shows_text_at_once() {
     let mut s = window_session("abcd");
     s.options.skip_unread = true;
@@ -3122,6 +3134,29 @@ mod screens_tests {
         s.input(Input::Key(KeyCode::Escape));
         s.input(Input::Key(KeyCode::Enter));
         assert!(s.has_quit());
+    }
+
+    #[test]
+    fn a_close_request_asks_first_and_quits_only_on_yes() {
+        let mut s = marks();
+        s.close_requested();
+        assert_eq!(s.screen_names(), ["confirm"]);
+        assert!(!s.has_quit());
+        s.input(Input::Key(KeyCode::Escape));
+        assert!(s.screen_names().is_empty());
+        s.close_requested();
+        s.input(Input::Key(KeyCode::Enter));
+        assert!(s.has_quit());
+    }
+
+    #[test]
+    fn the_screen_mode_option_is_visible_to_the_host() {
+        let mut s = marks();
+        assert!(!s.fullscreen());
+        s.options.full_screen = true;
+        assert!(s.fullscreen());
+        s.set_fullscreen(false);
+        assert!(!s.options.full_screen);
     }
 
     #[test]
