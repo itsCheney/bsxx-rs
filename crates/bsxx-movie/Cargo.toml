@@ -1,0 +1,12 @@
+[package]
+name = "bsxx-movie"
+description = "Safe wrapper over pl_mpeg: MPEG-1 video and MP2 audio from memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[build-dependencies]
+cc = "1"

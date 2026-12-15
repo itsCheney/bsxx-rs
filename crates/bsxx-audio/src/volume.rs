@@ -50,6 +50,8 @@ pub struct Volumes {
     pub bgs: f32,
     pub voice: f32,
     pub bgv: f32,
+    /// The movie volume (the factor of the config screen's movie slider).
+    pub movie: f32,
     pub speaker_voice: Vec<f32>,
     pub speaker_bgv: Vec<f32>,
 }
@@ -64,6 +66,7 @@ impl Default for Volumes {
             bgs: 1.0,
             voice: 1.0,
             bgv: 1.0,
+            movie: 1.0,
             speaker_voice: Vec::new(),
             speaker_bgv: Vec::new(),
         }
@@ -95,6 +98,7 @@ impl Volumes {
             Group::Bgs => unit(self.bgs),
             Group::Voice => unit(self.voice) * per(&self.speaker_voice),
             Group::Bgv => unit(self.bgv) * per(&self.speaker_bgv),
+            Group::Movie => unit(self.movie),
         }
     }
 }

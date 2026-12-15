@@ -12,6 +12,12 @@ bsxx-format = { path = "../bsxx-format" }
 bsxx-vm = { path = "../bsxx-vm" }
 bsxx-trace = { path = "../bsxx-trace" }
 bsxx-audio = { path = "../bsxx-audio" }
+bsxx-movie = { path = "../bsxx-movie", optional = true }
 png = "0.17"
 ab_glyph = "0.2.33"
 encoding_rs = "0.8.35"
+
+[features]
+default = ["movie"]
+# Plays the games' MPEG-1 movies (builds a C library with the `cc` crate).
+movie = ["dep:bsxx-movie"]

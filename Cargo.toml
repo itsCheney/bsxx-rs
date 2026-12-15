@@ -4,6 +4,7 @@ members = [
     "crates/bsxx-format",
     "crates/bsxx-vm",
     "crates/bsxx-audio",
+    "crates/bsxx-movie",
     "crates/bsxx-trace",
     "crates/bsxx-runtime",
     "crates/bsxx-tool",

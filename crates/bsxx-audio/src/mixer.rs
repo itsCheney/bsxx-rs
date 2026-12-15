@@ -26,6 +26,8 @@ pub enum Group {
     Voice,
     /// Looping background voices.
     Bgv,
+    /// The sound of a movie.
+    Movie,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

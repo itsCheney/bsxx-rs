@@ -1,6 +1,34 @@
 # Third-party references
 
-No third-party code is included. These were read for file layouts:
+One third-party library is included (below). These were read for file layouts:
 
 - [GARbro](https://github.com/morkt/GARbro) by morkt (MIT): `ArcFormats/Bishop/ArcBSA.cs`, `ArcBSC.cs` and `ImageBSG.cs` for the `BSAr` archive, `BSS-Composition` and `BSS-Graphics` layouts and their two compressions.
 - [BSXScript_Tool](https://github.com/crskycode/BSXScript_Tool) by crskycode: the `BSXScript 3.x` header fields of the name and message tables, and the instruction lengths of `BSXScript 3.0`. Only facts about the format were taken.
+
+## Included
+
+- [PL_MPEG](https://github.com/phoboslab/pl_mpeg) by Dominic Szablewski (MIT): `crates/bsxx-movie/vendor/pl_mpeg.h`, unchanged. It decodes the MPEG-1 video and MP2 audio of the games' movies.
+
+```
+MIT License
+
+Copyright (c) Dominic Szablewski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

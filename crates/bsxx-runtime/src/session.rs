@@ -411,6 +411,9 @@ pub struct Session {
     /// The camera positions of `[main window] camera pos db` by picture
     /// name; the view's look-at mode reads it (empty without the key).
     camera_db: BTreeMap<String, (i32, i32)>,
+    /// The movie that plays, and what opens one (see `session/gaps.rs`).
+    pub(crate) movie: Option<crate::movie::Playing>,
+    pub(crate) movie_loader: Option<crate::movie::MovieLoader>,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -512,6 +515,8 @@ impl Session {
             ui_hidden: false,
             chart: None,
             camera_db: BTreeMap::new(),
+            movie: None,
+            movie_loader: crate::movie::default_loader(),
             config,
         };
         s.chart = s.load_chart();
@@ -780,6 +785,9 @@ impl Session {
     /// drawn over it. A flash replaces everything with its colour during
     /// the "on" halves.
     pub fn snapshot(&self) -> Canvas {
+        if let Some(c) = self.movie_canvas() {
+            return c;
+        }
         if let Some(f) = &self.flash {
             if (self.now_ms.saturating_sub(f.start_ms)) % 100 < 50 {
                 let mut c = Canvas::new(self.config.width, self.config.height);
@@ -2091,6 +2099,7 @@ impl Session {
         self.wait = Wait::None;
         self.auto_deadline = None;
         self.ui_hidden = false;
+        self.movie_stop();
     }
 
     /// A click: ends a message wait or a plain click wait, or shows the rest
@@ -2275,6 +2284,7 @@ impl Session {
         }
         self.now_ms += self.config.frame_ms.max(1) as u64;
         self.sound_sync();
+        self.movie_step();
         if self.screen_open() {
             // The scene and the script stand still under a screen.
             if let Some(step) = self.with_top(|sc, ctx| sc.frame(ctx)) {

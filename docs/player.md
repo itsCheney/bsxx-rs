@@ -33,7 +33,7 @@ The game advances by the real time between frames (about 60 a second); one step 
 | Esc | ask to quit; also ends a movie |
 | Alt+Enter, F11 | full screen |
 
-A movie is not decoded. The runtime holds the script for the time it sets, and a click or a key ends it.
+Movies (`movie/op.mpg`, `movie/staffroll.mpg`, MPEG-1 with MP2 audio) are decoded and played when the script calls them. The picture is fitted into the game screen and the sound is mixed with the rest. A click or a key (Esc included) ends the movie. The decoder is [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (see `THIRD_PARTY.md`); a build without the `movie` feature of `bsxx-runtime` skips movies.
 
 ## Saves
 
@@ -69,6 +69,6 @@ The GitHub workflow in `.github/workflows/release.yml` builds the player and the
 
 ## Not done
 
-- No movie decoder.
+- Movies are decoded on the main thread; a slow machine may stutter.
 - No file dialog; the game is given on the command line.
 - The sound queue is not tuned for latency (up to a second is held).

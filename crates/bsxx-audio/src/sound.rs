@@ -410,6 +410,21 @@ impl Sound {
         }
     }
 
+    /// Starts the sound of a movie (one track; a running one is cut). The
+    /// source should already be at the mixer's rate.
+    pub fn movie_play(&mut self, src: Box<dyn crate::decode::Source>) {
+        self.movie_stop();
+        let base = self.volumes.factor(Group::Movie, None, false);
+        self.mixer
+            .play_source(Group::Movie, "movie", None, src, 0, base, 0);
+        self.note("movie_play".to_string());
+    }
+
+    /// Stops the sound of a movie.
+    pub fn movie_stop(&mut self) {
+        self.mixer.stop_group(Group::Movie);
+    }
+
     /// Lets `ms` milliseconds pass, dropping the audio. For headless runs.
     pub fn advance_ms(&mut self, ms: u32) {
         let mut frames = u64::from(self.mixer.rate()) * u64::from(ms) / 1000;

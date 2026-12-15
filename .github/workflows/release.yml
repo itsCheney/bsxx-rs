@@ -27,7 +27,7 @@ jobs:
             target: aarch64-apple-darwin
             exe: ""
             archive: tar.gz
-          - os: macos-13
+          - os: macos-latest
             target: x86_64-apple-darwin
             exe: ""
             archive: tar.gz
@@ -63,7 +63,7 @@ jobs:
 
           mkdir -p "dist/${NAME}/docs"
           cp "${OUT}/bsxx-player${EXE}" "${OUT}/bsxx-tool${EXE}" "dist/${NAME}/"
-          cp README.md README.zh-CN.md LICENSE "dist/${NAME}/"
+          cp README.md README.zh-CN.md LICENSE THIRD_PARTY.md "dist/${NAME}/"
           cp docs/player.md "dist/${NAME}/docs/"
 
           cd dist

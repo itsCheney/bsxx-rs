@@ -198,6 +198,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsxx-movie"
+version = "0.1.0"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "bsxx-player"
 version = "0.1.0"
 dependencies = [
@@ -219,6 +226,7 @@ dependencies = [
  "ab_glyph",
  "bsxx-audio",
  "bsxx-format",
+ "bsxx-movie",
  "bsxx-trace",
  "bsxx-vm",
  "encoding_rs",

@@ -1341,8 +1341,8 @@ fn snap(a: &[&str]) -> Res {
 }
 
 /// One step of `snap --then`: a key (`f6`, `f7`, `tab`), `right` (the right
-/// button), `click` (a click for the script), `open:NAME`, `move:X,Y` or
-/// `click:X,Y`.
+/// button), `click` (a click for the script), `open:NAME`, `movie:NAME`
+/// (`op` or `staffroll`, as the script command), `move:X,Y` or `click:X,Y`.
 fn snap_step(s: &mut bsxx_runtime::session::Session, step: &str) -> Res {
     use bsxx_runtime::screens::{Input, KeyCode};
     let point = |v: &str| -> Result<(i32, i32), Box<dyn std::error::Error>> {
@@ -1367,6 +1367,7 @@ fn snap_step(s: &mut bsxx_runtime::session::Session, step: &str) -> Res {
                 return Err(format!("no screen named {name}").into());
             }
         }
+        Some(("movie", name)) => s.play_movie(name),
         Some(("move", p)) => {
             let (x, y) = point(p)?;
             s.input(Input::Move(x, y));

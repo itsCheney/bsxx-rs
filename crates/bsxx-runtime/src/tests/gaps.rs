@@ -351,3 +351,116 @@ fn a_layer_action_is_instant_by_action_level_skip_and_switch() {
     s.commit(0, 0, None);
     assert_eq!(s.action_level, 0);
 }
+
+/// A movie of `len` ms whose frame is a flat colour that changes every
+/// 100 ms, with a constant tone for sound.
+struct FakeMovie {
+    len: u64,
+    at: u64,
+    frame: Vec<u8>,
+}
+
+struct Tone(u32);
+
+impl bsxx_audio::decode::Source for Tone {
+    fn channels(&self) -> usize {
+        2
+    }
+    fn rate(&self) -> u32 {
+        self.0
+    }
+    fn next_block(&mut self) -> bsxx_audio::Result<Option<Vec<i16>>> {
+        Ok(Some(vec![8000; 2 * 480]))
+    }
+    fn restart(&mut self) -> bsxx_audio::Result<()> {
+        Ok(())
+    }
+}
+
+impl crate::movie::MovieDecoder for FakeMovie {
+    fn size(&self) -> (u32, u32) {
+        (4, 2)
+    }
+    fn duration_ms(&self) -> u64 {
+        self.len
+    }
+    fn advance_to_ms(&mut self, ms: u64) -> bool {
+        let old = self.at;
+        self.at = ms / 100;
+        let v = (self.at as u8).wrapping_mul(10).wrapping_add(10);
+        for px in self.frame.chunks_exact_mut(4) {
+            px.copy_from_slice(&[v, 0, 0, 255]);
+        }
+        old != self.at || ms == 0
+    }
+    fn rgba(&self) -> Option<&[u8]> {
+        Some(&self.frame)
+    }
+    fn ended(&self) -> bool {
+        false
+    }
+    fn audio(&mut self, rate: u32) -> Option<Box<dyn bsxx_audio::decode::Source>> {
+        Some(Box::new(Tone(rate)))
+    }
+}
+
+fn movie_session(len: u64) -> Session {
+    let mut a = Asm::new();
+    a.engine(0x37, &[S("op")]);
+    a.message("after");
+    a.quit();
+    let mut s = session(&a, MemAssets::new());
+    s.movie_loader = Some(Box::new(move |_, path| {
+        assert_eq!(path, "movie/op.mpg");
+        Some(Box::new(FakeMovie {
+            len,
+            at: u64::MAX,
+            frame: vec![0; 4 * 2 * 4],
+        }))
+    }));
+    s
+}
+
+#[test]
+fn a_movie_shows_its_frames_and_ends_with_its_length() {
+    let mut s = movie_session(1000);
+    assert_eq!(s.run_until_blocked(300).unwrap(), Stop::Time);
+    assert!(matches!(s.wait, Wait::Movie(_)));
+    let c = s.snapshot();
+    // Fitted into the game size: the colour of the frame at 300 ms.
+    let px = &c.rgba[(c.rgba.len() / 2) & !3..][..4];
+    let start = s.movie.as_ref().unwrap().start_ms;
+    let v = ((s.now_ms - start) / 100) as u8 * 10 + 10;
+    assert_eq!(px, [v, 0, 0, 255]);
+    let first = c.rgba.clone();
+    s.advance(200).unwrap();
+    assert_ne!(s.snapshot().rgba, first);
+    assert_eq!(s.run_until_blocked(2000).unwrap(), Stop::Message);
+    assert!(s.movie.is_none());
+}
+
+#[test]
+fn a_click_ends_a_playing_movie_and_the_scene_returns() {
+    let mut s = movie_session(60_000);
+    assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Time);
+    assert!(s.movie.is_some());
+    assert!(s.click());
+    assert!(s.movie.is_none());
+    assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+}
+
+#[test]
+fn movie_sound_goes_into_the_mix_and_stops_with_it() {
+    let mut s = movie_session(500);
+    let files = bsxx_audio::MemoryFiles::new();
+    s.set_sound(bsxx_audio::Sound::new(Box::new(files), 48_000));
+    s.capture_audio(true);
+    assert_eq!(s.run_until_blocked(2000).unwrap(), Stop::Message);
+    s.advance(100).unwrap();
+    let pcm = s.take_audio();
+    let loud = |from: usize, to: usize| pcm[from..to].iter().any(|&v| v != 0);
+    let rate = 48_000usize;
+    assert!(loud(2 * rate / 10, 2 * rate / 5), "silent during the movie");
+    assert!(pcm[pcm.len() - 2 * 1000..].iter().all(|&v| v == 0));
+    assert!(s.sound().unwrap().tracks().is_empty());
+}

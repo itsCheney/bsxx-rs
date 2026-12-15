@@ -122,7 +122,7 @@ impl Session {
             return true;
         }
         if lower == "op" || lower == "staffroll" {
-            self.movie(&lower);
+            self.play_movie(&lower);
             return true;
         }
         if lower.starts_with("actiontype") {
@@ -163,18 +163,84 @@ impl Session {
         }
     }
 
-    /// A movie has no player here: the script waits for `Options::movie_ms`
-    /// (0: no wait) and the event is logged. Skipping plays no movie, and
-    /// a click or a key stops it (Read).
-    fn movie(&mut self, name: &str) {
+    /// `op` and `staffroll` play the movie `movie/<name>.mpg` of the game
+    /// folder (the files are MPEG-1; see docs/runtime.md). While it plays the
+    /// screen shows its frames and its sound goes to the mixer; the wait
+    /// ends with the movie or on a click or a key (Read). Without the file
+    /// (or without a decoder) the script waits for `Options::movie_ms`
+    /// (0: no wait). Either way the event is logged. Skipping plays none.
+    pub fn play_movie(&mut self, name: &str) {
         if self.skip {
             return;
         }
         self.events.push(Event::System(format!("movie {name}")));
+        if let Some(mut load) = self.movie_loader.take() {
+            let dec = load(self.assets.as_mut(), &format!("movie/{name}.mpg"));
+            self.movie_loader = Some(load);
+            if let Some(dec) = dec {
+                self.movie_start(dec);
+                return;
+            }
+        }
         let ms = self.options.movie_ms;
         if ms > 0 {
             self.wait = Wait::Movie(self.now_ms + ms);
         }
+    }
+
+    fn movie_start(&mut self, mut dec: Box<dyn crate::movie::MovieDecoder>) {
+        let size = (self.config.width, self.config.height);
+        let len = dec.duration_ms();
+        if let Some(side) = &mut self.sound {
+            let rate = side.sound.mixer().rate();
+            if let Some(src) = dec.audio(rate) {
+                side.sound.movie_play(src);
+            }
+        }
+        let mut p = crate::movie::Playing::new(dec, self.now_ms, size);
+        p.step(self.now_ms);
+        self.movie = Some(p);
+        // Guess: an unknown length (0) ends the movie at once.
+        self.wait = Wait::Movie(self.now_ms + len);
+    }
+
+    /// Decodes up to the clock; ends the wait when the stream has run out.
+    /// A movie whose wait was ended some other way (a load, a reset) goes.
+    pub(super) fn movie_step(&mut self) {
+        if self.movie.is_none() {
+            return;
+        }
+        if !matches!(self.wait, Wait::Movie(_)) {
+            self.movie_stop();
+            return;
+        }
+        let now = self.now_ms;
+        let ended = self.movie.as_mut().is_some_and(|m| {
+            m.step(now);
+            m.dec.ended()
+        });
+        if ended {
+            self.end_wait();
+        }
+    }
+
+    pub(super) fn movie_stop(&mut self) {
+        if self.movie.take().is_some() {
+            if let Some(side) = &mut self.sound {
+                side.sound.movie_stop();
+            }
+        }
+    }
+
+    /// The picture while a movie plays. Guess: the movie covers the whole
+    /// screen, windows and all, and is fitted to the game size with its
+    /// shape kept.
+    pub(super) fn movie_canvas(&self) -> Option<Canvas> {
+        let m = self.movie.as_ref()?;
+        if !matches!(self.wait, Wait::Movie(_)) {
+            return None;
+        }
+        Some(m.screen.clone())
     }
 
     /// Writes into a script variable by its name (`#x` or `@x`, the sign
