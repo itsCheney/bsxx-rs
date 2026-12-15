@@ -32,6 +32,15 @@ divergence 1 at compared call 1 / 1:
 
 `--only` and `--skip` take call names (`commit`) or kinds (`message`); `--from` starts each trace at its first match, with an optional first argument (`message:120`); `--ignore` leaves fields out (`tick`, `script`, `pc`, `args`, `result`); `--show` and `--max` set how many calls of a divergence and how many divergences are listed. A block of up to 8 calls repeated right after itself counts once (`--no-squash` keeps them), since wait loops run as often as the wait takes. `--leftovers` lets an expected call match when its arguments end with the actual call's, for values a handler leaves on the original's stack.
 
+## Checks so far
+
+| Game | Run | Result |
+| --- | --- | --- |
+| 侵蝕 | Title, new game, three map picks, to the first night (`snap --title 1 --until map --click 660,380 --pick 80,480 --pick 270,200 --clicks 1500`) | All 696 calls of the original agree (`--from label:35 --ignore pc,tick`). |
+| 放課後3 | Title, new game, to the first map (`snap --title 1 --until map`) | All 143 calls agree with `--ignore pc,tick --skip lua`. |
+
+The 2014 to 2020 programs do nothing for opcode 0x41 and their probe spec reads no argument for it, while the runtime's trace carries the Lua text; use `--skip lua` for those builds. 放課後3's program needs a `bsxx.ini` in the folder its registry `DataPath` names (see [builds/engine-2014-20.md](builds/engine-2014-20.md)); the disc has none, the game's launcher writes it.
+
 ## The file
 
 One JSON document with one call per line:

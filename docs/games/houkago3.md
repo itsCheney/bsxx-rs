@@ -19,6 +19,10 @@
 
 The engine is not packed, so it can be read for the VM work.
 
+## Trace
+
+The original program, run under Wine from the title through a new game to the first map, agrees call for call with the runtime (143 calls; see [trace.md](../trace.md#checks-so-far)).
+
 ## Not yet
 
 Everything that runs: the VM, engine calls, screens. The `.link`, `_layout` and `.db` files and `bsxx.cfg`.
