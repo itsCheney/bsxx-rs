@@ -103,8 +103,10 @@ impl Section {
     }
 
     /// An integer value; sums and products (`182+68*9`), parentheses and
-    /// `0x` numbers are evaluated. `None` when the key is missing or the
-    /// value is not such an expression (a float value is not an integer).
+    /// `0x` numbers are evaluated. The engine's integer reader stops at the
+    /// first thing it cannot take and keeps what it has read (Read), so
+    /// `16.5` is 16. `None` when the key is missing or no integer starts the
+    /// value.
     pub fn int(&self, key: &str) -> Option<i64> {
         int_of(self.get(key)?)
     }
@@ -134,10 +136,17 @@ impl Section {
 }
 
 fn int_of(v: &str) -> Option<i64> {
-    match expr::eval(v)? {
-        Num::Int(i) => Some(i),
-        Num::Float(_) => None,
+    if let Some(Num::Int(i)) = expr::eval(v) {
+        return Some(i);
     }
+    // The longest start of the value that is an integer expression.
+    let ends: Vec<usize> = v.char_indices().map(|(i, _)| i).skip(1).collect();
+    ends.into_iter()
+        .rev()
+        .find_map(|e| match expr::eval(&v[..e]) {
+            Some(Num::Int(i)) => Some(i),
+            _ => None,
+        })
 }
 
 #[cfg(test)]
@@ -154,6 +163,9 @@ mod tests {
         assert_eq!(c.get("main window", "width"), Some("1024"));
         let m = c.section("main window").unwrap();
         assert_eq!(m.int("width"), Some(1024));
+        assert_eq!(int_of("16.5"), Some(16));
+        assert_eq!(int_of("2+3.5"), Some(5));
+        assert_eq!(int_of(".5"), None);
         assert_eq!(m.float("thumbnail ratio"), Some(0.125));
         assert_eq!(m.int("thumbnail ratio"), None);
         assert_eq!(m.entries().len(), 2);
