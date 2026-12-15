@@ -19,6 +19,5 @@ bsxx-vm = { path = "../bsxx-vm" }
 bsxx-runtime = { path = "../bsxx-runtime" }
 ab_glyph = "0.2.33"
 cpal = { version = "0.15", optional = true }
-dirs = "6"
 softbuffer = "0.4"
 winit = "0.30"

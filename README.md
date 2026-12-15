@@ -1,5 +1,5 @@
 > [!WARNING]
-> Early work. The games run headless: pictures, sound, windows, screens and original save files work, but there is no desktop player yet.
+> Early work. The games run headless: pictures, sound, windows, screens and original save files work. There is a desktop player too (`bsxx-player`, see [docs/player.md](docs/player.md)), still early.
 
 # bsxx-rs
 

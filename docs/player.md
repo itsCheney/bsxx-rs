@@ -37,15 +37,7 @@ Movies (`movie/op.mpg`, `movie/staffroll.mpg`, MPEG-1 with MP2 audio) are decode
 
 ## Saves
 
-Saves go to the user data folder, never into the game folder:
-
-| System | Folder |
-| --- | --- |
-| Linux | `~/.local/share/bsxx-rs/<game>/save` |
-| macOS | `~/Library/Application Support/bsxx-rs/<game>/save` |
-| Windows | `%APPDATA%\bsxx-rs\<game>\save` |
-
-`<game>` is the name of the game folder (or of the image without `.iso`). The folder is created at start. It holds the original save files (`common.dat`, `no001` and so on; see [saves.md](saves.md)). `common.dat` is read at start. The path is printed at start.
+Saves go to the `save` folder inside the game folder. For a disc image (`.iso`) the `save` folder is made next to the image. The folder is created at start. It holds the original save files (`common.dat`, `no001` and so on; see [saves.md](saves.md)), so saves of the original engine and the player can be swapped. `common.dat` is read at start, and the path is printed at start. If the folder can't be created (a read-only folder), saves are off and the player says so.
 
 ## Font
 

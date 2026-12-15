@@ -1,4 +1,4 @@
-//! Where saves go: a per-user data folder, never the game folder.
+//! Where saves go: the game's own `save` folder, never a user data folder.
 
 use std::path::{Path, PathBuf};
 
@@ -31,16 +31,22 @@ pub fn game_name(path: &Path) -> String {
     }
 }
 
-/// `<data dir>/bsxx-rs/<game>/save` under `base`.
-pub fn save_dir_in(base: &Path, game: &str) -> PathBuf {
-    base.join("bsxx-rs").join(game).join("save")
+/// The folder the game lives in: the path itself when it is a directory,
+/// otherwise the folder holding it (an image or a file inside the game).
+pub fn game_folder(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        return path.to_path_buf();
+    }
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
 }
 
-/// The save folder of a game, created. `None` when the system has no data
-/// folder or it cannot be made.
+/// The `save` folder of a game, created. Error when it cannot be made (for
+/// example a read-only folder).
 pub fn save_dir(game_path: &Path) -> Result<PathBuf, String> {
-    let base = dirs::data_dir().ok_or("no user data folder on this system")?;
-    let dir = save_dir_in(&base, &game_name(game_path));
+    let dir = game_folder(game_path).join("save");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -51,9 +57,15 @@ mod tests {
 
     #[test]
     fn layout_and_names() {
+        let dir = std::env::temp_dir().join(format!("bsxx-saves-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(save_dir(&dir).unwrap(), dir.join("save"));
+        assert!(dir.join("save").is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+
         assert_eq!(
-            save_dir_in(Path::new("/d"), "g"),
-            Path::new("/d/bsxx-rs/g/save")
+            game_folder(Path::new("/no/such/a.iso")).join("save"),
+            Path::new("/no/such/save")
         );
         assert_eq!(game_name(Path::new("/no/such/a:b.iso")), "a_b");
         assert_eq!(game_name(Path::new("/")), "game");
