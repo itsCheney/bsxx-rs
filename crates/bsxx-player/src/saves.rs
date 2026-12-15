@@ -43,10 +43,20 @@ pub fn game_folder(path: &Path) -> PathBuf {
     }
 }
 
-/// The `save` folder of a game, created. Error when it cannot be made (for
-/// example a read-only folder).
-pub fn save_dir(game_path: &Path) -> Result<PathBuf, String> {
-    let dir = game_folder(game_path).join("save");
+/// The `save` folder of a game, created when missing. `data_dir` is the
+/// folder that holds `bsxx.dat` when the game is on disk (it may be a
+/// subfolder of the folder the user gave, such as `Files`); an image has
+/// none and its saves go next to it. An existing `save` folder is reused
+/// whatever its letter case. Error when it cannot be made (for example a
+/// read-only folder).
+pub fn save_dir(game_path: &Path, data_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let base = data_dir.map_or_else(|| game_folder(game_path), Path::to_path_buf);
+    let existing = std::fs::read_dir(&base).ok().and_then(|rd| {
+        rd.flatten().find(|e| {
+            e.file_name().to_string_lossy().eq_ignore_ascii_case("save") && e.path().is_dir()
+        })
+    });
+    let dir = existing.map_or_else(|| base.join("save"), |e| e.path());
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -59,8 +69,16 @@ mod tests {
     fn layout_and_names() {
         let dir = std::env::temp_dir().join(format!("bsxx-saves-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(save_dir(&dir).unwrap(), dir.join("save"));
+        assert_eq!(save_dir(&dir, None).unwrap(), dir.join("save"));
         assert!(dir.join("save").is_dir());
+        // The data folder wins over the folder given, and a save folder
+        // that exists is reused.
+        let files = dir.join("Files");
+        std::fs::create_dir_all(files.join("Save")).unwrap();
+        assert_eq!(save_dir(&dir, Some(&files)).unwrap(), files.join("Save"));
+        let bare = dir.join("Bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(save_dir(&dir, Some(&bare)).unwrap(), bare.join("save"));
         std::fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(

@@ -70,7 +70,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 23 | u32 + bytes | One byte per `cg.dat` entry, first byte of each entry = seen |
 | 24 | u32 + bytes | One byte per `scene.dat` entry, same idea |
 | 25 | u32 + bytes | Lua table text from the game's `StoreCommonData`; 2022 engine only. `{}` in the files |
-| 26 | f32 | Movie volume factor |
+| 26 | f32 | Movie volume factor (kept, not applied) |
 | 27 | 2 x f32 | BGM volume, attenuated BGM volume |
 | 28 | 2 x f32 | SE volume, BGS volume |
 | 29 | 2 x f32 | Voice volume, BGV volume |
@@ -82,6 +82,8 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 35 | u32 N, then bytes | Flag table: the scene chart of 館. N is the number of blocks of the chart (0 in the files of games without one). Then per page one byte per block and one per line, holding the seen bit (Read in the engine; the crate keeps the bytes raw) |
 
 The file ends after item 35.
+
+The volume items (27 to 29) are copied to and from the voice manager's fields as plain floats by the writer and reader (Read, in all builds that have them); the files hold the `[default volume]` values until the player changes them, so the scale is the config screen's 0 to 1. The runtime applies the six of them to its options when `common.dat` is loaded and writes them back when it saves; an unchanged file round trips byte for byte. There is no master volume item. See [open guesses](guesses.md).
 
 Item 15 and 31 and 33 have game-data lengths (the number of `type%d pos0` keys in the select window config, the `ch%d default volume` keys, the registered windows). `CommonLayout::guess` tries 0 to 16, 0 to 32 and 0 to 8, with the two optional blocks off, a zero flag table and printable ASCII voice keys, and takes the one layout that ends exactly at the end of the file. It finds `2, 5, 3` for the three files. If several layouts fit, it takes the one with the fewest windows when that is unique, otherwise it fails.
 

@@ -688,6 +688,15 @@ impl Session {
             .map(|l| l.iter().map(|i| [i.page, i.index, i.extra]).collect())
             .collect();
         mem.playlist_ready = false;
+        // Read: the file keeps the group volumes as plain factors, the
+        // same ones the config screen sets (the master is not in it).
+        let o = &mut self.options;
+        o.bgm_volume = common.bgm_volume;
+        o.attenuated_bgm = common.bgm_attenuated_volume;
+        o.se_volume = common.se_volume;
+        o.bgs_volume = common.bgs_volume;
+        o.voice_volume = common.voice_volume;
+        o.bgv_volume = common.bgv_volume;
         self.saves.common = Some(common.clone());
         Ok(())
     }
@@ -760,6 +769,13 @@ impl Session {
             }
         }
         self.options.dress.store(&mut c.costume_seen, |x| x.seen);
+        let o = &self.options;
+        c.bgm_volume = o.bgm_volume;
+        c.bgm_attenuated_volume = o.attenuated_bgm;
+        c.se_volume = o.se_volume;
+        c.bgs_volume = o.bgs_volume;
+        c.voice_volume = o.voice_volume;
+        c.bgv_volume = o.bgv_volume;
         if let Some(chart) = &self.chart {
             let (count, rest) = chart.seen_table();
             c.flag_table = FlagTable { count, rest };

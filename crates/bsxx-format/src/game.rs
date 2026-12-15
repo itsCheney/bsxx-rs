@@ -128,6 +128,16 @@ impl GameFiles {
         })
     }
 
+    /// The folder holding the game files when they are on disk (the folder
+    /// found below the one given, if the game sits in a subfolder); `None`
+    /// for an image.
+    pub fn root_dir(&self) -> Option<&Path> {
+        match &self.backend {
+            Backend::Dir(d) => Some(d),
+            Backend::Iso { .. } => None,
+        }
+    }
+
     /// Text for messages, such as `kss.iso:/` or `kss.iso:/GAME`.
     pub fn describe(&self) -> String {
         self.label.clone()

@@ -2981,6 +2981,30 @@ mod saves {
     }
 
     #[test]
+    fn common_volumes_are_applied_and_written_back() {
+        let a = script();
+        let mut s = running(&a);
+        let mut c = s.save_common();
+        c.bgm_volume = 0.25;
+        c.bgm_attenuated_volume = 0.4;
+        c.se_volume = 0.75;
+        c.bgs_volume = 0.6;
+        c.voice_volume = 0.9;
+        c.bgv_volume = 0.1;
+        let bytes = c.write();
+        s.load_common(&c).unwrap();
+        assert_eq!(s.options.bgm_volume, 0.25);
+        assert_eq!(s.options.attenuated_bgm, 0.4);
+        assert_eq!(s.options.se_volume, 0.75);
+        assert_eq!(s.options.bgs_volume, 0.6);
+        assert_eq!(s.options.voice_volume, 0.9);
+        assert_eq!(s.options.bgv_volume, 0.1);
+        assert_eq!(s.save_common().write(), bytes);
+        s.options.se_volume = 0.2;
+        assert_eq!(s.save_common().se_volume, 0.2);
+    }
+
+    #[test]
     fn the_playlist_goes_into_the_museum_lists_and_back() {
         let a = script();
         let mut s = running(&a);

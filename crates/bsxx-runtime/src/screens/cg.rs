@@ -29,6 +29,25 @@ pub struct Placed<T> {
     pub y: i32,
 }
 
+/// Draws the `base` picture of a museum page. When it is a set of slot
+/// frames (every part is about one cell big, part `n` belonging to slot
+/// `n`), only the frames of the slots that have an entry are drawn, so no
+/// empty frame follows the last entry. Any other base is drawn whole.
+pub fn draw_base(canvas: &mut Canvas, base: &Picture, entries: usize) {
+    let frames = base.parts.len() > 1
+        && base
+            .parts
+            .iter()
+            .all(|p| p.width <= THUMB.0 + 16 && p.height <= THUMB.1 + 16);
+    if !frames {
+        blit(canvas, base, 0, 0, 255);
+        return;
+    }
+    for part in base.parts.iter().take(entries) {
+        blit_part(canvas, part, part.x, part.y, 255);
+    }
+}
+
 /// The seen flags: the saved bytes with the names marked since turned on.
 pub fn merged_seen(dat: &CgDat, saved: &[u8], marked: &[String]) -> Vec<u8> {
     let mut seen = saved.to_vec();
@@ -256,7 +275,7 @@ impl Gallery {
             blit(canvas, p, 0, 0, 255);
         }
         if let Some(p) = &self.base {
-            blit(canvas, p, 0, 0, 255);
+            draw_base(canvas, p, self.slots());
         }
         for (i, t) in self.tabs.iter().enumerate().take(self.page_count()) {
             let frame = if i == self.page {
@@ -721,6 +740,34 @@ mod tests {
             ],
             names: ["a", "b", "c", "d", "e"].map(String::from).to_vec(),
         }
+    }
+
+    #[test]
+    fn slot_frames_stop_after_the_last_entry() {
+        let frame = |x: i32| {
+            let mut p = Picture::solid(128, 96, [200, 0, 0, 255]);
+            p.parts[0].x = x;
+            p.parts[0].y = 0;
+            p.parts[0].width = 128;
+            p.parts[0].height = 96;
+            p.parts.remove(0)
+        };
+        let base = Picture {
+            width: 400,
+            height: 100,
+            parts: vec![frame(0), frame(130), frame(260)],
+        };
+        let mut c = Canvas::new(400, 100);
+        draw_base(&mut c, &base, 2);
+        let px = |c: &Canvas, x: usize| c.rgba[(10 * 400 + x) * 4 + 3];
+        assert!(px(&c, 10) > 200);
+        assert!(px(&c, 140) > 200);
+        assert_eq!(px(&c, 270), 0);
+        // A base that is one big picture is drawn whole.
+        let whole = Picture::solid(400, 100, [1, 2, 3, 255]);
+        let mut c = Canvas::new(400, 100);
+        draw_base(&mut c, &whole, 0);
+        assert!(px(&c, 270) > 200);
     }
 
     #[test]

@@ -11,7 +11,7 @@
 //! [`ScreenResult::Replay`]).
 
 use super::button::Strip;
-use super::cg::{inside, picture_name, strip_entry, Placed, PAGE_ICONS, SLOTS, THUMB};
+use super::cg::{draw_base, inside, picture_name, strip_entry, Placed, PAGE_ICONS, SLOTS, THUMB};
 use super::draw::{draw_number, fill, scale_box};
 use super::museum::Room;
 use super::{DrawCtx, ScreenCtx, ScreenResult};
@@ -476,7 +476,8 @@ impl Room for SceneGallery {
             blit(canvas, p, 0, 0, 255);
         }
         if let Some(p) = &self.base {
-            blit(canvas, p, 0, 0, 255);
+            let entries = self.page(mem.scene_page).len().min(SLOTS);
+            draw_base(canvas, p, entries);
         }
         for (i, t) in self.tabs.iter().enumerate().take(self.page_count()) {
             let frame = if i == mem.scene_page {

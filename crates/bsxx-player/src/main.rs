@@ -67,6 +67,7 @@ fn run(a: &[String]) -> Result<(), String> {
             args.path.display()
         ));
     }
+    let data_dir = files.root_dir().map(Path::to_path_buf);
     let dat = files
         .read("bsxx.dat")
         .map_err(|e| format!("{}: no bsxx.dat ({e})", args.path.display()))?;
@@ -140,7 +141,19 @@ fn run(a: &[String]) -> Result<(), String> {
         None
     };
 
-    match saves::save_dir(&args.path) {
+    // The owner's choice, not the original's: without a saved setting the
+    // master starts at 30% and every other volume at 50%.
+    {
+        let o = &mut session.options;
+        o.master_volume = 0.3;
+        o.bgm_volume = 0.5;
+        o.attenuated_bgm = 0.5;
+        o.se_volume = 0.5;
+        o.bgs_volume = 0.5;
+        o.voice_volume = 0.5;
+        o.bgv_volume = 0.5;
+    }
+    match saves::save_dir(&args.path, data_dir.as_deref()) {
         Ok(dir) => {
             if let Ok(data) = std::fs::read(dir.join("common.dat")) {
                 let loaded = save::CommonLayout::guess(&data)
