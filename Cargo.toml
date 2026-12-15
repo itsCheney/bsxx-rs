@@ -7,6 +7,7 @@ members = [
     "crates/bsxx-trace",
     "crates/bsxx-runtime",
     "crates/bsxx-tool",
+    "crates/bsxx-player",
 ]
 
 [workspace.package]

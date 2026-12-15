@@ -1,0 +1,24 @@
+[package]
+name = "bsxx-player"
+description = "Desktop player for BISHOP's BSXX games"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+default = ["audio"]
+# Live sound output through the system's audio device.
+audio = ["dep:cpal"]
+
+[dependencies]
+bsxx-audio = { path = "../bsxx-audio" }
+bsxx-format = { path = "../bsxx-format" }
+bsxx-vm = { path = "../bsxx-vm" }
+bsxx-runtime = { path = "../bsxx-runtime" }
+ab_glyph = "0.2.33"
+cpal = { version = "0.15", optional = true }
+dirs = "6"
+softbuffer = "0.4"
+winit = "0.30"

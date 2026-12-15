@@ -278,10 +278,11 @@ fn has(f: &FontVec, ch: char) -> bool {
 }
 
 impl Fonts {
+    /// A `.ttc` collection is read at its first face.
     pub fn new(main: Option<Vec<u8>>, eudc: Option<Vec<u8>>) -> Fonts {
         Fonts {
-            main: main.and_then(|d| FontVec::try_from_vec(d).ok()),
-            eudc: eudc.and_then(|d| FontVec::try_from_vec(d).ok()),
+            main: main.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok()),
+            eudc: eudc.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok()),
         }
     }
 

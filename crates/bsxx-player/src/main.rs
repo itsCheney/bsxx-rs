@@ -1,0 +1,164 @@
+//! Desktop player for BSXX games.
+
+mod app;
+mod audio;
+mod font;
+mod keys;
+mod saves;
+mod view;
+
+use bsxx_format::{game, save, script};
+use bsxx_runtime::picture::GameAssets;
+use bsxx_runtime::session::{Config, Session};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: bsxx-player [--font FILE] [--no-audio] <game folder or .iso>
+  With no path, the current folder is used when it holds bsxx.dat.
+  Alt+Enter or F11: full screen. Enter/Space: advance. Ctrl: skip.
+  Tab or right click: hide the window. F6, F7, PageUp: status, dress, backlog.";
+
+struct Args {
+    path: PathBuf,
+    font: Option<PathBuf>,
+    audio: bool,
+}
+
+fn parse(a: &[String]) -> Result<Args, String> {
+    let (mut path, mut font, mut audio) = (None, None, true);
+    let mut it = a.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--font" => font = Some(PathBuf::from(it.next().ok_or("--font needs a file")?)),
+            "--no-audio" => audio = false,
+            f if f.starts_with('-') => return Err(format!("unknown option {f}")),
+            p if path.is_none() => path = Some(PathBuf::from(p)),
+            _ => return Err("only one game can be given".into()),
+        }
+    }
+    let path = match path {
+        Some(p) => p,
+        None if Path::new("bsxx.dat").is_file() => PathBuf::from("."),
+        None => return Err("no game given and the current folder has no bsxx.dat".into()),
+    };
+    Ok(Args { path, font, audio })
+}
+
+/// The game's own screen size ([main window] of bsxx.cfg), else 800x600.
+fn game_size(game: &game::GameFiles) -> (u32, u32) {
+    let from_cfg = game.config().ok().and_then(|c| {
+        let m = c.section("main window")?;
+        Some((
+            u32::try_from(m.int("width")?).ok()?,
+            u32::try_from(m.int("height")?).ok()?,
+        ))
+    });
+    from_cfg
+        .filter(|s| s.0 > 0 && s.1 > 0)
+        .unwrap_or((800, 600))
+}
+
+fn run(a: &[String]) -> Result<(), String> {
+    let args = parse(a)?;
+    let (files, rest) = game::resolve(&args.path).map_err(|e| e.to_string())?;
+    if !rest.is_empty() {
+        return Err(format!(
+            "{} is not a game folder or image",
+            args.path.display()
+        ));
+    }
+    let dat = files
+        .read("bsxx.dat")
+        .map_err(|e| format!("{}: no bsxx.dat ({e})", args.path.display()))?;
+    let vm = script::Script::parse(dat)
+        .map_err(|e| e.to_string())
+        .and_then(|s| bsxx_vm::Vm::new(s).map_err(|e| e.to_string()))?;
+    let size = game_size(&files);
+
+    let font = match &args.font {
+        Some(p) => {
+            let data = font::load(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            if !font::usable(&data) {
+                eprintln!("bsxx-player: {} may lack Japanese characters", p.display());
+            }
+            Some(data)
+        }
+        None => match font::find_system() {
+            Some((p, data)) => {
+                eprintln!("font: {}", p.display());
+                Some(data)
+            }
+            None => {
+                eprintln!(
+                    "bsxx-player: no Japanese font found; text will be blank (use --font FILE)"
+                );
+                None
+            }
+        },
+    };
+
+    let sounds = bsxx_audio::GameSounds::scan(&files).map_err(|e| e.to_string())?;
+    let config = Config {
+        width: size.0,
+        height: size.1,
+        font,
+        ..Config::default()
+    };
+    let mut session = Session::new(vm, Box::new(GameAssets::new(files)), config);
+    session.set_sound(bsxx_audio::Sound::new(Box::new(sounds), audio::RATE));
+
+    let device = if args.audio {
+        match audio::Audio::start() {
+            Ok(a) => {
+                session.capture_audio(true);
+                Some(a)
+            }
+            Err(e) => {
+                eprintln!("bsxx-player: no sound: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    match saves::save_dir(&args.path) {
+        Ok(dir) => {
+            if let Ok(data) = std::fs::read(dir.join("common.dat")) {
+                let loaded = save::CommonLayout::guess(&data)
+                    .and_then(|l| save::CommonSave::read(&data, &l))
+                    .map_err(|e| e.to_string())
+                    .and_then(|c| session.load_common(&c).map_err(|e| e.to_string()));
+                if let Err(e) = loaded {
+                    eprintln!("bsxx-player: common.dat not used: {e}");
+                }
+            }
+            eprintln!("saves: {}", dir.display());
+            session.options.save_dir = Some(dir);
+        }
+        Err(e) => eprintln!("bsxx-player: saves are off: {e}"),
+    }
+
+    let title = saves::game_name(&args.path);
+    let event_loop = winit::event_loop::EventLoop::new().map_err(|e| e.to_string())?;
+    let mut app = app::App::new(session, size, title, device);
+    event_loop.run_app(&mut app).map_err(|e| e.to_string())
+}
+
+fn main() -> ExitCode {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.iter().any(|x| x == "-h" || x == "--help") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    match run(&a) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("bsxx-player: {e}");
+            if e.contains("no game given") || e.starts_with("unknown option") {
+                eprintln!("{USAGE}");
+            }
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -21,6 +21,7 @@ mod gaps;
 mod hide;
 mod map;
 mod menu;
+mod pointer;
 pub use dress::KEY_F7;
 pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 

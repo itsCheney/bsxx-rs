@@ -3567,3 +3567,25 @@ mod replay {
         assert!(matches!(s.message.as_ref(), Some((_, t)) if t == "second"));
     }
 }
+
+#[test]
+fn window_input_advances_a_message_by_enter_or_left_press() {
+    use crate::screens::KeyCode;
+    let mut a = Asm::new();
+    a.message("one");
+    a.message("two");
+    a.message("three");
+    a.quit();
+    let mut s = session(&a, MemAssets::new());
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    s.key_down(KeyCode::Enter);
+    assert_eq!(s.wait, Wait::None);
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    s.left_down(1, 1);
+    s.left_up(1, 1);
+    assert_eq!(s.wait, Wait::None);
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    s.key_down(KeyCode::Space);
+    s.run_until_blocked(10_000).unwrap();
+    assert!(s.has_quit());
+}

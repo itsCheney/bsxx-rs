@@ -24,6 +24,12 @@ A package disc image (`.iso`) works in place of the folder; it is read as it is,
 
 The tool's commands are in [docs/cli.md](docs/cli.md).
 
+To play, run the desktop player on a game folder or image (see [docs/player.md](docs/player.md)):
+
+```sh
+cargo run --release -p bsxx-player -- <game folder or .iso>
+```
+
 ## Docs
 
 - [Games](docs/games.md): how far each game gets.
@@ -36,6 +42,7 @@ The tool's commands are in [docs/cli.md](docs/cli.md).
 - [Traces](docs/trace.md): comparing runs with the original program.
 - [Engine builds](docs/builds/): address tables of the programs read.
 - [Command line](docs/cli.md): `bsxx-tool`.
+- [Player](docs/player.md): the desktop player, keys, saves, fonts, sound.
 - [Third-party references](THIRD_PARTY.md).
 
 ## Layout

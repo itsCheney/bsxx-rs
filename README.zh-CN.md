@@ -24,6 +24,12 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 
 工具的命令见 [docs/cli.md](docs/cli.md)（英文）。
 
+要游玩，用桌面播放器打开游戏目录或镜像（见 [docs/player.md](docs/player.md)，英文）：
+
+```sh
+cargo run --release -p bsxx-player -- <游戏目录或 .iso>
+```
+
 ## 文档
 
 文档只有英文版：
@@ -38,6 +44,7 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 - [Traces](docs/trace.md)：和原程序对拍。
 - [Engine builds](docs/builds/)：已分析程序的地址表。
 - [Command line](docs/cli.md)：`bsxx-tool`。
+- [Player](docs/player.md)：桌面播放器、按键、存档位置、字体、声音。
 - [Third-party references](THIRD_PARTY.md)。
 
 ## 结构
