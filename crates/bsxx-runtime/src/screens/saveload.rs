@@ -878,7 +878,7 @@ impl Screen for SaveLoad {
             }
             Input::Up(..) => {}
             Input::Key(KeyCode::Enter | KeyCode::Space) => self.activate(ctx),
-            Input::RightDown(..) | Input::Key(KeyCode::Tab | KeyCode::Escape) => self.back(ctx),
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => self.back(ctx),
             Input::Wheel(d) if self.popup.is_none() => {
                 // A positive wheel value is up (Read: the window procedure
                 // sends the wheel up event when the wheel word is positive).

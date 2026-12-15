@@ -133,6 +133,10 @@ fn the_view_moves_tall_pictures_only() {
     s.options.dress.view = [0.5f32.to_bits(), 3];
     s.apply_tall_view();
     assert_eq!(s.layers.slots[tall].view_y, -(H as i32));
+    // The product is floored (12 * 0.3 = 3.6 gives 3).
+    s.options.dress.view = [0.3f32.to_bits(), 3];
+    s.apply_tall_view();
+    assert_eq!(s.layers.slots[tall].view_y, -3);
     // Without the mode nothing moves.
     let mut t = session_with("[free-sight screen]\nmode = 0\n", false);
     t.load_layer(3, "bu01u0011a11", 0, 0);

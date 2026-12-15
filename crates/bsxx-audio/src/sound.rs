@@ -81,7 +81,7 @@ impl Sound {
 
     /// Voices duck the BGM: while any message voice or looping voice plays,
     /// the BGM is multiplied by `attenuated bgm`. It is a step, no
-    /// smoothing. Guess: the original may leave some speakers out of this.
+    /// smoothing. Read: the check has no speaker filter.
     fn ducked(&self) -> bool {
         self.mixer.has_group(Group::Voice) || self.mixer.has_group(Group::Bgv)
     }
@@ -239,14 +239,28 @@ impl Sound {
     /// `extra` is the key the engine files the voice under: the first two
     /// UTF-16 units of the name packed (see `voice_prefix`; Read: the map of
     /// looping voices is keyed by that prefix and holds the name's string
-    /// index, and a save keeps both). Here the map is keyed by the whole
-    /// name, which differs only when two looping voices share a prefix. The
-    /// entry is updated if the name is already registered. Guess: a
-    /// running track of the same name is stopped first so there is only one
-    /// copy. Unlike 0x32 there is no skip check.
+    /// index, and a save keeps both). Read: a voice with a prefix that is in
+    /// the map takes over that entry's track (the voice manager keeps one
+    /// looping track for each prefix and loads the new file into it), so the
+    /// running voice of that prefix stops and the new one starts from the
+    /// beginning, whatever its name. Unlike 0x32 there is no skip check.
     pub fn loop_voice_start(&mut self, name: &str, extra: i32, speaker: Option<usize>) {
-        match self.loop_voices.iter_mut().find(|(n, _)| n == name) {
-            Some(entry) => entry.1 = extra,
+        let key = Self::voice_prefix(name);
+        let old: Vec<String> = self
+            .loop_voices
+            .iter()
+            .filter(|(n, _)| Self::voice_prefix(n) == key)
+            .map(|(n, _)| n.clone())
+            .collect();
+        for n in &old {
+            self.mixer.stop_named(Group::Bgv, n);
+        }
+        match self
+            .loop_voices
+            .iter_mut()
+            .find(|(n, _)| Self::voice_prefix(n) == key)
+        {
+            Some(entry) => *entry = (name.to_string(), extra),
             None => self.loop_voices.push((name.to_string(), extra)),
         }
         self.note(format!("loop_voice_start {name} {extra}"));
@@ -264,8 +278,20 @@ impl Sound {
                 self.note("loop_voice_stop all".to_string());
             }
             Some(n) => {
+                // Read: the entry is found by the prefix of the name.
+                let key = Self::voice_prefix(n);
+                let gone: Vec<String> = self
+                    .loop_voices
+                    .iter()
+                    .filter(|(x, _)| Self::voice_prefix(x) == key)
+                    .map(|(x, _)| x.clone())
+                    .collect();
+                for x in &gone {
+                    self.mixer.stop_named(Group::Bgv, x);
+                }
                 self.mixer.stop_named(Group::Bgv, n);
-                self.loop_voices.retain(|(x, _)| x != n);
+                self.loop_voices
+                    .retain(|(x, _)| Self::voice_prefix(x) != key);
                 self.note(format!("loop_voice_stop {n}"));
             }
         }

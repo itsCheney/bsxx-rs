@@ -163,17 +163,16 @@ fn is_animeted_forced_level_defaults_to_one() {
 fn view_session(cfg: &str, tail: impl FnOnce(&mut Asm)) -> Session {
     let mut a = Asm::new();
     a.engine(0x1E, &[S("bg"), I(1)]);
-    a.engine(0x1E, &[S("other"), I(2)]);
+    a.engine(0x1E, &[S("bu01u0011a11"), I(3)]);
     tail(&mut a);
     a.quit();
     let mut m = MemAssets::new();
     m.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
     m.scripts.insert(
         "camera_position".into(),
-        b"{ bg: [30, 20], flat: [0, 0], other: [\"4\", 2.5] }".to_vec(),
+        b"{ bg: [30, 20], flat: [0, 0], bu01ua: [\"40\", 25.5] }".to_vec(),
     );
     m.add("bg", solid(W, H, [0, 0, 0, 255]));
-    m.add("other", solid(W, H, [9, 9, 9, 255]));
     session(&a, m)
 }
 
@@ -185,13 +184,15 @@ fn view_mode_zero_looks_at_the_anchor_of_a_layer() {
         a.engine(0x2A, &[I(0), I(0), I(0), I(0)]);
     });
     s.run_until_blocked(1000).unwrap();
-    assert_eq!(s.view_offset(), (-30, -20));
-    // The second layer, counted from the end as well.
+    // A plain picture has no name to look up, whatever the table lists.
+    assert_eq!(s.view_offset(), (0, 0));
+    // A character picture is looked up by its six character key (read
+    // from the end here).
     let mut s = view_session(CAMERA_CFG, |a| {
         a.engine(0x2A, &[I(0), I(0), I(-1), I(0)]);
     });
     s.run_until_blocked(1000).unwrap();
-    assert_eq!(s.view_offset(), (-4, -2));
+    assert_eq!(s.view_offset(), (-40, -25));
 }
 
 #[test]
@@ -215,13 +216,13 @@ fn view_mode_zero_without_an_entry_or_a_layer_goes_to_the_origin() {
 #[test]
 fn view_mode_zero_waits_for_the_move_when_asked() {
     let mut s = view_session(CAMERA_CFG, |a| {
-        a.engine(0x2A, &[I(0), I(10), I(0), I(1)]);
+        a.engine(0x2A, &[I(0), I(10), I(-1), I(1)]);
     });
     assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Time);
     assert_eq!(s.wait, Wait::Effects);
     // Without the flag the script goes on.
     let mut s = view_session(CAMERA_CFG, |a| {
-        a.engine(0x2A, &[I(0), I(10), I(0), I(0)]);
+        a.engine(0x2A, &[I(0), I(10), I(-1), I(0)]);
     });
     assert_ne!(s.run_until_blocked(100).unwrap(), Stop::Time);
 }

@@ -400,7 +400,7 @@ impl Screen for Backlog {
             Input::Key(KeyCode::PageDown) => {
                 self.scroll(self.notch(ctx));
             }
-            Input::RightDown(..) | Input::Key(KeyCode::Tab) | Input::Key(KeyCode::Escape) => {
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => {
                 ctx.close(ScreenResult::Resume);
             }
             _ => {}

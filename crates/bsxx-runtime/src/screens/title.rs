@@ -7,7 +7,7 @@
 
 use super::button::{self, title_hit, HitMask, Hover, Press, Strip, SysSound, TITLE_FRAMES};
 use super::dialog::{Confirm, Yes};
-use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
+use super::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, Canvas};
 use crate::picture::{load_picture, Picture};
 
@@ -176,7 +176,6 @@ impl Screen for TitleScreen {
                 }
             }
             Input::Up(..) => self.press.up(),
-            Input::Key(KeyCode::Escape) => {}
             _ => {}
         }
     }

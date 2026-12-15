@@ -36,7 +36,7 @@ A user-set BGM selector can replace the name before the lookup, if its flag is o
 
 **0x2F.** A negative argument clears the set and stops every track of the `bgs` group; the script passes -1 521 times out of 522. A name removes it and stops the tracks with exactly that name. (Read, Scripts)
 
-**0x30.** Starts a looping background voice ("bgv", kind 5, loops forever). The name goes into a map of looping voices. The map is keyed by the first two UTF-16 units of the name (the character prefix) and holds the string index of the name; a second voice with the same prefix replaces the entry (Read). `bsxx-audio` keys it by the whole name, which differs only when two looping voices share a prefix. Whether a name already in the map starts a second copy is not read; the entry is updated, and `bsxx-audio` stops the running copy first. The script uses names like `01_01999_061`, 1212 times. There is no skip check on this opcode. (Read for the map and loop, Guess for the update, Scripts)
+**0x30.** Starts a looping background voice ("bgv", kind 5, loops forever). The name goes into a map of looping voices. The map is keyed by the first two UTF-16 units of the name (the character prefix) and holds the string index of the name; a second voice with the same prefix replaces the entry (Read). `bsxx-audio` keys it the same way (by the prefix of the name). The voice manager keeps one looping track for each prefix and loads the new file into it (a message voice has its own track in the same record), so a second looping voice of the same character replaces the running one, which starts over, and a stop by name finds the entry by the prefix (Read). The script uses names like `01_01999_061`, 1212 times. There is no skip check on this opcode. (Read, Scripts)
 
 **0x31.** A negative argument stops all kind-5 voices and clears the map (986 of 1007 calls); a name stops that voice. (Read, Scripts)
 
@@ -92,7 +92,7 @@ While a fade runs, a volume change only stores the new base; the fade uses it at
 
 **Fades.** A fade-in or fade-out is a thread that wakes every 100 ms and sets the volume from the time elapsed since the start: `t / T` for a fade-in, `1 - t / T` for a fade-out, times the base and master, through the formula above. So the curve is linear in amplitude and steps every 100 ms. A fade-in starts at silence; at the end the volume is the normal one. A fade-out ends by stopping the track. A fade of 100 ms or less is no fade. (Read)
 
-**Ducking.** A per-frame check in the voice manager looks for playing voices. While any message voice or looping voice plays, the BGM volume is `bgm * attenuated bgm`; otherwise `bgm`. It is a step and is applied to both BGM tracks when it changes. The UI calls the factor "bgm attenuation rate". Which voice kinds count exactly (a per-speaker mask may exclude some) is a Guess. (Read)
+**Ducking.** A per-frame check in the voice manager looks for playing voices. While any message voice or looping voice plays, the BGM volume is `bgm * attenuated bgm`; otherwise `bgm`. It is a step and is applied to both BGM tracks when it changes. The UI calls the factor "bgm attenuation rate". The check walks the message voice entries and then the looping voice map and stops at the first one that plays; it has no speaker or kind filter (Read).
 
 **Window focus.** The buffers have global focus unless the config key `disable global focus` (section `system`) says otherwise, so by default sound goes on when the window is not active. (Read)
 

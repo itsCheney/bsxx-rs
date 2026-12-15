@@ -62,16 +62,17 @@ pub struct Config {
     /// Virtual milliseconds between two steps of the view. The original
     /// steps the view once per drawn frame, but works out each step from
     /// the clock (Read), so the step only sets how smooth the movement is.
-    /// Guess: about 60 frames a second (the main loop only sleeps 1 ms
-    /// between frames; the rate comes from the display).
+    /// Read: the original has no frame limit (the main loop sleeps 1 ms
+    /// between frames and draws with plain GDI, no vertical sync), so 16 is
+    /// a choice of the runtime, not a value of the original.
     pub view_step_ms: u32,
     /// Bytes of the font file that draws the text (the game names a face of
     /// the system, which the runtime does not have). Without it only the
     /// game's own font file draws, which holds private-use characters.
     pub font: Option<Vec<u8>>,
     /// The user's message speed factor: a glyph is shown every
-    /// `(int)(speed * factor)` ms; 0 shows all text at once. Guess: the
-    /// default is not known.
+    /// `round(speed * factor)` ms; 0 shows all text at once. The default is
+    /// 0.5, as the original's reset sets it (Read).
     pub text_speed: f32,
 }
 
@@ -944,6 +945,20 @@ impl Session {
     /// up and PageUp: while a message or a choice waits they open the
     /// backlog (Read).
     pub fn input(&mut self, ev: Input) {
+        // Escape never reaches a screen: the window procedure turns it into
+        // a close request, which asks "quit?" over whatever is shown (Read).
+        // A box that is already open answers it as No.
+        if matches!(ev, Input::Key(crate::screens::KeyCode::Escape))
+            && !self.screens.last().is_some_and(|s| s.name() == "confirm")
+        {
+            let size = (self.config.width, self.config.height);
+            self.push_screen(Box::new(crate::screens::dialog::Confirm::new(
+                "終了しますか？",
+                crate::screens::dialog::Yes::Quit,
+                size,
+            )));
+            return;
+        }
         if self.screens.is_empty() {
             if matches!(self.wait, Wait::Movie(_)) && matches!(ev, Input::Key(_)) {
                 self.end_wait();
@@ -957,14 +972,12 @@ impl Session {
             // A view button of the game menu may have moved the tall
             // character pictures.
             self.apply_tall_view();
-            // During a scene replay the way back is a right click, Tab or
-            // Escape (Read).
+            // During a scene replay the way back is a right click or Tab
+            // (Read).
             if self.replay.is_some()
                 && matches!(
                     ev,
-                    Input::RightDown(..)
-                        | Input::Key(crate::screens::KeyCode::Tab)
-                        | Input::Key(crate::screens::KeyCode::Escape)
+                    Input::RightDown(..) | Input::Key(crate::screens::KeyCode::Tab)
                 )
             {
                 self.end_replay();
@@ -1535,23 +1548,31 @@ impl Session {
         self.transition = Some(t);
     }
 
-    /// A screen-sized canvas from a rule picture; Guess: a picture of another
-    /// size is sampled with its edges repeated and its offset ignored.
-    fn rule_canvas(&self, pic: &Picture) -> Option<Canvas> {
+    /// A screen-sized canvas from a rule picture. Read: the picture is not
+    /// scaled; the kernels read its bytes in one run at the same offset as
+    /// the screen's bytes, rows counted from the bottom as in memory. A
+    /// smaller picture runs out (the original reads past it; here the rest
+    /// is 0), a larger one is cut off, and the offset is ignored.
+    pub(crate) fn rule_canvas(&self, pic: &Picture) -> Option<Canvas> {
         let pic = pic.first()?;
         if pic.width == 0 || pic.height == 0 {
             return None;
         }
-        let (w, h) = (self.config.width, self.config.height);
-        let mut c = Canvas::new(w, h);
-        for y in 0..h {
-            let sy = y.min(pic.height - 1) as usize;
-            for x in 0..w {
-                let sx = x.min(pic.width - 1) as usize;
-                let s = (sy * pic.width as usize + sx) * 4;
-                let d = (y as usize * w as usize + x as usize) * 4;
-                c.rgba[d..d + 4].copy_from_slice(&pic.rgba[s..s + 4]);
+        let (w, h) = (self.config.width as usize, self.config.height as usize);
+        let (pw, ph) = (pic.width as usize, pic.height as usize);
+        let mut c = Canvas::new(w as u32, h as u32);
+        let total = w * h * 4;
+        let mut flat = Vec::with_capacity(total.min(pw * ph * 4));
+        for row in (0..ph).rev() {
+            if flat.len() >= total {
+                break;
             }
+            flat.extend_from_slice(&pic.rgba[row * pw * 4..(row + 1) * pw * 4]);
+        }
+        flat.resize(total, 0);
+        for (r, line) in flat.chunks_exact(w * 4).enumerate() {
+            let y = h - 1 - r;
+            c.rgba[y * w * 4..(y + 1) * w * 4].copy_from_slice(line);
         }
         Some(c)
     }
@@ -1632,7 +1653,7 @@ impl Session {
         s.picture = pic;
         s.state = state;
         s.blink = blink;
-        let (kind, h) = (s.kind, s.picture.as_ref().map_or(0, |p| p.height));
+        let (kind, h) = (s.kind, dress::first_part(s.picture.as_deref()));
         let fixed = self.tall_cfg();
         let shift = self.tall_shift(fixed, kind, name, h);
         self.layers.slots[pos].view_y = shift;
@@ -2005,6 +2026,13 @@ impl Session {
             self.report(format!("attach on missing layer {layer}"));
             return Ok(());
         };
+        // Read: only the layers made as a parts object (kinds 2, 0xB and
+        // 0x10 to 0x12) take a script; the others are logged as not
+        // changeable and nothing happens.
+        if !matches!(self.layers.slots[pos].kind, 2 | 0xB | 0x10 | 0x11 | 0x12) {
+            self.report(format!("attach on layer {layer}: not a parts object"));
+            return Ok(());
+        }
         let id = self.layers.slots[pos].id;
         if let Some(cmd) = name.strip_prefix('*') {
             let number = |t: &str| {
@@ -2035,8 +2063,6 @@ impl Session {
             }
             return Ok(());
         }
-        // Guess: any slot with a picture can take a script; which slots are
-        // parts objects in the original is not modelled.
         let Some(script) = self.load_keyframes(&name, 0) else {
             return Ok(());
         };

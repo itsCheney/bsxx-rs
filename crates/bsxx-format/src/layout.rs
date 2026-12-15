@@ -2,7 +2,8 @@
 //!
 //! UTF-8, CRLF. A file is one value, normally an object:
 //!
-//! - Objects `{ key: value ... }`; keys are bare names or quoted strings.
+//! - Objects `{ key: value ... }`; keys are bare names or quoted strings
+//!   (`"` or `'`); the first of two equal keys is the one found.
 //! - Arrays `[ ... ]`.
 //! - Commas between members and items are optional.
 //! - Values: quoted strings, integers, floats (`.5`), and arithmetic with
@@ -192,7 +193,7 @@ impl Parser<'_> {
                 self.at += 1;
                 self.list()
             }
-            Some(b'"') => Ok(Value::Str(self.string()?)),
+            Some(b'"' | b'\'') => Ok(Value::Str(self.string()?)),
             Some(_) => match expr::parse(self.s, &mut self.at, skip) {
                 Some(Num::Int(i)) => Ok(Value::Int(i)),
                 Some(Num::Float(f)) => Ok(Value::Float(f)),
@@ -222,7 +223,7 @@ impl Parser<'_> {
                 _ => {}
             }
             let key =
-                if self.s[self.at] == b'"' {
+                if matches!(self.s[self.at], b'"' | b'\'') {
                     self.string()?
                 } else {
                     let start = self.at;
@@ -264,41 +265,32 @@ impl Parser<'_> {
         }
     }
 
-    /// A quoted string. Guess: `\"`, `\\`, `\n` and `\t` are escapes; any
-    /// other backslash is kept as it is.
+    /// A quoted string, in `"` or `'`. Read: the text between the quotes is
+    /// kept as written; a backslash only keeps the next character (or the
+    /// four after `\u`) from ending the string, and nothing is unescaped.
     fn string(&mut self) -> Result<String> {
+        let quote = self.s[self.at];
         self.at += 1;
-        let mut out = Vec::new();
+        let start = self.at;
         loop {
             let Some(&c) = self.s.get(self.at) else {
                 return Err(self.err("a string is not closed"));
             };
-            self.at += 1;
-            match c {
-                b'"' => break,
-                b'\\' => match self.s.get(self.at) {
-                    Some(b'"') => {
-                        out.push(b'"');
-                        self.at += 1;
-                    }
-                    Some(b'\\') => {
-                        out.push(b'\\');
-                        self.at += 1;
-                    }
-                    Some(b'n') => {
-                        out.push(b'\n');
-                        self.at += 1;
-                    }
-                    Some(b't') => {
-                        out.push(b'\t');
-                        self.at += 1;
-                    }
-                    _ => out.push(b'\\'),
-                },
-                c => out.push(c),
+            if c == quote {
+                break;
             }
+            if c == b'\\' {
+                self.at += if self.s.get(self.at + 1) == Some(&b'u') {
+                    5
+                } else {
+                    1
+                };
+            }
+            self.at += 1;
         }
-        String::from_utf8(out).map_err(|_| self.err("string is not UTF-8"))
+        let out = &self.s[start..self.at.min(self.s.len())];
+        self.at += 1;
+        String::from_utf8(out.to_vec()).map_err(|_| self.err("string is not UTF-8"))
     }
 }
 
@@ -348,7 +340,10 @@ mod tests {
     #[test]
     fn strings_and_errors() {
         let v = parse(br#"{ a: "q\"x\\y\z" }"#).unwrap();
-        assert_eq!(v.get("a").and_then(Value::as_str), Some("q\"x\\y\\z"));
+        // Escapes stay as written; they only keep the quote from ending it.
+        assert_eq!(v.get("a").and_then(Value::as_str), Some(r#"q\"x\\y\z"#));
+        let v = parse(br#"{ 'k': 'a"b\'c\u0041' }"#).unwrap();
+        assert_eq!(v.get("k").and_then(Value::as_str), Some(r#"a"b\'c\u0041"#));
         assert!(parse(b"{ a: 1").is_err());
         assert!(parse(b"{ a 1 }").is_err());
         assert!(parse(b"{ a: bare }").is_err());

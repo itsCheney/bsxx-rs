@@ -21,9 +21,6 @@ use bsxx_format::layout::{self, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Rows a wheel notch moves a column.
-const WHEEL_ROWS: usize = 3;
-
 type Rect = (i32, i32, i32, i32);
 
 #[derive(Default)]
@@ -415,24 +412,6 @@ impl Room for BgvRoom {
         }
     }
 
-    fn wheel(&mut self, _ctx: &mut ScreenCtx, x: i32, y: i32, delta: i32) {
-        for c in 0..self.cols.len() {
-            let col = &self.cols[c];
-            let (vx, vy, vw, _) = col.view;
-            let h = col.lines as i32 * col.interval.1;
-            if x >= vx && x < vx + vw + 20 && y >= vy && y < vy + h {
-                let max = self.max_top(c);
-                let t = &mut self.top[c];
-                *t = if delta > 0 {
-                    t.saturating_sub(WHEEL_ROWS)
-                } else {
-                    (*t + WHEEL_ROWS).min(max)
-                };
-                return;
-            }
-        }
-    }
-
     fn leave(&mut self, ctx: &mut ScreenCtx) {
         if self.playing.iter().any(Option::is_some) {
             for c in 0..self.cols.len() {
@@ -551,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_play_and_the_wheel_scrolls_the_column_under_the_pointer() {
+    fn rows_play_and_stop() {
         let mut r = rig();
         let mut ctx = r.ctx();
         let mut room = BgvRoom::open(&mut ctx).unwrap();
@@ -562,15 +541,8 @@ mod tests {
         assert_eq!(room.hit(105, 15), None);
         room.click(&mut ctx, id(0, 0x11));
         assert_eq!(room.playing, [Some(1), None]);
-        room.wheel(&mut ctx, 5, 5, -1);
-        assert_eq!(room.top, [2, 0]);
-        // Scrolling stops at the end of the list.
-        room.wheel(&mut ctx, 5, 5, -1);
-        assert_eq!(room.top, [2, 0]);
-        room.wheel(&mut ctx, 5, 5, 1);
-        assert_eq!(room.top, [0, 0]);
         // Row 0 of the view is row `top` of the list.
-        room.wheel(&mut ctx, 5, 5, -1);
+        room.top[0] = 2;
         room.click(&mut ctx, id(0, 0x10));
         assert_eq!(room.playing[0], Some(2));
         // The column's stop button.

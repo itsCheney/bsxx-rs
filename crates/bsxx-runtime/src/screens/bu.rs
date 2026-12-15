@@ -730,12 +730,6 @@ impl Room for BuRoom {
         }
     }
 
-    fn wheel(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32, delta: i32) {
-        if let (Sub::Voice, Some(v)) = (self.sub, self.voice.as_mut()) {
-            v.wheel(ctx, x, y, delta);
-        }
-    }
-
     fn leave(&mut self, ctx: &mut ScreenCtx) {
         if let Some(v) = self.voice.as_mut() {
             v.leave(ctx);

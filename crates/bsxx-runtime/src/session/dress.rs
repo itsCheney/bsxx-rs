@@ -123,18 +123,17 @@ impl Session {
     /// whose name has `u` as its fifth character (the tall ones) move, and
     /// only when the free-sight mode is on (Read). A preset (0 face, 1 bust,
     /// 2 hip) puts the picture's row `fixed - screen height` at the top of
-    /// the screen (Read); the free position `p` (0 to 1) does the same for
-    /// row `(picture height - screen height) * p`. Guess: the sign of the
-    /// free case; the original's expression is `(picture height - screen
-    /// height) * p` with the opposite sign to the presets' `screen height -
-    /// fixed` (Read), but the base place of a tall picture is not known, so
-    /// the shift is kept in the direction of the presets.
+    /// the screen (Read); the free position `p` (0 to 1) moves the picture
+    /// up by `floor((height - screen height) * p)` plus its own y offset
+    /// (Read: the original negates the product before it takes the offset
+    /// off, so it goes the same way as the presets; the height and the
+    /// offset are the first part's).
     pub(super) fn tall_shift(
         &self,
         fixed: Option<[i32; 3]>,
         kind: u32,
         name: &str,
-        pic_h: u32,
+        first: (u32, i32),
     ) -> i32 {
         let Some(fixed) = fixed else { return 0 };
         if kind != 3 || name.chars().nth(4) != Some('u') {
@@ -146,7 +145,11 @@ impl Session {
             0..=2 => screen_h - fixed[preset as usize],
             _ => {
                 let p = f32::from_bits(pos).clamp(0.0, 1.0);
-                -(((pic_h as i32 - screen_h).max(0) as f32 * p).round() as i32)
+                // Read: minus the floor of (height - screen height) * p,
+                // minus the picture's own y offset; the height and the
+                // offset are the first part's.
+                let (h, off_y) = first;
+                -(((h as i32 - screen_h) as f32 * p).floor() as i32) - off_y
             }
         }
     }
@@ -158,7 +161,7 @@ impl Session {
         let mut changed = false;
         for i in 0..self.layers.slots.len() {
             let s = &self.layers.slots[i];
-            let h = s.picture.as_ref().map_or(0, |p| p.height);
+            let h = first_part(s.picture.as_deref());
             let v = self.tall_shift(fixed, s.kind, &s.name, h);
             if self.layers.slots[i].view_y != v {
                 self.layers.slots[i].view_y = v;
@@ -167,7 +170,7 @@ impl Session {
         }
         for i in 0..self.committed.len() {
             let s = &self.committed[i];
-            let h = s.picture.as_ref().map_or(0, |p| p.height);
+            let h = first_part(s.picture.as_deref());
             let v = self.tall_shift(fixed, s.kind, &s.name, h);
             if self.committed[i].view_y != v {
                 self.committed[i].view_y = v;
@@ -186,4 +189,11 @@ impl Session {
             _ => false,
         }
     }
+}
+
+/// Height and y offset of the first part of a picture, which is what the
+/// original's tall picture shift looks at.
+pub(super) fn first_part(p: Option<&crate::picture::Picture>) -> (u32, i32) {
+    p.and_then(|p| p.first())
+        .map_or((0, 0), |p| (p.height, p.y))
 }

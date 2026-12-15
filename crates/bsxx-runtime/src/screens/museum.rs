@@ -99,7 +99,7 @@ pub trait Room {
         let _ = (ctx, x, y, delta);
     }
 
-    /// The way back (right click, Tab, Escape); true when the room used it
+    /// The way back (right click, Tab); true when the room used it
     /// and the museum stays.
     fn back(&mut self, ctx: &mut ScreenCtx) -> bool {
         let _ = ctx;
@@ -453,14 +453,15 @@ impl Screen for Museum {
                 self.held = false;
             }
             Input::Wheel(d) => {
-                // Guess: the wheel goes to the room under the pointer, which
-                // is the last one the pointer was at.
+                // Read: the museum passes the wheel on only for the CG
+                // viewer, the scene playlist and the bu editor's background
+                // and character screens; the sound rooms ignore it.
                 let (x, y) = self.pointer;
                 if let Some(r) = &mut self.room {
                     r.wheel(ctx, x, y, d);
                 }
             }
-            Input::RightDown(..) | Input::Key(KeyCode::Tab) | Input::Key(KeyCode::Escape) => {
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => {
                 if self.room.as_mut().is_some_and(|r| r.back(ctx)) {
                     self.check_finished(ctx);
                     return;

@@ -3,7 +3,9 @@
 //! Shift-JIS (CP932), CRLF. `[section]` lines, then `key = value` lines.
 //! Keys may hold spaces (`line length`); keys and values are padded with
 //! blanks or tabs. `;` starts a comment, also after a value. Section and key
-//! names are compared without case and without padding.
+//! names are compared exactly (the original's map compares wide characters
+//! one by one), without the padding. A key given twice keeps its last value,
+//! and a section named twice continues the first (Read).
 
 use crate::expr::{self, Num};
 use crate::Result;
@@ -24,7 +26,7 @@ pub struct Section {
 impl Config {
     /// Parses the bytes of the file. Lines that are neither a section, a
     /// `key = value` line nor a comment are skipped, and so are entries
-    /// before the first section (Guess).
+    /// before the first section (Read).
     pub fn parse(bytes: &[u8]) -> Result<Config> {
         let (text, _, _) = encoding_rs::SHIFT_JIS.decode(bytes);
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -37,10 +39,10 @@ impl Config {
             }
             if let Some(rest) = line.strip_prefix('[') {
                 let name = rest.split(']').next().unwrap_or("").trim();
-                // Guess: a section named twice continues the first one.
+                // Read: a section named twice continues the first one.
                 let at = sections
                     .iter()
-                    .position(|s| s.name.eq_ignore_ascii_case(name))
+                    .position(|s| s.name == name)
                     .unwrap_or_else(|| {
                         sections.push(Section {
                             name: name.to_string(),
@@ -64,12 +66,10 @@ impl Config {
     /// The section of that name.
     pub fn section(&self, name: &str) -> Option<&Section> {
         let name = name.trim();
-        self.sections
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(name))
+        self.sections.iter().find(|s| s.name == name)
     }
 
-    /// The value of a key (the first when it repeats).
+    /// The value of a key (the last when it repeats).
     pub fn get(&self, section: &str, key: &str) -> Option<&str> {
         self.section(section)?.get(key)
     }
@@ -91,12 +91,14 @@ impl Section {
         &self.entries
     }
 
-    /// The value of a key. Guess: when a key repeats, the first one counts.
+    /// The value of a key. Read: when a key repeats, the last one counts
+    /// (the original stores each line into a map, replacing the value).
     pub fn get(&self, key: &str) -> Option<&str> {
         let key = key.trim();
         self.entries
             .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .rev()
+            .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     }
 
@@ -145,12 +147,12 @@ mod tests {
     #[test]
     fn sections_keys_and_comments() {
         let c = Config::parse(
-            b"; top\r\n[Main Window]\r\n\r\nwidth\t\t= 1024\r\nthumbnail ratio\t= .125\t; note\r\n\
+            b"; top\r\n[main window]\r\n\r\nwidth\t\t= 1024\r\nthumbnail ratio\t= .125\t; note\r\n\
               ;mask = 8\r\n[ other ]\r\nsum = 182+68*9\r\nlist = btn, 4, 25*3 ,x\r\nname = a\r\nName = b\r\n",
         )
         .unwrap();
-        assert_eq!(c.get("main window", "WIDTH"), Some("1024"));
-        let m = c.section("MAIN WINDOW").unwrap();
+        assert_eq!(c.get("main window", "width"), Some("1024"));
+        let m = c.section("main window").unwrap();
         assert_eq!(m.int("width"), Some(1024));
         assert_eq!(m.float("thumbnail ratio"), Some(0.125));
         assert_eq!(m.int("thumbnail ratio"), None);
@@ -161,9 +163,14 @@ mod tests {
         assert_eq!(o.list("list"), ["btn", "4", "25*3", "x"]);
         assert_eq!(o.int_list("list"), [None, Some(4), Some(75), None]);
         assert!(o.list("none").is_empty());
-        // Repeated keys: all kept, the first is returned.
+        // Repeated keys: all kept, the last is returned; names are exact.
         assert_eq!(o.entries().len(), 4);
         assert_eq!(o.get("name"), Some("a"));
+        assert_eq!(o.get("Name"), Some("b"));
+        assert!(c.section("MAIN WINDOW").is_none());
+        assert!(m.get("WIDTH").is_none());
+        let d = Config::parse(b"[a]\nk=1\nk=2\n").unwrap();
+        assert_eq!(d.get("a", "k"), Some("2"));
         assert!(c.section("nope").is_none());
     }
 
@@ -178,7 +185,7 @@ mod tests {
 
     #[test]
     fn repeated_section_continues() {
-        let c = Config::parse(b"[a]\nx=1\n[b]\ny=2\n[A]\nz=3\n").unwrap();
+        let c = Config::parse(b"[a]\nx=1\n[b]\ny=2\n[a]\nz=3\n").unwrap();
         assert_eq!(c.section("a").unwrap().entries().len(), 2);
         assert_eq!(c.section("b").unwrap().entries().len(), 1);
     }

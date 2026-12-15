@@ -617,9 +617,7 @@ impl Screen for Viewer {
             Input::Key(KeyCode::PageDown)
             | Input::Key(KeyCode::Enter)
             | Input::Key(KeyCode::Space) => self.go(ctx, true),
-            Input::RightDown(..) | Input::Key(KeyCode::Tab) | Input::Key(KeyCode::Escape) => {
-                ctx.close(ScreenResult::Resume)
-            }
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => ctx.close(ScreenResult::Resume),
             _ => {}
         }
     }

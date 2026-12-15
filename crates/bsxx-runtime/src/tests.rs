@@ -226,6 +226,21 @@ fn canvas_of(c: [u8; 4]) -> Canvas {
     k
 }
 
+#[test]
+fn rule_picture_is_read_flat_not_scaled() {
+    let mut a = Asm::new();
+    a.quit();
+    let s = session(&a, MemAssets::new());
+    // Same size: the picture as it is.
+    let same = s.rule_canvas(&solid(W, H, [9, 8, 7, 6])).unwrap();
+    assert_eq!(px(&same, 3, 2), [9, 8, 7, 6]);
+    // A picture of half the height: the bytes run out at the middle of the
+    // screen (counted from the bottom), the rest reads as 0.
+    let half = s.rule_canvas(&solid(W, H / 2, [9, 8, 7, 6])).unwrap();
+    assert_eq!(px(&half, 0, H - 1), [9, 8, 7, 6]);
+    assert_eq!(px(&half, 0, 0), [0, 0, 0, 0]);
+}
+
 // ---- compose ----
 
 #[test]
@@ -1922,6 +1937,25 @@ mod fx {
         assert_eq!(s.tasks.parts[0].stop, 0);
     }
 
+    #[test]
+    fn only_parts_objects_take_a_script() {
+        let mut m = MemAssets::new();
+        m.add("pic", solid(4, 4, [200, 0, 0, 255]));
+        m.add_script(
+            "p.txt",
+            "<layer fps=\"10\" end=\"10\"><frame no=\"0\" opacity=\"0\"/></layer>",
+        );
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("black"), I(1)]);
+        a.engine(0x1E, &[S("pic"), I(1)]);
+        // A plain image layer is not a parts object: nothing is attached.
+        a.engine(0x3F, &[I(1), S("p.txt")]);
+        a.engine(0x35, &[I(3), I(0)]);
+        let mut s = session(&a, m);
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Forever);
+        assert!(s.tasks.parts.is_empty());
+    }
+
     fn slot_with_task(motion: Motion, dur_ms: f64, count: i32) -> (Layers, Tasks) {
         let mut l = Layers::new();
         let p = l.push(2, "x");
@@ -2915,7 +2949,7 @@ mod screens_tests {
             self.log.borrow_mut().push(format!("{}:{ev:?}", self.name));
             match ev {
                 Input::Key(KeyCode::Enter) => ctx.close(ScreenResult::Resume),
-                Input::Key(KeyCode::Escape) => ctx.close(ScreenResult::JumpLabel("next".into())),
+                Input::Key(KeyCode::Left) => ctx.close(ScreenResult::JumpLabel("next".into())),
                 Input::Key(KeyCode::Space) => ctx.push(Box::new(Scripted {
                     name: "child",
                     log: self.log.clone(),
@@ -3007,13 +3041,29 @@ mod screens_tests {
     }
 
     #[test]
+    fn escape_asks_to_quit_over_any_screen() {
+        let log = Rc::default();
+        let mut s = marks();
+        s.open_screen(scripted(&log));
+        s.input(Input::Key(KeyCode::Escape));
+        // The screen did not see it; the box is on top, and Escape answers No.
+        assert_eq!(s.screen_names(), ["test", "confirm"]);
+        assert!(!log.borrow().iter().any(|l| l.contains("Escape")));
+        s.input(Input::Key(KeyCode::Escape));
+        assert_eq!(s.screen_names(), ["test"]);
+        s.input(Input::Key(KeyCode::Escape));
+        s.input(Input::Key(KeyCode::Enter));
+        assert!(s.has_quit());
+    }
+
+    #[test]
     fn jump_label_resumes_at_the_label() {
         let log = Rc::default();
         let mut s = marks();
         s.open_screen(scripted(&log));
         s.input(Input::Key(KeyCode::Space));
         // A jump closes the whole stack.
-        s.input(Input::Key(KeyCode::Escape));
+        s.input(Input::Key(KeyCode::Left));
         assert!(!s.screen_open());
         s.run_until_blocked(100).unwrap();
         assert_eq!(marks_seen(&mut s), ["m2"]);

@@ -379,10 +379,18 @@ fn loop_voice_map() {
     s.loop_voice_start("01_01999_061", 7, Some(1));
     assert_eq!(s.state().loop_voices, [("01_01999_061".to_string(), 7)]);
     assert_eq!(names(&s, Group::Bgv).len(), 1);
+    // Another name with the same two first characters takes the entry over.
     s.loop_voice_start("01_other", 1, None);
+    assert_eq!(s.state().loop_voices, [("01_other".to_string(), 1)]);
+    // The first voice stopped (the second has no file in this test).
+    assert!(names(&s, Group::Bgv).is_empty());
+    s.loop_voice_start("02_01999_061", 2, None);
     assert_eq!(s.state().loop_voices.len(), 2);
-    s.loop_voice_stop(Some("01_01999_061"));
+    // A stop by name finds the entry by the prefix.
+    s.loop_voice_stop(Some("02_x"));
     assert_eq!(s.state().loop_voices.len(), 1);
+    s.loop_voice_stop(Some("01_01999_061"));
+    assert!(s.state().loop_voices.is_empty());
     assert!(names(&s, Group::Bgv).is_empty());
     s.loop_voice_stop(None);
     assert!(s.state().loop_voices.is_empty());

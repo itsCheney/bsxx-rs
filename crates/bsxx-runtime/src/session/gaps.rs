@@ -59,17 +59,26 @@ impl Session {
     }
 
     /// The camera point of the picture in layer `layer` (0, 0 when there
-    /// is none). Guess: the engine asks the layer object for its name; the
-    /// name the script loaded it with is taken here.
+    /// is none). Read: only a character picture answers with a name to look
+    /// up (the other layer classes return none), and the name is a key of
+    /// six characters: the first five and the tenth of the name it was
+    /// loaded with (`bu01u0011a11` gives `bu01ua`).
     pub(super) fn camera_anchor(&mut self, layer: i32) -> (i32, i32) {
-        let name = match self.layers.index(layer) {
-            Some(i) if !self.layers.slots[i].is_free() => self.layers.slots[i].name.clone(),
+        let (kind, name) = match self.layers.index(layer) {
+            Some(i) if !self.layers.slots[i].is_free() => {
+                let s = &self.layers.slots[i];
+                (s.kind, s.name.clone())
+            }
             _ => {
                 self.report(format!("view: layer {layer} does not exist"));
                 return (0, 0);
             }
         };
-        self.camera_db.get(&name).copied().unwrap_or((0, 0))
+        if kind != 3 || !crate::bustup::is_bustup_name(&name) {
+            return (0, 0);
+        }
+        let key: String = name.chars().take(5).chain(name.chars().nth(9)).collect();
+        self.camera_db.get(&key).copied().unwrap_or((0, 0))
     }
 
     /// `system "is animeted #var , N"`: writes 1 into the variable when

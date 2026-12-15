@@ -216,7 +216,10 @@ pub fn parse(text: &[u8], number: i32) -> Keyframes {
     let Some(l) = layer else { return k };
     k.fps = l.fps.unwrap_or(k.fps);
     if k.fps <= 0.0 {
-        // Guess: a zero or negative rate would divide by zero; use the default.
+        // Read: the original keeps the value as it is (frame = floor(time /
+        // (1000 / fps)), so 0 stays on frame 0 and the loop length turns to
+        // an out-of-range integer). The default here is a choice, to keep the
+        // clock arithmetic finite.
         k.fps = DEFAULT_FPS;
     }
     k.begin = l.begin.map_or(0, |v| fl(v).wrapping_add(number));

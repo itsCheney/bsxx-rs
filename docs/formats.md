@@ -86,11 +86,12 @@ Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads t
 | `.link` files | Game (all eleven); read by `bsxx_format::link` |
 | Keyframe tags and the lenient parse (stops at the first error, case-free names) | Read (the runtime uses it) |
 | How keyframes are tweened | Read (in the runtime, see [runtime.md](runtime.md)) |
-| Duplicate keys (the first is used), case of names in `bsxx.cfg`, string escapes in layout files, a section named twice | Guess (the files never need it) |
+| `bsxx.cfg` reader rules: names compared exactly (case counts), a key given twice keeps its last value, a section named twice continues the first, lines before the first section are skipped | Read (2023 build, [builds/snskdl-2023.md](builds/snskdl-2023.md#bsxxcfg-and-layout-readers)); the 2016 and 2020 builds use the same `CFG` class, their reader was not compared line by line |
+| Layout string escapes (none: the text is kept as written), first of equal keys found | Read (2023 build, same table) |
 
 ### `bsxx.cfg`
 
-Loose next to `bsxx.dat`. Shift-JIS, CRLF, INI style: `[section]` lines, then `key = value`. Keys hold spaces (`line length`, `quick save`); keys and values are padded with tabs. `;` starts a comment, also after a value. Every game has the same 30 sections (`[main window]`, `[default font]`, `[message window]`, `[select window]`, `[system button]`, `[title phase]`, `[config screen]`, `[museum phase - cg]` and so on); some add `[map phase]`, `[extra window]`, `[pcall parameter]`, `[detailed sound setting]`, `[detailed effect setting]`. No section repeats. A key repeats only in `[bu color adjustment]` (five games, one or two keys each), sometimes with a different value.
+Loose next to `bsxx.dat`. Shift-JIS, CRLF, INI style: `[section]` lines, then `key = value`. Keys hold spaces (`line length`, `quick save`); keys and values are padded with tabs. `;` starts a comment, also after a value. Names are compared exactly, case included; a key given twice keeps its last value; a section named twice continues the first (Read). The 2023 reader also stops reading the rest of the file at a line it cannot take (a line with no `=`, a key with an empty value, a `[` line with no name); the runtime skips such a line and goes on. Every game has the same 30 sections (`[main window]`, `[default font]`, `[message window]`, `[select window]`, `[system button]`, `[title phase]`, `[config screen]`, `[museum phase - cg]` and so on); some add `[map phase]`, `[extra window]`, `[pcall parameter]`, `[detailed sound setting]`, `[detailed effect setting]`. No section repeats. A key repeats only in `[bu color adjustment]` (five games, one or two keys each), sometimes with a different value.
 
 Value forms seen:
 
@@ -110,6 +111,8 @@ In `define.bsa`: `museum_buex_layout`, `bgv_layout` (all games), `system_config_
 - A file is one value, normally an object `{ ... }`.
 - Object members are `key: value`; keys are bare names or quoted strings (`"L00_001_01": "..."` in `scene_name.db`).
 - Arrays `[ ... ]`. Commas are optional between members and items: array rows on their own lines have none, `pos:[424, 5]` has one.
+- Strings are in `"` or `'`. The text between the quotes is kept as written: a backslash only stops the next character (or the four after `\u`) from ending the string, and nothing is turned into another character (Read). The 2023 reader also takes `true`, `false`, `null`, `/` and `%`, and `+` joins two strings; no file uses these.
+- When a key is given twice in one object, the first is the one found (Read).
 - Values: quoted strings, integers, floats (`.5`, `0.094`), negative numbers, and sums with `+ - * ( )` (`1024-(80+128)`). No bare words as values.
 - `;` starts a comment to the end of the line.
 

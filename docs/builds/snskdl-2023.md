@@ -237,3 +237,15 @@ How these fit together is in [../sound.md](../sound.md).
 | `bsxx.ini` four bytes: reader (+0x74 to +0x77, u16 at +0x78 and +0x7A) and the defaults of the base constructor | 0x43C510, 0x43C7E0, 0x43C820, 0x43C320 |
 | Select item: init (told only whether it was picked: flag 0 or 1), draw (frame, tint, icon) | 0x405E80, 0x406050 |
 | Slot viewer text colour: loader sets 0 to white | 0x4E0BD0 |
+| `bsxx.cfg` reader (std::map of sections), section get (reused), key store (last duplicate wins), key getter, exact wide-char name compare | 0x476DA0, 0x477560, 0x477870, 0x476550, 0x404190, 0x425C80, 0x4029B0 |
+| Layout (brace) reader: object, value, string and key (quotes `"` or `'`, raw text), whitespace and `;` comment skip, member lookup (first match), exact compare, `true/false/null` helper | 0x434EA0, 0x434CE0, 0x434750, 0x434680, 0x4345B0, 0x4340B0, 0x4346D0 |
+| Main loop (`Sleep(1)`, no frame limit) and GDI present | 0x446CA0, 0x490630 |
+| Reset defaults: text speed `+0x844`, auto speed `+0x848` (0.5, constant at 0x57FB34) | 0x44E2F0 |
+| Rule picture: file loader keeps the picture's own size; kernels 3 and 4 walk bytes linearly; transition dispatcher | 0x492140, 0x444C40; 0x439FB0, 0x43A000; 0x461530 |
+| Picture opacity: blitter reads the byte at `+0x68`; header opacity set; action alpha apply; image object draw and vtable | 0x494330; 0x492640; 0x501620; 0x5006B0, 0x57857C |
+| Voice manager: per-frame ducking (no speaker filter), play (one record per name prefix, message track `+0x18`, loop track `+0x38`, track reused), stop by prefix | 0x466620; 0x467000, 0x469070; 0x467250 |
+| Tall picture shift (bustup vtable 0x57870C slot 0x70; first part height and offset; floor; added to y) | 0x4FA780; 0x429B40 |
+| Layer script attach (casts to the parts class; kinds 2, 0xB, 0x10, 0x11, 0x12 are parts, others log `変更できないlayerです`) and the parts creators | 0x42BD60, 0x501380; 0x42EB70, 0x42EC80, 0x42F0C0, 0x42F1D0, 0x42F2E0 |
+| Camera anchor name (only the bustup object returns one; key from name chars 0 to 4 and 9) | 0x42C390, 0x4299C0, 0x45BA70 |
+| Museum wheel handlers (vtable 0x57D374 slots 0x6C and 0x70; mode 2 CG viewer, 3 scene step, 4 bu background and characters), scene step, bu wheel | 0x4C4400, 0x4C4530; 0x4C8AC0; 0x4A2810 |
+| Layer list dirty-rect redraw (core virtual, no direct caller) | 0x410640 |
