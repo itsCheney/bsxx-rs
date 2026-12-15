@@ -16,7 +16,7 @@ use super::config::{
 };
 use super::dialog::{Confirm, Yes};
 use super::title::LABEL_TITLE;
-use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
+use super::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, Canvas};
 use crate::picture::{load_picture, Picture};
 use crate::session::Options;
@@ -244,22 +244,6 @@ fn pos_key(sec: &Section, key: &str) -> Option<(i32, i32)> {
     Some((v.first().copied()?? as i32, v.get(1).copied()?? as i32))
 }
 
-/// Makes a picture transparent where it has the colour of its first pixel
-/// (the sub screen pictures are drawn on a plain grey sheet).
-fn keyed(mut pic: Picture) -> Picture {
-    for p in &mut pic.parts {
-        if p.rgba.len() >= 4 {
-            let key = [p.rgba[0], p.rgba[1], p.rgba[2]];
-            for px in p.rgba.chunks_exact_mut(4) {
-                if px[..3] == key {
-                    px[3] = 0;
-                }
-            }
-        }
-    }
-    pic
-}
-
 struct Loader<'a, 'b> {
     ctx: &'a mut ScreenCtx<'b>,
 }
@@ -281,11 +265,11 @@ impl Loader<'_, '_> {
     }
 
     /// Base, hit table and the two marks of a section.
-    fn page(&mut self, sec: &Section, keyed_base: bool) -> Page {
+    fn page(&mut self, sec: &Section) -> Page {
         let mut page = Page::default();
         if let Some(p) = sec.get("config base").or_else(|| sec.get("base")) {
             let p = self.pic(p);
-            page.base = if keyed_base { p.map(keyed) } else { p };
+            page.base = p;
         }
         if let Some(h) = sec.get("hit table").and_then(|n| self.pic(n)) {
             page.mask = HitMask::from_picture(&h, NONE);
@@ -351,7 +335,7 @@ impl ClassicConfig {
         sec.get("config base")?;
         let size = ctx.size;
         let mut l = Loader { ctx };
-        let mut main = l.page(sec, false);
+        let mut main = l.page(sec);
         let marks = [
             ("screen mode", 0, Mark::Full),
             ("square mode", 1, Mark::Square),
@@ -436,11 +420,11 @@ impl ClassicConfig {
             );
         }
         // The channel numbers are those of the original's setter (Read): 0 is
-        // the master volume, 1 the BGM, 2 and 3 the two sound groups, 4 and 5
-        // the two voice groups and 6 the BGM level while a voice plays. Which
-        // sound group is the effects and which the ambience, and which voice
-        // group is the background voice, follows the labels of the base
-        // picture (Guess).
+        // the master volume, 1 the BGM, 2 the sound effects (`se`, which also
+        // sets the volume of the system sounds), 3 the ambience (`bgs`), 4 the
+        // voice and 5 the background voice (`bgv`) and 6 the BGM level while
+        // a voice plays; the default volumes of the engine use the same
+        // numbers for the same keys.
         let vols = [
             Param::Master,
             Param::Bgm,
@@ -470,7 +454,7 @@ impl ClassicConfig {
             l.button(&mut main, sec, k, id, role);
         }
         let effects = cfg.section("detailed effect setting").map(|s| {
-            let mut p = l.page(s, true);
+            let mut p = l.page(s);
             for (k, id, e) in [
                 ("effect mode", 0, Eff::Wipe),
                 ("layer action", 1, Eff::Layer(0)),
@@ -499,7 +483,7 @@ impl ClassicConfig {
             p
         });
         let voice = cfg.section("detailed sound setting").map(|s| {
-            let mut p = l.page(s, true);
+            let mut p = l.page(s);
             l.mark(&mut p, s, "voice play", 0, Mark::VoicePlay);
             l.slider(&mut p, s, "volume0", Param::ActorVoice, (100, 2, 3));
             l.slider(&mut p, s, "volume1", Param::ActorBgv, (101, 4, 5));
@@ -717,16 +701,9 @@ impl Screen for ClassicConfig {
                 self.drag = None;
                 self.press.up();
             }
-            // Guess: the back key closes a sub screen, then the screen (the
-            // original maps Escape to closing the game window; the right
-            // button and Tab are its back events).
-            Input::Key(KeyCode::Escape) => {
-                if self.mode == Mode::Main {
-                    ctx.close(ScreenResult::Resume);
-                } else {
-                    self.mode = Mode::Main;
-                }
-            }
+            // Read: the original takes Escape as a request to close the game
+            // window (a yes/no box "quit?"), not as a back key, so the
+            // screen leaves it alone.
             _ => {}
         }
     }
@@ -891,6 +868,28 @@ mod tests {
         assert!((r.options.text_speed - 0.5).abs() < 1e-6);
         click(&mut s, &mut r, 70, 52);
         assert!(r.options.text_speed.abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_sub_screen_picture_keeps_its_own_alpha() {
+        let mut r = rig();
+        r.assets.add("dbase", pic_solid(120, 100, [0, 0, 0, 128]));
+        let mut s = open(&mut r);
+        let mut before = Canvas::new(120, 100);
+        s.draw_page(&s.main, &mut before, &r.options);
+        r.options.effects = u32::MAX;
+        click(&mut s, &mut r, 62, 12);
+        assert_eq!(s.mode, Mode::Effects);
+        let mut after = Canvas::new(120, 100);
+        s.draw_page(&s.main, &mut after, &r.options);
+        s.draw_page(s.page(), &mut after, &r.options);
+        // Read: the picture is blended by its own alpha plane, not keyed
+        // by the colour of its first pixel: the corner is the page seen
+        // through a half-black veil.
+        let at = |c: &Canvas| c.rgba[(95 * 120 + 115) * 4..][..3].to_vec();
+        let (b, a) = (at(&before), at(&after));
+        assert!(b[0] > 0, "the page is not black there");
+        assert_eq!(a[0], ((u32::from(b[0]) * 128) >> 8) as u8);
     }
 
     #[test]

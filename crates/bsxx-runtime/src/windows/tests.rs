@@ -483,8 +483,8 @@ fn a_picked_item_shows_the_second_frame() {
     // Three items of 4 px with gaps of 4: total 20, top = 40 - 10 = 30.
     assert!(is(px(&c, 27, 30), YELLOW));
     assert!(is(px(&c, 27, 38), CYAN));
-    // A count of 2 or more keeps the first frame (a Guess).
-    assert!(is(px(&c, 27, 46), YELLOW));
+    // The count is only a flag: 9 picks show the second frame as well.
+    assert!(is(px(&c, 27, 46), CYAN));
 }
 
 #[test]

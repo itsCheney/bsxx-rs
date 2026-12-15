@@ -5,7 +5,8 @@
 //! Windows are not part of the composed scene. They are drawn at the moment a
 //! picture of the screen is asked for, in the order message, game, information,
 //! extra (Read: the message window draws first and then the other windows in
-//! the order they were made), then the select window (Guess for its place).
+//! the order they were made), then the select window (still a Guess for its
+//! place).
 
 pub mod cfg;
 pub mod text;
@@ -943,10 +944,9 @@ impl Windows {
         for (i, text) in s.items.iter().enumerate() {
             let (x, y) = l.at[i];
             let count = s.counts[i];
-            // Read: the frame is the pick count while it is below the frame
-            // count (so 1 after a first pick). Guess: a count of 2 or more
-            // keeps the first frame.
-            let frame = if count < 2 { i32::from(count) } else { 0 };
+            // Read: the item is told only whether it was picked before (the
+            // count is turned into 0 or 1), and that is its frame.
+            let frame = i32::from(count != 0);
             self.draw_strip(canvas, &d.item, 2, frame, x, y);
             let mut t = text.clone();
             text::align_lines(&mut t, style, d.alignment);
@@ -978,8 +978,10 @@ impl Windows {
             self.draw_buttons(canvas, 1, st);
             // The lamps sit at the window's origin plus their own place; the
             // window's own draw puts them right after its base picture
-            // (Read). Whether the buttons come before or after them is not
-            // known (Guess: after). Frame 1 is lit.
+            // (Read), and that draw does not draw the system buttons. They
+            // are separate objects of the window list, and the order
+            // between the window and them was not followed (Guess: the
+            // buttons first). Frame 1 is lit.
             let origin = self.button_origin(1);
             self.draw_icon_at(canvas, &g.autoex, st.lamps[0] as i32, origin);
             self.draw_icon_at(canvas, &g.cut_in, st.lamps[1] as i32, origin);

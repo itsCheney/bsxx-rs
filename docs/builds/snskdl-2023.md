@@ -224,3 +224,16 @@ How these fit together is in [../sound.md](../sound.md).
 | Select window: vtable, hover update, item vtable, item hover test, pick-count read, item open | 0x57715C, 0x406A80; 0x57713C, 0x405F90; 0x403D70; 0x406360 |
 | `is animeted` handler, `ActionType` handler; layer action level test; settings word (bit 1 skip, bit 2 auto) | 0x417870, 0x417840; 0x4046E0; 0x4048C0 |
 | View look-at mode: set target, camera table lookup, layer name for a layer number; camera table loader | 0x45BBD0, 0x45BA70, 0x42C390; 0x44C7B0 |
+| CG gallery: slot draw (numbers: total first from the right, slash, unlocked), page rebuild | 0x4C6000, 0x4C6640 |
+| CG thumbnails: worker (picture by name, cache file, else compose variant 0 and write the cache), compose, layer list builder with the `:` tag, slot state machine | 0x454E10, 0x454C10, 0x455070, 0x455810 |
+| CG list vtable: name getter (strips `*`), compose variant, unlocked test, variant count, current variant index | 0x471CD0, 0x471BA0, 0x4717A0, 0x471ED0, 0x471D50 |
+| Layer object classes of the `:` tag (cut-in 0xB, steam 0x10, cut-in steam 0x11, 0x12) | 0x42CC20, 0x42D150, 0x42D210, 0x42D2D0 |
+| CG viewer: click, set picture, effect bit tests for the switches (cut-in, steam, jerk) | 0x502A00, 0x502DD0; 0x404710, 0x404730, 0x404770 |
+| Config layout screen (extended): begin, hover and draw, click, initialise | 0x4D8EA0, 0x4D9230, 0x4D9930, 0x4D9B30 |
+| Config control base: hover frames (disabled 4, on 3, rest 1, hover 2), disabled test (master bit off), on test | 0x4D4E60, 0x4D5020, 0x4D4FB0 |
+| Window procedure Escape (key 0x1B sends the close message), close handler with the quit box | 0x447860, 0x40DC70 |
+| Classic config: slider setter (channels 0 to 6), sub screen draw (copy of the parent, then the base with its own alpha) | 0x4CDA90, 0x4CE330 |
+| Backlog: wheel step from the settings byte at +0x74 (events 0x10006 and 0x10007), knob start and length (`+0x698`, `+0x69C`, ratio `lines / total` at `+0x690`), row set (text then name run), voice list play | 0x40BB60, 0x4CC750, 0x4CBAA0 (init), 0x4CC120 (draw and hit), 0x499080, 0x466940 |
+| `bsxx.ini` four bytes: reader (+0x74 to +0x77, u16 at +0x78 and +0x7A) and the defaults of the base constructor | 0x43C510, 0x43C7E0, 0x43C820, 0x43C320 |
+| Select item: init (told only whether it was picked: flag 0 or 1), draw (frame, tint, icon) | 0x405E80, 0x406050 |
+| Slot viewer text colour: loader sets 0 to white | 0x4E0BD0 |

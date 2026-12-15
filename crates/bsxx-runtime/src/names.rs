@@ -12,6 +12,12 @@ pub struct HeroNames {
     pub given: String,
     /// The text of `\A`.
     pub family: String,
+    /// Read: the first of the four bytes after the strings of `bsxx.ini`
+    /// (default 1) is the number of entries the log screen scrolls for a
+    /// wheel notch or a page key (the input handler passes it, signed, to
+    /// the screen's scroll). It sits here because it comes from the same
+    /// file.
+    pub log_step: i8,
 }
 
 impl Default for HeroNames {
@@ -19,6 +25,7 @@ impl Default for HeroNames {
         HeroNames {
             given: "名前".to_string(),
             family: "苗字".to_string(),
+            log_step: bsxx_format::ini::DEFAULT_BYTES[0] as i8,
         }
     }
 }
@@ -31,6 +38,7 @@ impl HeroNames {
             Some(i) => HeroNames {
                 given: i.given_name,
                 family: i.family_name,
+                log_step: i.bytes[0] as i8,
             },
             None => HeroNames::default(),
         }
@@ -81,6 +89,7 @@ mod tests {
         HeroNames {
             given: "Taro".into(),
             family: "Yamada".into(),
+            log_step: 1,
         }
     }
 
@@ -108,6 +117,7 @@ mod tests {
         let n = HeroNames {
             given: "\\A".into(),
             family: "x".into(),
+            log_step: 1,
         };
         assert_eq!(n.expand("\\B"), "\\A");
     }
@@ -122,5 +132,8 @@ mod tests {
         assert_eq!(HeroNames::from_ini(Some(&d)), names());
         assert_eq!(HeroNames::from_ini(Some(&d[..4])), HeroNames::default());
         assert_eq!(HeroNames::from_ini(None), HeroNames::default());
+        // The first byte after the strings is the log screen's step.
+        d.extend([4, 3, 1, 0, 0, 0, 0, 0]);
+        assert_eq!(HeroNames::from_ini(Some(&d)).log_step, 4);
     }
 }

@@ -9,7 +9,7 @@
 use super::button::{self, HitMask, Hover, Press, Strip, SysSound};
 use super::dialog::{draw_text, Confirm, Yes};
 use super::title::LABEL_TITLE;
-use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
+use super::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{load_picture, Part, Picture, BLEND_ALPHA};
 use crate::session::Options;
@@ -125,7 +125,11 @@ pub fn reset_options_for(o: &mut Options, cfg: Option<&GameCfg>, classic: bool) 
     o.voice_mode = 0;
     o.bgm_selector = 0;
     o.window_color = [0, 0, 0, 0x80];
-    // Guess: the per-actor settings go back too.
+    // Guess: the per-actor settings go back too. The engine's reset routine
+    // (volumes, colour, option word, layer actions, dress state) leaves
+    // them alone, and the layout reset buttons dispatch through a control
+    // class that the factory table does not list, so what they reset was
+    // not found.
     o.actor_voice_on = [true; ACTORS];
     o.actor_voice = [1.0; ACTORS];
     o.actor_bgv = [1.0; ACTORS];
@@ -148,7 +152,9 @@ pub fn push_volumes(o: &Options, sound: &mut bsxx_audio::Sound) {
     v.voice = o.voice_volume;
     v.bgv = o.bgv_volume;
     // Guess: speaker `n` of the sound side is actor `n + 1`; a switched-off
-    // actor is silent.
+    // actor is silent. The controls test one bit per actor of the voice
+    // manager's flag word, but the voice start path that applies it was
+    // not followed to the mixer.
     v.speaker_voice = (0..ACTORS)
         .map(|i| {
             if o.actor_voice_on[i] {
@@ -278,12 +284,15 @@ impl Setting {
         }
     }
 
-    /// Detail effects can only be chosen while the master switch is on.
-    /// Read in the classic screen (the detail button does nothing and the
-    /// switches show off); Guess for the layout screen's disabled frame.
+    /// Detail effects can only be chosen while the master switch is on
+    /// (Read in the classic screen: the detail button does nothing and the
+    /// switches show off; Read in the layout screen: the effect, cut-in,
+    /// steam, jerk, layer action and wipe switches answer "disabled" while
+    /// the master bit is off and show their fourth frame, but the under hair
+    /// and ahe switches never do).
     pub fn disabled(self, o: &Options) -> bool {
         let detail = match self {
-            Setting::Fx(m) => m != FX_ALL,
+            Setting::Fx(m) => !matches!(m, FX_ALL | FX_UNDER_HAIR | FX_AHE),
             Setting::Layer(_) | Setting::Wipe => true,
             _ => false,
         };
@@ -883,8 +892,9 @@ impl Screen for ConfigScreen {
                 self.drag = None;
                 self.press.up();
             }
-            // Guess: the back key closes the screen like the back button.
-            Input::Key(KeyCode::Escape) => ctx.close(ScreenResult::Resume),
+            // Read: the original takes Escape as a request to close the game
+            // window (a yes/no box "quit?"), not as a back key, so the
+            // screen leaves it alone.
             _ => {}
         }
     }
@@ -926,7 +936,8 @@ impl Screen for ConfigScreen {
         if let Some((_, p)) = self.preview.as_ref().filter(|(c, _)| *c == self.cat) {
             {
                 // Guess: the sample window shows the chosen background
-                // colour under its picture; the text is shown whole.
+                // colour under its picture; the text is shown whole. The
+                // control's draw was not traced to a fill.
                 let w = p.base.width as i32;
                 let h = p.base.height as i32;
                 let [r, g, b, a] = o.window_color;
@@ -1023,6 +1034,10 @@ mod tests {
         // The master switch off disables the detail switches.
         Setting::Fx(FX_ALL).press(&mut o, false);
         assert!(Setting::Fx(FX_STEAM).disabled(&o));
+        assert!(Setting::Wipe.disabled(&o));
+        // Under hair and ahe stay usable.
+        assert!(!Setting::Fx(FX_UNDER_HAIR).disabled(&o));
+        assert!(!Setting::Fx(FX_AHE).disabled(&o));
         assert!(!Setting::Layer(1).on(&o));
         Setting::ScreenMode.press(&mut o, false);
         assert!(o.full_screen);

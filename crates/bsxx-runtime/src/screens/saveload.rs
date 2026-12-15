@@ -1181,8 +1181,8 @@ impl SaveLoad {
             line_length: f.line_length,
             prohibited: text::prohibited_set(&f.prohibited),
         };
-        // Guess: a text colour of 0 means white.
-        let c = if v.text_color & 0xFF_FFFF == 0 {
+        // Read: a text colour of 0 in the cfg is stored as white.
+        let c = if v.text_color == 0 {
             0xFF_FFFF
         } else {
             v.text_color

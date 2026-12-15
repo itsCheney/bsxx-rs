@@ -20,11 +20,6 @@ use std::cell::RefCell;
 /// Entries the ring holds (Read).
 pub const RING: usize = 50;
 
-/// Rows a wheel notch scrolls. Guess: the original scrolls by a byte of
-/// the system settings (a notch with a fraction would scroll nothing);
-/// the place that sets the byte was not found.
-const WHEEL_ROWS: i32 = 3;
-
 /// The text shown when the log is empty (Read).
 const EMPTY_TEXT: &str = "ログがありません";
 
@@ -97,16 +92,15 @@ pub fn ring_entries(vm: &Vm) -> Vec<Entry> {
 }
 
 /// The bar knob: where it starts and how long it is, in pixels of a bar
-/// `len` long. The original draws a part of the bar picture and the whole
-/// bar when everything fits (Read); Guess: the part is `lines / total` of
-/// the bar and moves in proportion to the position (the expression is
-/// not recoverable from the decompile).
+/// `len` long (Read). The length is `len * lines / total` and the start is
+/// `len * top / total`, both cut to whole pixels; when everything fits the
+/// knob is the whole bar. `max` is only the largest `top`.
 pub fn knob(top: usize, max: usize, lines: usize, total: usize, len: u32) -> (u32, u32) {
     if total <= lines || max == 0 {
         return (0, len);
     }
-    let klen = ((len as u64 * lines as u64 / total as u64) as u32).clamp(1, len);
-    let start = (len - klen) as u64 * top.min(max) as u64 / max as u64;
+    let klen = (len as u64 * lines as u64 / total as u64) as u32;
+    let start = len as u64 * top.min(max) as u64 / total as u64;
     (start as u32, klen)
 }
 
@@ -234,6 +228,11 @@ impl Backlog {
         })
     }
 
+    /// Entries for a wheel notch or a page key.
+    fn notch(&self, ctx: &ScreenCtx) -> i32 {
+        i32::from(ctx.options.hero.log_step)
+    }
+
     /// Scrolls by `delta` entries, within the log. Returns whether it moved.
     fn scroll(&mut self, delta: i32) -> bool {
         let to = (self.top as i64 + delta as i64).clamp(0, self.max as i64) as usize;
@@ -289,11 +288,10 @@ impl Backlog {
                     return;
                 };
                 if let Some(snd) = ctx.sound.as_mut() {
-                    // Guess: a replay cuts what plays; the original plays
-                    // the voices of the row one after another, here only
-                    // the first one plays.
+                    // Read: a replay cuts what plays, then starts every
+                    // voice of the row at once.
                     snd.stop_voices();
-                    if let Some(v) = e.voices.first() {
+                    for v in &e.voices {
                         snd.voice_play(v, None);
                     }
                 }
@@ -302,8 +300,12 @@ impl Backlog {
     }
 
     /// The bitmap of the entry at row `r`: the speaker on a first line in
-    /// the name colour (Guess: the original draws the name after the text
-    /// and the place is not known), then the text below.
+    /// the name colour, then the text below. Guess: the original sets the
+    /// row text first and then draws the name as a separate glyph run in
+    /// the name colour from x 0 of the same row object, with a fixed y
+    /// argument; the row layout is not recoverable because the text
+    /// object's own placement goes through the text-draw routine, where
+    /// the trail went dark.
     fn row_bitmap(&self, ui: &crate::windows::Windows, e: &Entry) -> Bitmap {
         let size = (self.width.max(1), self.pitch);
         let lh = ui.line_height();
@@ -382,17 +384,21 @@ impl Screen for Backlog {
             }
             Input::Up(..) => self.press.up(),
             // Wheel up and PageUp show older text.
+            // Read: a notch and the page keys are the same two events; the
+            // input handler gives the screen the signed byte of the system
+            // settings that `bsxx.ini` fills (`HeroNames::log_step`, 1 in the
+            // games checked), as entries to scroll.
             Input::Wheel(d) if d > 0 => {
-                self.scroll(-WHEEL_ROWS);
+                self.scroll(-self.notch(ctx));
             }
             Input::Wheel(d) if d < 0 => {
-                self.scroll(WHEEL_ROWS);
+                self.scroll(self.notch(ctx));
             }
             Input::Key(KeyCode::PageUp) => {
-                self.scroll(-WHEEL_ROWS);
+                self.scroll(-self.notch(ctx));
             }
             Input::Key(KeyCode::PageDown) => {
-                self.scroll(WHEEL_ROWS);
+                self.scroll(self.notch(ctx));
             }
             Input::RightDown(..) | Input::Key(KeyCode::Tab) | Input::Key(KeyCode::Escape) => {
                 ctx.close(ScreenResult::Resume);
@@ -502,17 +508,35 @@ mod tests {
         let mut b = Backlog::open(&mut ctx).unwrap();
         // Five entries, two rows: the last page starts at entry 3.
         assert_eq!((b.top, b.max), (3, 3));
-        // Wheel up shows older text, three entries a notch, and stops at 0.
+        // Wheel up shows older text, one entry a notch (the first byte of
+        // the ini, 1 by default), and stops at 0.
         b.input(&mut ctx, Input::Wheel(1));
-        assert_eq!(b.top, 0);
+        assert_eq!(b.top, 2);
+        b.input(&mut ctx, Input::Key(KeyCode::PageUp));
+        assert_eq!(b.top, 1);
+        b.input(&mut ctx, Input::Wheel(1));
         b.input(&mut ctx, Input::Wheel(1));
         assert_eq!(b.top, 0);
         // Wheel down and PageDown go forward and stop at the end.
         b.input(&mut ctx, Input::Wheel(-1));
-        assert_eq!(b.top, 3);
-        b.input(&mut ctx, Input::Key(KeyCode::PageUp));
-        assert_eq!(b.top, 0);
+        assert_eq!(b.top, 1);
         b.input(&mut ctx, Input::Key(KeyCode::PageDown));
+        assert_eq!(b.top, 2);
+    }
+
+    #[test]
+    fn the_notch_is_the_ini_byte() {
+        let mut r = rig(&five());
+        r.options.hero.log_step = 3;
+        let mut ctx = r.ctx();
+        let mut b = Backlog::open(&mut ctx).unwrap();
+        b.input(&mut ctx, Input::Wheel(1));
+        assert_eq!(b.top, 0);
+        b.input(&mut ctx, Input::Wheel(-1));
+        assert_eq!(b.top, 3);
+        // A step of 0 scrolls nothing.
+        ctx.options.hero.log_step = 0;
+        b.input(&mut ctx, Input::Wheel(1));
         assert_eq!(b.top, 3);
     }
 

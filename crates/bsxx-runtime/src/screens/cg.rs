@@ -5,7 +5,7 @@
 //! of the list, plus the names the script marked since (opcode 0x25).
 
 use super::button::Strip;
-use super::config::{FX_CUTIN, FX_STEAM, FX_UNDER_HAIR};
+use super::config::{FX_AHE, FX_ALL, FX_CUTIN, FX_JERK, FX_STEAM, FX_UNDER_HAIR};
 use super::draw::{draw_number, fill, scale_box};
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, blit_part, Canvas};
@@ -42,8 +42,10 @@ pub fn merged_seen(dat: &CgDat, saved: &[u8], marked: &[String]) -> Vec<u8> {
 }
 
 /// The picture name of a list entry: anything from a `:` on is a tag and not
-/// part of the name. Guess: the tag only marks the entry (`:s` and `:cs` in
-/// the data) and the picture is the one without it.
+/// part of the name. Read: the tag picks the class of the layer the picture
+/// is loaded into (`:s` steam, `:c` cut-in, `:cs` cut-in with steam, `:j`
+/// the class of kind 0x12); the picture is the one without the tag, drawn at
+/// the origin. The animation of those classes is not done.
 pub fn picture_name(entry: &str) -> &str {
     entry.split(':').next().unwrap_or(entry)
 }
@@ -60,10 +62,9 @@ pub fn compose_variant(
         let Some(name) = dat.names.get(i as usize) else {
             continue;
         };
-        // A name starting with `*` only stands for "always seen".
-        if name.starts_with('*') {
-            continue;
-        }
+        // A name starting with `*` always counts as seen; the picture is the
+        // name without the star (Read: the name getter of the list skips it).
+        let name = name.strip_prefix('*').unwrap_or(name);
         match load_picture(ctx.assets, picture_name(name), size.0, size.1) {
             Some(p) => blit(&mut canvas, &p, 0, 0, 255),
             None => ctx.report(format!("cg picture not found: {name:?}")),
@@ -202,9 +203,12 @@ impl Gallery {
 
     /// Makes the thumbnails of the current page. The game keeps them as
     /// pictures in its `cache` folder (a graphics file of 128 x 96, Read);
-    /// a slot without a cache file gets the first unlocked variant composed
-    /// and scaled down (Guess: the original makes the same in its worker
-    /// threads and writes the file).
+    /// a slot without a cache file gets the first variant of its CG (variant
+    /// 0, unlocked or not) composed and scaled down (Read: the original's
+    /// worker thread looks for the picture by name, then the file in the
+    /// cache folder, then composes the layers of variant 0, scales them by
+    /// `thumbnail ratio` and writes the file; only slots with an unlocked
+    /// variant get a thumbnail at all).
     fn build_thumbs(&mut self, ctx: &mut ScreenCtx) {
         self.thumbs.clear();
         for slot in 0..self.slots() {
@@ -221,8 +225,7 @@ impl Gallery {
                 .and_then(|p| p.first().cloned());
             let part = cached.or_else(|| {
                 let cg = self.cg(slot)?;
-                let v = *self.dat.unlocked_variants(cg, &self.seen).first()?;
-                let images = cg.variants[v].images.clone();
+                let images = cg.variants.first()?.images.clone();
                 let dat = self.dat.clone();
                 let full = compose_variant(ctx, &dat, &images, ctx.size);
                 Some(scale_box(&full, THUMB.0, THUMB.1))
@@ -292,12 +295,15 @@ impl Gallery {
                 );
             }
             if let (Some((digits, nx, ny, space)), Some(cg)) = (&self.numbers, self.cg(slot)) {
-                // Guess: the original draws the slot number to the right,
-                // a slash, and the count of unlocked variants to its left.
+                // Read: the number of variants of the CG is drawn first (its
+                // ones digit at the place, higher digits `space` further, the
+                // space being negative), then the slash, then the number of
+                // unlocked variants; so it reads `unlocked / total`.
                 let unlocked = self.dat.unlocked_variants(cg, &self.seen).len() as u32;
+                let total = cg.variants.len() as u32;
                 let (ox, oy) = (x + nx, y + ny);
-                let width = slot.to_string().len() as i32;
-                draw_number(canvas, digits, slot as u32, 1, ox, oy, *space);
+                let width = total.to_string().len() as i32;
+                draw_number(canvas, digits, total, 1, ox, oy, *space);
                 digits.draw(canvas, ox + space * width, oy, 10, 255);
                 draw_number(
                     canvas,
@@ -414,13 +420,24 @@ pub fn step(dat: &CgDat, seen: &[u8], at: At, forward: bool) -> At {
     }
 }
 
+/// Whether a switch of the viewer shows its "on" frames. Read: the cut-in,
+/// steam and jerk switches need the master effect bit too; the under hair
+/// and ahe switches test their own bit only.
+fn switch_on(effects: u32, bit: u32) -> bool {
+    match bit {
+        0 => false,
+        FX_UNDER_HAIR | FX_AHE => effects & bit != 0,
+        _ => effects & FX_ALL != 0 && effects & bit != 0,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ViewHit {
     Prev,
     Next,
     Exit,
-    /// A button that is drawn but not done.
-    Other,
+    /// A button that is drawn but not done (its place in `others`).
+    Other(usize),
     Picture,
 }
 
@@ -442,6 +459,8 @@ pub struct Viewer {
     digits: Option<Strip>,
     now_pos: (i32, i32, i32),
     all_pos: (i32, i32, i32),
+    /// Digits of the two numbers at least (`figures`, 2 when missing).
+    figures: usize,
     hover: Option<ViewHit>,
     size: (u32, u32),
     reported: bool,
@@ -487,7 +506,9 @@ impl Viewer {
             others: [
                 ("cut_in", FX_CUTIN),
                 ("hair", FX_UNDER_HAIR),
+                ("ahe", FX_AHE),
                 ("steam", FX_STEAM),
+                ("jerk", FX_JERK),
                 ("bgv detail", 0),
             ]
             .iter()
@@ -496,6 +517,10 @@ impl Viewer {
             digits,
             now_pos: (now.0, now.1, space("now cg no space")),
             all_pos: (all.0, all.1, space("all thumbs space")),
+            figures: match sec.int("figures") {
+                Some(n) if n > 0 => n as usize,
+                _ => 2,
+            },
             hover: None,
             size: (w, h),
             reported: false,
@@ -546,7 +571,7 @@ impl Viewer {
         if on(self.rect_of(&self.exit)) {
             return ViewHit::Exit;
         }
-        if self.others.iter().any(|(o, _)| {
+        if let Some(i) = self.others.iter().position(|(o, _)| {
             inside(
                 x,
                 y,
@@ -556,7 +581,7 @@ impl Viewer {
                 o.item.height,
             )
         }) {
-            return ViewHit::Other;
+            return ViewHit::Other(i);
         }
         ViewHit::Picture
     }
@@ -578,7 +603,7 @@ impl Screen for Viewer {
                 ViewHit::Prev => self.go(ctx, false),
                 ViewHit::Next | ViewHit::Picture => self.go(ctx, true),
                 ViewHit::Exit => ctx.close(ScreenResult::Resume),
-                ViewHit::Other => {
+                ViewHit::Other(_) => {
                     if !self.reported {
                         self.reported = true;
                         ctx.report("cg viewer: cut-in, hair, steam and voice buttons");
@@ -606,10 +631,10 @@ impl Screen for Viewer {
         if let Some(p) = &self.panel {
             blit(canvas, p, self.panel_pos.0, self.panel_pos.1, 255);
         }
-        // The first frame of these pictures is a plain white box; the
-        // second is the button at rest and the third under the pointer
-        // (Read: the engine's hit test looks only at the first frame, so it
-        // is the mask; which frames show rest and hover is a Guess).
+        // The first frame of these pictures is a plain white box and is the
+        // mask. Read: the arrows and the exit button show frame 1 at rest
+        // and 2 under the pointer; a switch has five frames, off and on each
+        // at rest and under the pointer (1 to 4).
         let frame = |hit: ViewHit| 1 + usize::from(self.hover == Some(hit));
         for (strip, hit) in [
             (&self.prev, ViewHit::Prev),
@@ -626,28 +651,27 @@ impl Screen for Viewer {
                 );
             }
         }
-        for (o, bit) in &self.others {
-            // Guess: the switches show their state as the second frame (off)
-            // or the third (on).
-            let on = *bit != 0 && ctx.options.effects & bit != 0;
+        for (i, (o, bit)) in self.others.iter().enumerate() {
+            let on = switch_on(ctx.options.effects, *bit);
             o.item.draw(
                 canvas,
                 self.panel_pos.0 + o.x,
                 self.panel_pos.1 + o.y,
-                1 + usize::from(on),
+                frame(ViewHit::Other(i)) + 2 * usize::from(on),
                 255,
             );
         }
         if let Some(d) = &self.digits {
-            // Guess: the numbers are the place in the page and the CGs of
-            // the page; two digits fit the 31 of a page.
-            let n = self.dat.pages[self.at.page].len() as u32;
+            // Read: the first number is the place of the picture among the
+            // variants of its CG (from 1) and the second the number of
+            // variants of the CG, both with at least `figures` digits.
+            let n = self.dat.pages[self.at.page][self.at.cg].variants.len() as u32;
             let (x, y, s) = self.now_pos;
             draw_number(
                 canvas,
                 d,
-                self.at.cg as u32 + 1,
-                2,
+                self.at.variant as u32 + 1,
+                self.figures,
                 self.panel_pos.0 + x,
                 self.panel_pos.1 + y,
                 s,
@@ -657,7 +681,7 @@ impl Screen for Viewer {
                 canvas,
                 d,
                 n,
-                2,
+                self.figures,
                 self.panel_pos.0 + x,
                 self.panel_pos.1 + y,
                 s,
@@ -710,6 +734,31 @@ mod tests {
     fn tags_are_cut_from_picture_names() {
         assert_eq!(picture_name("ev01_001_1t1:s"), "ev01_001_1t1");
         assert_eq!(picture_name("ev01"), "ev01");
+    }
+
+    #[test]
+    fn switches_follow_their_own_rule() {
+        // Cut-in, steam and jerk need the master bit; hair and ahe do not.
+        assert!(!switch_on(FX_CUTIN, FX_CUTIN));
+        assert!(switch_on(FX_ALL | FX_CUTIN, FX_CUTIN));
+        assert!(!switch_on(FX_ALL, FX_JERK));
+        assert!(switch_on(FX_AHE, FX_AHE));
+        assert!(switch_on(FX_UNDER_HAIR, FX_UNDER_HAIR));
+        assert!(!switch_on(FX_ALL, 0));
+    }
+
+    #[test]
+    fn a_star_name_loads_the_picture() {
+        use crate::screens::testkit::{msg, pic_solid, vm_after, Rig};
+        let mut r = Rig::new(vm_after(&[msg("x")], &[]), "", (8, 8));
+        r.assets.add("a", pic_solid(8, 8, [9, 8, 7, 255]));
+        let mut ctx = r.ctx();
+        let d = CgDat {
+            pages: Vec::new(),
+            names: vec!["*a".to_string()],
+        };
+        let c = compose_variant(&mut ctx, &d, &[0], (8, 8));
+        assert!(c.rgba[(8 + 1) * 4 + 3] > 200);
     }
 
     #[test]
