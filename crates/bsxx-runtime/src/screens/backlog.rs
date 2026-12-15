@@ -627,9 +627,7 @@ mod tests {
             s.run_until_blocked(10_000).unwrap(),
             Stop::Message
         ));
-        // Wheel down does nothing; wheel up opens the log, PageUp too.
-        s.input(Input::Wheel(-1));
-        assert!(!s.screen_open());
+        // Wheel up opens the log, PageUp too.
         s.input(Input::Wheel(1));
         assert_eq!(s.screen_names(), vec!["backlog".to_string()]);
         // A right click closes it again.
@@ -637,5 +635,9 @@ mod tests {
         assert!(!s.screen_open());
         s.input(Input::Key(KeyCode::PageUp));
         assert_eq!(s.screen_names(), vec!["backlog".to_string()]);
+        s.input(Input::RightDown(1, 1));
+        // Wheel down opens nothing (it goes on, like a click).
+        s.input(Input::Wheel(-1));
+        assert!(!s.screen_open());
     }
 }

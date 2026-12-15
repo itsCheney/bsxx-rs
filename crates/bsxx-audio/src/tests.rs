@@ -165,6 +165,10 @@ fn fade_in_steps() {
     );
     let out = render_ms(&mut m, 700);
     for ms in 0..700usize {
+        // A step arrives in a ramp of 10 ms (against clicks).
+        if ms % 100 < 12 && ms > 0 {
+            continue;
+        }
         let want = match ms / 100 {
             k @ 0..=4 => 0.5 * db100_to_amp(to_db100(k as f32 * 0.2)),
             _ => 0.5,
@@ -569,4 +573,55 @@ fn game_sounds_mod_after_bsa() {
     assert_eq!(&*sounds.find(Class::Bgm, "bgm01").unwrap(), STEREO);
     assert_eq!(&*sounds.find(Class::Bgm, "bgm02").unwrap(), MONO);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_volume_step_and_a_stop_are_ramped() {
+    let mut m = Mixer::new(44100);
+    m.play_source(
+        Group::Bgm,
+        "dc",
+        None,
+        Box::new(Dc::new(44100, 16384, usize::MAX)),
+        -1,
+        1.0,
+        0,
+    );
+    let first = render_ms(&mut m, 20);
+    assert!((first[0] - 0.5).abs() < 1e-3);
+    m.set_master(0.0);
+    let down = render_ms(&mut m, 30);
+    let worst = down
+        .chunks(2)
+        .zip(down.chunks(2).skip(1))
+        .map(|(a, b)| (b[0] - a[0]).abs())
+        .fold(0.0f32, f32::max);
+    assert!(worst < 0.005, "{worst}");
+    assert!(down.last().unwrap().abs() < 1e-6);
+    // A stop runs the gain down instead of cutting.
+    m.set_master(1.0);
+    let _ = render_ms(&mut m, 30);
+    m.stop_all();
+    let tail = render_ms(&mut m, 30);
+    assert!(tail[0] > 0.3 && tail[0] < 0.5);
+    assert!(tail.last().unwrap().abs() < 1e-6);
+    assert!(m.is_empty());
+}
+
+#[test]
+fn a_loud_mix_bends_instead_of_cutting() {
+    let mut m = Mixer::new(1000);
+    for _ in 0..2 {
+        m.play_source(
+            Group::Bgm,
+            "dc",
+            None,
+            Box::new(Dc::new(1000, 16384, usize::MAX)),
+            -1,
+            1.0,
+            0,
+        );
+    }
+    let out = render_ms(&mut m, 10);
+    assert!(out[0] > 0.95 && out[0] < 1.0);
 }

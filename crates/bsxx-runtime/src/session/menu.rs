@@ -22,8 +22,8 @@ pub(super) struct MenuState {
     press: Option<usize>,
     /// Buttons that show the fired frame until the time.
     lit: Vec<(usize, u64)>,
-    /// The voice the voice button plays again: file name and speaker.
-    pub(super) voice: Option<(String, Option<usize>)>,
+    /// The voices the voice button plays again (those of the last message).
+    pub(super) voice: Vec<String>,
     /// The variables of the information window (day count, time of day),
     /// looked up once.
     info_vars: std::cell::OnceCell<(Option<map::Var>, Option<map::Var>)>,
@@ -125,8 +125,10 @@ impl Session {
         }
         let replay = self.replay.is_some();
         match action {
-            Action::Skip => self.wait == Wait::Message,
-            Action::Voice => self.menu.voice.is_some() && self.sound.is_some(),
+            // Skip starts at a message wait with the windows shown; once
+            // it runs the button stays usable, as the way to stop it.
+            Action::Skip => self.skip || (self.wait == Wait::Message && !self.ui_hidden),
+            Action::Voice => !self.menu.voice.is_empty() && self.sound.is_some(),
             Action::QuickSave | Action::Save => self.menu_idle() && !replay,
             Action::QuickLoad => self.menu_idle() && !replay && self.has_quick_save(),
             Action::Load => self.menu_idle() && !replay,
@@ -145,7 +147,7 @@ impl Session {
 
     /// The frames of the system buttons (0 normal, 1 hover, 2 fired or on,
     /// 3 disabled), in the order of `Windows::buttons`.
-    pub(super) fn menu_frames(&self) -> Vec<u8> {
+    pub(crate) fn menu_frames(&self) -> Vec<u8> {
         let Some(ui) = &self.ui else {
             return Vec::new();
         };
@@ -251,20 +253,13 @@ impl Session {
             return;
         }
         let done = match a {
-            Action::Skip => {
-                self.skip = !self.skip;
-                if self.skip {
-                    self.auto = false;
-                    if self.wait == Wait::Message {
-                        self.end_wait();
-                    }
-                }
-                true
-            }
+            Action::Skip => self.skip_button(),
             Action::Voice => {
-                if let Some((name, who)) = self.menu.voice.clone() {
-                    if let Some(side) = &mut self.sound {
-                        side.sound.voice_play(&name, who);
+                let names = self.menu.voice.clone();
+                if let Some(side) = &mut self.sound {
+                    side.sound.stop_voices();
+                    for n in &names {
+                        side.sound.voice_play(n, None);
                     }
                 }
                 true

@@ -14,6 +14,7 @@ mod hide;
 mod map_phase;
 mod menu;
 mod runtime_gaps;
+mod skip;
 
 // ---- a small script assembler ----
 
@@ -117,6 +118,22 @@ impl Asm {
         if let Some(f) = face {
             let i = self.string(f);
             self.code.extend_from_slice(&0u32.to_le_bytes());
+            self.code.extend_from_slice(&i.to_le_bytes());
+        }
+        self
+    }
+
+    /// A message of kind 2: no speaker, and the voices named by constants.
+    fn message_voiced(&mut self, text: &str, voices: &[&str]) -> &mut Asm {
+        self.messages.push(text.to_string());
+        let n = self.messages.len() as u32 - 1;
+        self.code.extend_from_slice(&[0x1D, 2]);
+        self.code.extend_from_slice(&n.to_le_bytes());
+        self.code.extend_from_slice(&(-1i32).to_le_bytes());
+        self.code
+            .extend_from_slice(&(voices.len() as u32).to_le_bytes());
+        for v in voices {
+            let i = self.string(v);
             self.code.extend_from_slice(&i.to_le_bytes());
         }
         self
@@ -2466,6 +2483,7 @@ fn click_during_the_reveal_shows_the_rest_and_keeps_waiting() {
 #[test]
 fn skip_shows_text_at_once() {
     let mut s = window_session("abcd");
+    s.options.skip_unread = true;
     s.skip = true;
     s.frame().unwrap();
     s.frame().unwrap();

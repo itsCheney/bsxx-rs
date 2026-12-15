@@ -22,6 +22,7 @@ mod hide;
 mod map;
 mod menu;
 mod pointer;
+mod skip;
 pub use dress::KEY_F7;
 pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 
@@ -408,6 +409,7 @@ pub struct Session {
     pointer: (i32, i32),
     /// The game menu's buttons.
     menu: menu::MenuState,
+    sk: skip::SkipState,
     /// The windows are hidden until the next click.
     ui_hidden: bool,
     /// The scene chart of 館, when the game has `chart.db`.
@@ -516,6 +518,7 @@ impl Session {
             buttons: BTreeMap::new(),
             pointer: (-1, -1),
             menu: Default::default(),
+            sk: Default::default(),
             ui_hidden: false,
             chart: None,
             camera_db: BTreeMap::new(),
@@ -662,17 +665,19 @@ impl Session {
         }
     }
 
-    /// Plays the voice of the current message and lets it hold the auto
-    /// wait: the wait becomes the longer of the text time and the voice
-    /// length (zero while skipping). Which voice goes with a message is not
-    /// known, so the caller names it. Returns whether the file was found.
+    /// Plays a voice for the current message by name and lets it hold the
+    /// auto wait (the longer of the text time and the voice length; zero
+    /// while skipping). The session starts the voices a message lists by
+    /// itself; this is for a host that wants another one. Returns whether
+    /// the file was found.
     pub fn play_message_voice(&mut self, name: &str, speaker: Option<usize>) -> bool {
         let Some(side) = &mut self.sound else {
             return false;
         };
         let voice_ms = side.sound.voice_length_ms(name).map_or(0, u64::from);
         let found = side.sound.voice_play(name, speaker);
-        self.menu.voice = Some((name.to_string(), speaker));
+        self.menu.voice = vec![name.to_string()];
+        let _ = speaker;
         if let Some((_, text)) = &self.message {
             let old = self.auto_wait;
             let new = self.auto_wait_ms(&text.clone(), voice_ms);
@@ -999,9 +1004,21 @@ impl Session {
             if matches!(
                 ev,
                 Input::RightDown(..) | Input::Key(crate::screens::KeyCode::Tab)
-            ) && self.hide_toggle()
+            ) {
+                if self.hide_toggle() {
+                    return;
+                }
+                // Read: at a running script the button stops skip and auto.
+                if matches!(self.wait, Wait::None | Wait::Timer(_) | Wait::Effects)
+                    && self.stop_running_skip()
+                {
+                    return;
+                }
+            }
+            if matches!(ev, Input::Wheel(d) if d < 0)
+                || matches!(ev, Input::Key(crate::screens::KeyCode::PageDown))
             {
-                return;
+                self.wheel_down();
             }
             if let Input::Key(k) = ev {
                 if !self.status_key(k) {
@@ -1010,7 +1027,7 @@ impl Session {
             }
             let up = matches!(ev, Input::Wheel(d) if d > 0)
                 || matches!(ev, Input::Key(crate::screens::KeyCode::PageUp));
-            if up && matches!(self.wait, Wait::Message | Wait::Select) {
+            if up && !self.ui_hidden && matches!(self.wait, Wait::Message | Wait::Select) {
                 self.open_named("open backlog");
             }
             return;
@@ -2095,7 +2112,7 @@ impl Session {
         }
     }
 
-    fn end_wait(&mut self) {
+    pub(crate) fn end_wait(&mut self) {
         if let Some(ui) = &mut self.ui {
             ui.clear_select();
         }
@@ -2104,6 +2121,10 @@ impl Session {
         self.auto_deadline = None;
         self.ui_hidden = false;
         self.movie_stop();
+        if let Some((skip, auto)) = self.sk.saved.take() {
+            self.skip = skip;
+            self.auto = auto;
+        }
     }
 
     /// A click: ends a message wait or a plain click wait, or shows the rest
@@ -2120,10 +2141,16 @@ impl Session {
             // A click on hidden windows only shows them (Read).
             return true;
         }
+        if !matches!(self.wait, Wait::Message | Wait::Select | Wait::Map)
+            && self.stop_running_skip()
+        {
+            // Read: a click while the script runs stops skip and auto.
+            return true;
+        }
         if self.wait == Wait::Message && self.ui_revealing() {
             // Read: a click while the text is being shown stops skip and
             // auto, shows all of the text and does not end the wait.
-            self.skip = false;
+            self.stop_skip();
             self.auto = false;
             self.auto_deadline = None;
             if let Some(ui) = &mut self.ui {
@@ -2288,6 +2315,7 @@ impl Session {
         }
         self.now_ms += self.config.frame_ms.max(1) as u64;
         self.sound_sync();
+        self.skip_poll();
         self.movie_step();
         if self.screen_open() {
             // The scene and the script stand still under a screen.
@@ -2467,8 +2495,19 @@ impl Session {
                     Ok(i) if m.kind == 3 => sc.string(bsxx_format::script::CONSTANT_TABLE, i).ok(),
                     _ => None,
                 };
-                // Message voices are named by the caller (`play_message_voice`).
-                self.auto_wait = self.auto_wait_ms(&text, 0);
+                // Read: the voices of a message are the constants its
+                // opcode lists (kinds 2 and 3).
+                let voices: Vec<String> = m
+                    .names
+                    .iter()
+                    .filter_map(|&i| {
+                        sc.string(bsxx_format::script::CONSTANT_TABLE, i as usize)
+                            .ok()
+                    })
+                    .collect();
+                self.note_message(m.message as usize);
+                let voice_ms = self.start_voices(&voices);
+                self.auto_wait = self.auto_wait_ms(&text, voice_ms);
                 self.message = Some((name.clone(), text.clone()));
                 let notes = match &mut self.ui {
                     Some(ui) => ui.set_message(
@@ -2655,6 +2694,7 @@ impl Session {
                         self.report(n);
                     }
                     self.events.push(Event::Select(list));
+                    self.choice_opens();
                     self.wait = Wait::Select;
                 }
             }

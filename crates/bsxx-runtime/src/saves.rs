@@ -672,6 +672,7 @@ impl Session {
             .filter(|(_, &b)| b != 0)
             .map(|(i, &b)| (i as i32, b as u32))
             .collect();
+        self.set_read_flags(&common.read_flags);
         self.options.dress.apply_seen(&common.costume_seen, false);
         // Read: `common.dat` keeps the chart's seen bits.
         if let Some(c) = &mut self.chart {
@@ -752,6 +753,12 @@ impl Session {
         };
         c.hash = self.vm.script().save_hash();
         c.globals.clone_from(&self.vm.globals);
+        for (i, &b) in self.read_flags().iter().enumerate() {
+            match c.read_flags.get_mut(i) {
+                Some(f) => *f |= b,
+                None => c.read_flags.push(b),
+            }
+        }
         self.options.dress.store(&mut c.costume_seen, |x| x.seen);
         if let Some(chart) = &self.chart {
             let (count, rest) = chart.seen_table();

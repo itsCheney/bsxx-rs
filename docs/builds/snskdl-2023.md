@@ -252,3 +252,9 @@ How these fit together is in [../sound.md](../sound.md).
 | Camera anchor name (only the bustup object returns one; key from name chars 0 to 4 and 9) | 0x42C390, 0x4299C0, 0x45BA70 |
 | Museum wheel handlers (vtable 0x57D374 slots 0x6C and 0x70; mode 2 CG viewer, 3 scene step, 4 bu background and characters), scene step, bu wheel | 0x4C4400, 0x4C4530; 0x4C8AC0; 0x4A2810 |
 | Layer list dirty-rect redraw (core virtual, no direct caller) | 0x410640 |
+| Skip and Ctrl: Ctrl key-down (0x11) sends event 0x1000B; its handler starts skip (needs state 1, bit mask 0xF1 clear, `skip unread` or the message read); per-frame poll that ends a held skip when Ctrl and both buttons are up | 0x447860; 0x40BB60; 0x411D00 |
+| Skip button handler (state 1, bit mask 0xF7 clear, sets the skip bit, stops voices, plays `done`) | 0x40CB70 |
+| Mouse: left down with the right button held starts skip (event 0x1000B), with the middle button the hide event 0x10008; wheel up 0x10006 and down 0x10007; click 0x10000 stops skip at a running script | 0x447860; 0x40BB60 |
+| Message show routine: read byte per message (`skip unread` or read, else stops skip), voice list start (voice manager kind 4, skip flag passed), auto time from the longest voice | 0x410FB0 (called from the engine step, opcode 0x1D); voice manager start 0x467000, stop 0x467450, length 0x4684B0 |
+| Message wait reached: skip ends it at once (voices stop, state 0), else auto timer starts | 0x411A80 |
+| Choice and map phase: skip and auto saved, cleared, restored (`cease skip` drops skip from the saved copy) | 0x412DD0 |

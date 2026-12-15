@@ -34,7 +34,8 @@ pub struct App {
     /// Window pixels of the pointer.
     cursor: (f64, f64),
     mods: ModifiersState,
-    ctrl: bool,
+    /// Left and right mouse buttons held.
+    buttons: (bool, bool),
 }
 
 impl App {
@@ -50,7 +51,7 @@ impl App {
             next: Instant::now(),
             cursor: (0.0, 0.0),
             mods: ModifiersState::empty(),
-            ctrl: false,
+            buttons: (false, false),
         }
     }
 
@@ -79,9 +80,6 @@ impl App {
             .last
             .map_or(0, |t| now.duration_since(t).as_millis() as u64);
         self.last = Some(now);
-        if self.ctrl {
-            self.session.skip = true;
-        }
         if let Err(e) = self.session.advance(dt.min(MAX_STEP_MS)) {
             eprintln!("bsxx-player: {e}");
             event_loop.exit();
@@ -171,7 +169,17 @@ impl ApplicationHandler for App {
                 self.frame(event_loop);
                 self.next = Instant::now() + FRAME;
             }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                if !self.mods.control_key() {
+                    self.session.set_ctrl(false);
+                }
+            }
+            WindowEvent::Focused(false) => {
+                self.buttons = (false, false);
+                self.session.set_buttons(false, false);
+                self.session.set_ctrl(false);
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
                 let (x, y) = self.game_point();
@@ -180,10 +188,24 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 let (x, y) = self.game_point();
                 match (button, state) {
-                    (MouseButton::Left, ElementState::Pressed) => self.session.left_down(x, y),
-                    (MouseButton::Left, ElementState::Released) => self.session.left_up(x, y),
+                    (MouseButton::Left, ElementState::Pressed) => {
+                        self.buttons.0 = true;
+                        self.session.set_buttons(self.buttons.0, self.buttons.1);
+                        self.session.left_down(x, y)
+                    }
+                    (MouseButton::Left, ElementState::Released) => {
+                        self.buttons.0 = false;
+                        self.session.set_buttons(self.buttons.0, self.buttons.1);
+                        self.session.left_up(x, y)
+                    }
                     (MouseButton::Right, ElementState::Pressed) => {
+                        self.buttons.1 = true;
+                        self.session.set_buttons(self.buttons.0, self.buttons.1);
                         self.session.input(Input::RightDown(x, y))
+                    }
+                    (MouseButton::Right, ElementState::Released) => {
+                        self.buttons.1 = false;
+                        self.session.set_buttons(self.buttons.0, self.buttons.1);
                     }
                     _ => {}
                 }
@@ -201,12 +223,9 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(K::ControlLeft | K::ControlRight) = event.physical_key {
-                    if pressed {
-                        self.ctrl = true;
-                    } else if self.ctrl {
-                        self.ctrl = false;
-                        self.session.skip = false;
-                    }
+                    // Every repeat counts: the engine starts skip on each
+                    // key-down message of Ctrl.
+                    self.session.set_ctrl(pressed);
                     return;
                 }
                 if !pressed {

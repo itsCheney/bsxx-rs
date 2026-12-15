@@ -19,6 +19,9 @@ impl Session {
             self.apply_tall_view();
             return;
         }
+        if self.chord_skip() {
+            return;
+        }
         match self.wait {
             Wait::Select => {
                 self.select_input(Input::Down(x, y));

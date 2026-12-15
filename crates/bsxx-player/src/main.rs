@@ -113,6 +113,9 @@ fn run(a: &[String]) -> Result<(), String> {
         width: size.0,
         height: size.1,
         font,
+        // One script frame per display frame (60 Hz), so skip and the
+        // waits run at the pace of the original.
+        frame_ms: 16,
         ..Config::default()
     };
     let mut session = Session::new(vm, Box::new(GameAssets::new(files)), config);

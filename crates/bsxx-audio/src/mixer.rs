@@ -66,12 +66,40 @@ struct Track {
     buf: Vec<i16>,
     pos: usize,
     ended: bool,
-    /// The two source frames being interpolated, and the fraction between.
+    /// The four source frames being interpolated (`a` and `b` are the two
+    /// the output lies between) and the fraction between.
+    p: [f32; 2],
     a: [f32; 2],
     b: [f32; 2],
+    n: [f32; 2],
     phase: u64,
     /// How many frames past the end of the source have been shifted in.
     pad: u8,
+    /// The gain the track is mixed at now: it follows `amp` in a short ramp,
+    /// so a step of the volume does not click.
+    gain: f32,
+}
+
+/// Keeps a loud mix in range: below 0.95 it is left alone, above it bends
+/// toward 1 instead of cutting flat.
+fn soft_clip(v: f32) -> f32 {
+    const KNEE: f32 = 0.95;
+    let a = v.abs();
+    if a <= KNEE {
+        v
+    } else {
+        v.signum() * (KNEE + (1.0 - KNEE) * ((a - KNEE) / (1.0 - KNEE)).tanh())
+    }
+}
+
+/// Time a volume step takes to arrive, in seconds per full scale.
+const RAMP_SECS: f32 = 0.01;
+
+/// Cubic (Catmull-Rom) value between `p1` and `p2` at `t`.
+fn cubic(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    p1 + 0.5
+        * t
+        * (p2 - p0 + t * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3 + t * (3.0 * (p1 - p2) + p3 - p0)))
 }
 
 impl Track {
@@ -123,48 +151,59 @@ impl Track {
         false
     }
 
-    fn shift(&mut self) {
-        self.a = self.b;
+    /// The next source frame, or the last one held (and counted as padding)
+    /// past the end.
+    fn pull(&mut self, hold: [f32; 2]) -> [f32; 2] {
         match self.next_frame() {
-            Some(f) => self.b = f,
+            Some(f) => f,
             None => {
-                // Hold the last frame; once it is the current one we are done.
                 self.pad = self.pad.saturating_add(1);
-                self.b = self.a;
+                hold
             }
         }
+    }
+
+    fn shift(&mut self) {
+        self.p = self.a;
+        self.a = self.b;
+        self.b = self.n;
+        self.n = self.pull(self.n);
     }
 
     fn prime(&mut self) {
         match self.next_frame() {
             Some(f) => {
+                self.p = f;
                 self.a = f;
-                self.b = f;
-                self.shift_in_second();
+                self.b = self.pull(f);
+                self.n = self.pull(self.b);
             }
-            None => self.pad = 2,
+            None => self.pad = 3,
         }
     }
 
-    fn shift_in_second(&mut self) {
-        match self.next_frame() {
-            Some(f) => self.b = f,
-            None => self.pad = 1,
-        }
-    }
-
-    /// Adds `o.len() / 2` frames at amplitude `amp`.
-    fn mix(&mut self, o: &mut [f32], amp: f32) {
+    /// Adds `o.len() / 2` frames at the track's gain, which ramps toward
+    /// `amp` by `inc` per frame.
+    fn mix(&mut self, o: &mut [f32], amp: f32, inc: f32) {
         for frame in o.chunks_exact_mut(2) {
-            if self.pad >= 2 {
+            if self.pad >= 3 {
                 self.finished = true;
                 return;
             }
-            let frac = (self.phase & (ONE - 1)) as f32 / ONE as f32;
-            let l = self.a[0] + (self.b[0] - self.a[0]) * frac;
-            let r = self.a[1] + (self.b[1] - self.a[1]) * frac;
-            frame[0] += l * amp;
-            frame[1] += r * amp;
+            if self.gain != amp {
+                self.gain += (amp - self.gain).clamp(-inc, inc);
+            }
+            let t = (self.phase & (ONE - 1)) as f32 / ONE as f32;
+            let (l, r) = if t == 0.0 {
+                (self.a[0], self.a[1])
+            } else {
+                (
+                    cubic(self.p[0], self.a[0], self.b[0], self.n[0], t),
+                    cubic(self.p[1], self.a[1], self.b[1], self.n[1], t),
+                )
+            };
+            frame[0] += l * self.gain;
+            frame[1] += r * self.gain;
             self.phase = (self.phase & (ONE - 1)) + self.step;
             while self.phase >= ONE {
                 self.phase -= ONE;
@@ -224,6 +263,9 @@ pub struct Mixer {
     frame: u64,
     master: f32,
     tracks: Vec<Track>,
+    /// Stopped tracks that still run out their gain in a short ramp, so a
+    /// stop does not click.
+    tails: Vec<Track>,
     next_id: u64,
 }
 
@@ -243,6 +285,7 @@ impl Mixer {
             frame: 0,
             master: 1.0,
             tracks: Vec::new(),
+            tails: Vec::new(),
             next_id: 1,
         }
     }
@@ -315,10 +358,13 @@ impl Mixer {
             buf: Vec::new(),
             pos: 0,
             ended: false,
+            p: [0.0; 2],
             a: [0.0; 2],
             b: [0.0; 2],
+            n: [0.0; 2],
             phase: 0,
             pad: 0,
+            gain: 0.0,
         };
         t.prime();
         if fade_in_ms > FADE_STEP_MS {
@@ -331,28 +377,46 @@ impl Mixer {
         } else {
             t.amp = quantize(self.master * base);
         }
+        // A new track starts at its own gain (the first frame is not
+        // ramped); only later changes ramp.
+        t.gain = t.amp;
         self.tracks.push(t);
         id
     }
 
     /// Stops a track at once.
     pub fn stop(&mut self, id: u64) {
-        self.tracks.retain(|t| t.id != id);
+        self.retire(|t| t.id == id);
     }
 
     /// Stops every track of a group.
     pub fn stop_group(&mut self, group: Group) {
-        self.tracks.retain(|t| t.group != group);
+        self.retire(|t| t.group == group);
     }
 
     /// Stops the tracks of a group with exactly this name.
     pub fn stop_named(&mut self, group: Group, name: &str) {
-        self.tracks
-            .retain(|t| !(t.group == group && t.name == name));
+        self.retire(|t| t.group == group && t.name == name);
     }
 
     pub fn stop_all(&mut self) {
-        self.tracks.clear();
+        self.retire(|_| true);
+    }
+
+    /// Takes the tracks `stop` selects out of play; their gain runs down in
+    /// the ramp.
+    fn retire(&mut self, stop: impl Fn(&Track) -> bool) {
+        let (gone, keep): (Vec<Track>, Vec<Track>) = std::mem::take(&mut self.tracks)
+            .into_iter()
+            .partition(&stop);
+        self.tracks = keep;
+        for mut t in gone {
+            if !t.finished && t.gain > 0.0 {
+                t.amp = 0.0;
+                t.fade = None;
+                self.tails.push(t);
+            }
+        }
     }
 
     /// Fades a track out and stops it at the end; 100 ms or less stops it now.
@@ -461,6 +525,7 @@ impl Mixer {
         out.fill(0.0);
         let total = (out.len() / 2) as u64;
         let step = self.step_frames();
+        let inc = 1.0 / (RAMP_SECS * self.rate as f32);
         let mut done = 0u64;
         while done < total {
             let (frame, master) = (self.frame, self.master);
@@ -479,15 +544,21 @@ impl Mixer {
             for t in &mut self.tracks {
                 if !t.finished {
                     let amp = t.amp;
-                    t.mix(o, amp);
+                    t.mix(o, amp, inc);
+                }
+            }
+            for t in &mut self.tails {
+                if !t.finished {
+                    t.mix(o, 0.0, inc);
                 }
             }
             self.frame += seg;
             done += seg;
         }
         for s in out.iter_mut() {
-            *s = s.clamp(-1.0, 1.0);
+            *s = soft_clip(*s);
         }
         self.tracks.retain(|t| !t.finished);
+        self.tails.retain(|t| !t.finished && t.gain > 0.0);
     }
 }
