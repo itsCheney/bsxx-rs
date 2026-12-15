@@ -711,9 +711,11 @@ impl Windows {
         if self.text_ready {
             let f = &self.cfg.font;
             let n = n.min(l.glyphs.len());
-            text::draw_glyphs(
+            let face = self.fonts.face_for(l.glyphs.iter().map(|p| p.ch));
+            text::draw_glyphs_in(
                 &mut b,
                 &self.fonts,
+                face,
                 &l.glyphs[..n],
                 origin,
                 self.px(),

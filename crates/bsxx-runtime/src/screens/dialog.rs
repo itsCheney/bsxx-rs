@@ -95,8 +95,9 @@ pub fn draw_text(ui: Option<&Windows>, canvas: &mut Canvas, text: &str, x: i32, 
     let w = text.chars().count() as i32 * px + 4;
     let mut bmp = Bitmap::new(w, px * 2);
     let mut pen = 0;
+    let face = fonts.face_for(text.chars());
     for ch in text.chars() {
-        if let Some(g) = fonts.glyph(ch, px, 1.0) {
+        if let Some(g) = fonts.glyph_in(face, ch, px, 1.0) {
             put_glyph(&mut bmp, &g, pen + g.dx, g.dy, [255, 255, 255], false, 0);
         }
         pen += px;

@@ -1138,12 +1138,27 @@ fn snap(a: &[&str]) -> Res {
     let config = Config {
         width: size.0,
         height: size.1,
-        font: match font {
-            Some(f) => Some(fs::read(f)?),
-            None => system_font(),
-        }
-        .map(|data| vec![bsxx_runtime::windows::text::FontFile { data, index: 0 }])
-        .unwrap_or_default(),
+        font: {
+            // The given or system Japanese face first, then Chinese
+            // fallbacks as the player has them.
+            let mut v: Vec<Vec<u8>> = match font {
+                Some(f) => vec![fs::read(f)?],
+                None => system_font().into_iter().collect(),
+            };
+            for p in [
+                "C:\\Windows\\Fonts\\simsun.ttc",
+                "C:\\Windows\\Fonts\\msyh.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            ] {
+                if let Ok(d) = fs::read(p) {
+                    v.push(d);
+                }
+            }
+            v.into_iter()
+                .map(|data| bsxx_runtime::windows::text::FontFile { data, index: 0 })
+                .collect()
+        },
         ..Config::default()
     };
     let mut s = Session::new(vm, Box::new(GameAssets::new(game)), config);

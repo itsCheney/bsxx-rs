@@ -1136,8 +1136,9 @@ impl SaveLoad {
         let argb = |c: u32| ([(c >> 16) as u8, (c >> 8) as u8, c as u8], (c >> 24) as u8);
         let (fill_rgb, fill_a) = argb(v.scene_color);
         let (edge_rgb, edge_a) = argb(v.scene_edge);
+        let face = ui.fonts().face_for(lay.glyphs.iter().map(|p| p.ch));
         for p in &lay.glyphs {
-            let Some(g) = ui.fonts().glyph(p.ch, size, p.scale) else {
+            let Some(g) = ui.fonts().glyph_in(face, p.ch, size, p.scale) else {
                 continue;
             };
             let (gx, gy) = (pad + p.x + g.dx, pad + p.y + g.dy);

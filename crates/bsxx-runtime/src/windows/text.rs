@@ -303,8 +303,23 @@ impl Fonts {
         !self.main.is_empty()
     }
 
+    /// The face that draws a whole text: the first face that has every
+    /// character that comes from the main faces (private-use and control
+    /// characters are skipped), so one message is drawn in one style. `None`
+    /// when no face has them all; the characters are then taken one by one.
+    pub fn face_for(&self, chars: impl IntoIterator<Item = char>) -> Option<usize> {
+        let need: Vec<char> = chars
+            .into_iter()
+            .filter(|c| !c.is_control() && !(0xE000..=0xF8FF).contains(&(*c as u32)))
+            .collect();
+        self.main
+            .iter()
+            .position(|f| need.iter().all(|&c| has(f, c)))
+    }
+
     /// The font and character to draw for `ch`; none when it is not drawn.
-    fn pick(&self, ch: char) -> Option<(&FontVec, char)> {
+    /// `face` is a face chosen by [`Fonts::face_for`], used when it has `ch`.
+    fn pick(&self, ch: char, face: Option<usize>) -> Option<(&FontVec, char)> {
         let c = ch as u32;
         let eudc = self.eudc.as_ref();
         // The private-use codes are drawn with the font file the cfg names
@@ -330,12 +345,30 @@ impl Fonts {
         // engine only calls GetGlyphOutline on it, with no font linking and
         // no try of the eudc font). The faces after the first stand in for
         // what a Windows system would hold in that one face.
-        self.main.iter().find(|f| has(f, ch)).map(|f| (f, ch))
+        let chosen = face.and_then(|i| self.main.get(i)).filter(|f| has(f, ch));
+        chosen
+            .or_else(|| self.main.iter().find(|f| has(f, ch)))
+            .map(|f| (f, ch))
     }
 
     /// Rasterises one character for a font of `px` pixels at `scale`.
     pub fn glyph(&self, ch: char, px: i32, scale: f32) -> Option<GlyphAlpha> {
-        let (font, ch) = self.pick(ch)?;
+        self.glyph_in(None, ch, px, scale)
+    }
+
+    /// Like [`Fonts::glyph`], preferring the face `face` (see
+    /// [`Fonts::face_for`]).
+    ///
+    /// Every face is scaled by its own units per em, so the same nominal
+    /// size gives the same em square in all of them.
+    pub fn glyph_in(
+        &self,
+        face: Option<usize>,
+        ch: char,
+        px: i32,
+        scale: f32,
+    ) -> Option<GlyphAlpha> {
+        let (font, ch) = self.pick(ch, face)?;
         let upem = font.units_per_em().unwrap_or(1000.0);
         let em = px as f32 * 4.0 * scale;
         let s = PxScale::from(em * font.height_unscaled() / upem);
@@ -434,8 +467,25 @@ pub fn draw_glyphs(
     edge: bool,
     shadow: i32,
 ) {
+    let face = fonts.face_for(glyphs.iter().map(|p| p.ch));
+    draw_glyphs_in(bmp, fonts, face, glyphs, origin, px, edge, shadow);
+}
+
+/// [`draw_glyphs`] with the face given, for text shown a part at a time:
+/// choose it from the whole text so it does not change while it grows.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_glyphs_in(
+    bmp: &mut Bitmap,
+    fonts: &Fonts,
+    face: Option<usize>,
+    glyphs: &[Placed],
+    origin: (i32, i32),
+    px: i32,
+    edge: bool,
+    shadow: i32,
+) {
     for p in glyphs {
-        if let Some(g) = fonts.glyph(p.ch, px, p.scale) {
+        if let Some(g) = fonts.glyph_in(face, p.ch, px, p.scale) {
             put_glyph(
                 bmp,
                 &g,
@@ -660,6 +710,58 @@ mod tests {
         // Read: the eudc font only draws the private-use codes.
         assert!(fonts.glyph('A', 16, 1.0).is_none());
         assert!(fonts.glyph('\u{E041}', 16, 1.0).is_none());
+    }
+
+    fn load(path: &str) -> Option<FontFile> {
+        Some(FontFile {
+            data: std::fs::read(path).ok()?,
+            index: 0,
+        })
+    }
+
+    const GOTHIC: &str = "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf";
+    const ZENHEI: &str = "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc";
+
+    #[test]
+    fn one_face_is_chosen_for_the_whole_text() {
+        let (Some(a), Some(b)) = (load(GOTHIC), load(ZENHEI)) else {
+            return;
+        };
+        let fonts = Fonts::new(vec![a, b], None);
+        // Kana only: the first face has it all.
+        assert_eq!(fonts.face_for("あいう".chars()), Some(0));
+        // A simplified-only character the Japanese face lacks moves the
+        // whole text to the second face; private-use and control characters
+        // do not count.
+        let zh = "あ闪\u{E041}\n";
+        assert!(!has(&fonts.main[0], '闪') && has(&fonts.main[1], '闪'));
+        assert_eq!(fonts.face_for(zh.chars()), Some(1));
+        // No face has U+10FFFF: per-glyph choice.
+        assert_eq!(fonts.face_for("あ\u{10FFFF}".chars()), None);
+        // Kana drawn with face 1 differ from face 0.
+        let g0 = fonts.glyph_in(Some(0), 'あ', 24, 1.0).unwrap();
+        let g1 = fonts.glyph_in(Some(1), 'あ', 24, 1.0).unwrap();
+        assert_ne!(g0, g1);
+        // A face without the character is not used for it.
+        assert_eq!(
+            fonts.glyph_in(Some(0), '闪', 24, 1.0),
+            fonts.glyph('闪', 24, 1.0)
+        );
+    }
+
+    #[test]
+    fn faces_have_the_same_em_size() {
+        // The ideographic "一" spans a similar width in both faces when the
+        // em squares match (a face scaled by its line height would differ
+        // by the ratio of its height to its em).
+        let (Some(a), Some(b)) = (load(GOTHIC), load(ZENHEI)) else {
+            return;
+        };
+        let fonts = Fonts::new(vec![a, b], None);
+        let w0 = fonts.glyph_in(Some(0), '一', 40, 1.0).unwrap().w as f32;
+        let w1 = fonts.glyph_in(Some(1), '一', 40, 1.0).unwrap().w as f32;
+        assert!((w0 - w1).abs() <= 6.0, "{w0} vs {w1}");
+        assert!(w0 > 25.0 && w0 <= 40.0);
     }
 
     #[test]

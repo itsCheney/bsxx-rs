@@ -36,6 +36,8 @@ pub struct App {
     mods: ModifiersState,
     /// Left and right mouse buttons held.
     buttons: (bool, bool),
+    /// The last inner size the aspect lock saw or asked for.
+    locked: (u32, u32),
 }
 
 impl App {
@@ -52,6 +54,7 @@ impl App {
             cursor: (0.0, 0.0),
             mods: ModifiersState::empty(),
             buttons: (false, false),
+            locked: size,
         }
     }
 
@@ -178,6 +181,20 @@ impl ApplicationHandler for App {
             // The close button asks "quit?" like Escape; the frame exits when
             // the answer is yes.
             WindowEvent::CloseRequested => self.session.close_requested(),
+            WindowEvent::Resized(new) => {
+                let (new, prev) = ((new.width, new.height), self.locked);
+                self.locked = new;
+                if let Some(w) = &self.window {
+                    // Full screen and maximized windows keep the letterbox.
+                    if w.fullscreen().is_none() && !w.is_maximized() {
+                        if let Some(fit) = crate::view::lock_aspect(new, prev, self.size) {
+                            self.locked = fit;
+                            let _ =
+                                w.request_inner_size(winit::dpi::PhysicalSize::new(fit.0, fit.1));
+                        }
+                    }
+                }
+            }
             WindowEvent::RedrawRequested => {
                 self.frame(event_loop);
                 self.next = Instant::now() + FRAME;

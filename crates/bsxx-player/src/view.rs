@@ -124,6 +124,28 @@ pub fn blit(dst: &mut [u32], dw: u32, dh: u32, src: &[u8], sw: u32, sh: u32, lb:
     }
 }
 
+/// The inner size to ask for so the window keeps the aspect of the game
+/// (`game`), or none when `new` already fits within a pixel. The dimension
+/// that changed more since `prev` (relatively) is kept; width when equal.
+pub fn lock_aspect(new: (u32, u32), prev: (u32, u32), game: (u32, u32)) -> Option<(u32, u32)> {
+    let (w, h, gw, gh) = (new.0 as u64, new.1 as u64, game.0 as u64, game.1 as u64);
+    if w == 0 || h == 0 || gw == 0 || gh == 0 {
+        return None;
+    }
+    let from_w = ((w * gh + gw / 2) / gw).max(1);
+    let from_h = ((h * gw + gh / 2) / gh).max(1);
+    if from_w.abs_diff(h) <= 1 || from_h.abs_diff(w) <= 1 {
+        return None;
+    }
+    let rel = |a: u32, b: u32| (a as f64 - b as f64).abs() / b.max(1) as f64;
+    let (dw, dh) = (rel(new.0, prev.0), rel(new.1, prev.1));
+    Some(if dh > dw {
+        (from_h as u32, new.1)
+    } else {
+        (new.0, from_w as u32)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +212,23 @@ mod tests {
         let mid = dst[4] & 0xFF;
         assert!(mid > 40 && mid < 215, "{mid:#x}");
         assert!(dst.iter().all(|&p| p >> 24 == 0));
+    }
+
+    #[test]
+    fn aspect_lock_keeps_the_dragged_side() {
+        let game = (800, 600);
+        // Already fitting, or within a pixel.
+        assert_eq!(lock_aspect((1000, 750), (800, 600), game), None);
+        assert_eq!(lock_aspect((1000, 751), (800, 600), game), None);
+        // Width dragged: height follows.
+        assert_eq!(
+            lock_aspect((1000, 600), (800, 600), game),
+            Some((1000, 750))
+        );
+        // Height dragged: width follows.
+        assert_eq!(lock_aspect((800, 900), (800, 600), game), Some((1200, 900)));
+        // The answer fits, so it does not ask again.
+        assert_eq!(lock_aspect((1200, 900), (800, 900), game), None);
+        assert_eq!(lock_aspect((0, 0), (800, 600), game), None);
     }
 }

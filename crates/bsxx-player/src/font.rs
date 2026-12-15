@@ -25,81 +25,141 @@ pub struct Chosen {
     pub file: FontFile,
 }
 
-/// Files to try as Japanese fonts, best first (face 0 of each).
-pub fn japanese_candidates() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = Vec::new();
-    if cfg!(windows) {
-        for n in ["msgothic.ttc", "msmincho.ttc", "YuGothR.ttc", "meiryo.ttc"] {
-            v.push(windows_dir().join("Fonts").join(n));
-        }
-    } else if cfg!(target_os = "macos") {
-        for p in [
-            "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
-            "/System/Library/Fonts/ヒラギノ明朝 ProN.ttc",
-            "/Library/Fonts/Arial Unicode.ttf",
-            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        ] {
-            v.push(PathBuf::from(p));
-        }
-    } else {
-        v.extend(fc_match(":lang=ja"));
-        for p in [
-            "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
-            "/usr/share/fonts/opentype/ipafont-mincho/ipam.ttf",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/truetype/takao-gothic/TakaoGothic.ttf",
-            "/usr/share/fonts/truetype/vlgothic/VL-Gothic-Regular.ttf",
-            "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
-            "/usr/share/fonts/truetype/fonts-japanese-mincho.ttf",
-            "/usr/share/fonts/ipa-gothic/ipag.ttf",
-        ] {
-            v.push(PathBuf::from(p));
+/// The letter style of a face: the CJK fallbacks of the same style as the
+/// game's face go first, so a message does not mix Mincho with Gothic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Serif,
+    Sans,
+}
+
+impl Style {
+    fn other(self) -> Style {
+        match self {
+            Style::Serif => Style::Sans,
+            Style::Sans => Style::Serif,
         }
     }
-    v
+}
+
+/// Whether a face name is that of a serif face (Mincho, Song, Ming, Serif).
+pub fn style_of(name: &str) -> Style {
+    let n = normalize(name);
+    let serif = [
+        "明朝", "mincho", "song", "宋", "ming", "serif", "明體", "明体", "simsun",
+    ];
+    if serif.iter().any(|k| n.contains(k)) && !n.contains("sans") {
+        Style::Serif
+    } else {
+        Style::Sans
+    }
+}
+
+fn paths(list: &[&str]) -> Vec<PathBuf> {
+    list.iter().map(PathBuf::from).collect()
+}
+
+fn in_windows_fonts(names: &[&str]) -> Vec<PathBuf> {
+    names
+        .iter()
+        .map(|n| windows_dir().join("Fonts").join(n))
+        .collect()
+}
+
+/// Files to try as Japanese fonts of the style, best first (face 0 of each).
+pub fn japanese_candidates(style: Style) -> Vec<PathBuf> {
+    let serif = style == Style::Serif;
+    if cfg!(windows) {
+        in_windows_fonts(if serif {
+            &["msmincho.ttc"]
+        } else {
+            &["msgothic.ttc", "YuGothR.ttc", "meiryo.ttc"]
+        })
+    } else if cfg!(target_os = "macos") {
+        paths(if serif {
+            &["/System/Library/Fonts/ヒラギノ明朝 ProN.ttc"]
+        } else {
+            &[
+                "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+                "/Library/Fonts/Arial Unicode.ttf",
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            ]
+        })
+    } else {
+        let mut v = Vec::new();
+        if !serif {
+            v.extend(fc_match(":lang=ja"));
+        }
+        v.extend(paths(if serif {
+            &[
+                "/usr/share/fonts/opentype/ipafont-mincho/ipam.ttf",
+                "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/fonts-japanese-mincho.ttf",
+            ]
+        } else {
+            &[
+                "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/takao-gothic/TakaoGothic.ttf",
+                "/usr/share/fonts/truetype/vlgothic/VL-Gothic-Regular.ttf",
+                "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
+                "/usr/share/fonts/ipa-gothic/ipag.ttf",
+            ]
+        }));
+        v
+    }
 }
 
 /// Files to try for the Chinese (and other) characters the Japanese fonts
-/// lack, best first.
-pub fn chinese_candidates() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = Vec::new();
+/// lack, of the style, best first.
+pub fn chinese_candidates(style: Style) -> Vec<PathBuf> {
+    let serif = style == Style::Serif;
     if cfg!(windows) {
-        for n in [
-            "msyh.ttc",
-            "simsun.ttc",
-            "simhei.ttf",
-            "mingliu.ttc",
-            "msjh.ttc",
-            "malgun.ttf",
-        ] {
-            v.push(windows_dir().join("Fonts").join(n));
-        }
+        in_windows_fonts(if serif {
+            &["simsun.ttc", "mingliu.ttc"]
+        } else {
+            &["msyh.ttc", "simhei.ttf", "msjh.ttc", "malgun.ttf"]
+        })
     } else if cfg!(target_os = "macos") {
-        for p in [
-            "/System/Library/Fonts/PingFang.ttc",
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
-            "/System/Library/Fonts/STHeiti Light.ttc",
-            "/System/Library/Fonts/Supplemental/Songti.ttc",
-        ] {
-            v.push(PathBuf::from(p));
-        }
+        paths(if serif {
+            &["/System/Library/Fonts/Supplemental/Songti.ttc"]
+        } else {
+            &[
+                "/System/Library/Fonts/PingFang.ttc",
+                "/System/Library/Fonts/Hiragino Sans GB.ttc",
+                "/System/Library/Fonts/STHeiti Light.ttc",
+            ]
+        })
     } else {
-        v.extend(fc_match(":lang=zh-cn"));
-        for p in [
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-            "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-            "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
-            "/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
-        ] {
-            v.push(PathBuf::from(p));
+        let mut v = Vec::new();
+        if !serif {
+            v.extend(fc_match(":lang=zh-cn"));
         }
+        v.extend(paths(if serif {
+            &[
+                "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSerifCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/arphic/uming.ttc",
+                "/usr/share/fonts/truetype/arphic-uming/uming.ttc",
+            ]
+        } else {
+            &[
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+                "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
+                "/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
+            ]
+        }));
+        v
     }
-    v
 }
 
 fn windows_dir() -> PathBuf {
@@ -281,7 +341,8 @@ pub fn load(path: &Path) -> std::io::Result<Chosen> {
 }
 
 /// The faces for the text, first choice first: the user's `--font`, the face
-/// the game names, the Japanese fonts of the system, then the Chinese ones.
+/// the game names, then the system's CJK fonts of the same style as that
+/// face (Japanese, then Chinese) and after them those of the other style.
 /// Faces from the same file and number are taken once.
 pub fn choose(user: Option<Chosen>, face_name: &str) -> Vec<Chosen> {
     let mut v: Vec<Chosen> = user.into_iter().collect();
@@ -293,30 +354,33 @@ pub fn choose(user: Option<Chosen>, face_name: &str) -> Vec<Chosen> {
             v.push(c);
         }
     };
+    let first = v.first().map(|c| c.label.as_str()).unwrap_or("");
+    let style = if !face_name.trim().is_empty() {
+        style_of(face_name)
+    } else {
+        style_of(first)
+    };
     if let Some(c) = named {
         push(c, &mut v);
     } else if !face_name.trim().is_empty() {
         eprintln!("font: face {:?} is not installed", face_name.trim());
     }
-    let mut japanese = 0;
-    for p in japanese_candidates() {
-        // One Japanese font is enough: more only add memory.
-        if japanese == 2 {
-            break;
-        }
-        if let Some(c) = load_candidate(&p, true) {
-            japanese += 1;
-            push(c, &mut v);
-        }
-    }
-    let mut chinese = 0;
-    for p in chinese_candidates() {
-        if chinese == 3 {
-            break;
-        }
-        if let Some(c) = load_candidate(&p, false) {
-            chinese += 1;
-            push(c, &mut v);
+    for st in [style, style.other()] {
+        // A few fonts of each kind are enough: more only add memory.
+        for (list, japanese, max) in [
+            (japanese_candidates(st), true, 1),
+            (chinese_candidates(st), false, 2),
+        ] {
+            let mut n = 0;
+            for p in list {
+                if n == max {
+                    break;
+                }
+                if let Some(c) = load_candidate(&p, japanese) {
+                    n += 1;
+                    push(c, &mut v);
+                }
+            }
         }
     }
     v
@@ -334,8 +398,40 @@ mod tests {
 
     #[test]
     fn candidates_are_not_empty() {
-        assert!(!japanese_candidates().is_empty());
-        assert!(!chinese_candidates().is_empty());
+        for st in [Style::Serif, Style::Sans] {
+            assert!(!japanese_candidates(st).is_empty());
+            assert!(!chinese_candidates(st).is_empty());
+        }
+    }
+
+    #[test]
+    fn style_follows_the_face_name() {
+        for n in [
+            "ＭＳ 明朝",
+            "MS Mincho",
+            "SimSun",
+            "宋体",
+            "MingLiU",
+            "Noto Serif CJK JP",
+        ] {
+            assert_eq!(style_of(n), Style::Serif, "{n}");
+        }
+        for n in [
+            "ＭＳ ゴシック",
+            "MS Gothic",
+            "Microsoft YaHei",
+            "WenQuanYi Zen Hei",
+            "",
+        ] {
+            assert_eq!(style_of(n), Style::Sans, "{n}");
+        }
+    }
+
+    #[test]
+    fn serif_fallbacks_come_first_for_a_serif_face() {
+        let serif = japanese_candidates(Style::Serif);
+        let sans = japanese_candidates(Style::Sans);
+        assert!(serif.iter().all(|p| !sans.contains(p)));
     }
 
     #[test]
