@@ -141,6 +141,8 @@ pub struct Options {
     pub save_dir: Option<std::path::PathBuf>,
     /// Unix time to stamp saves with; the system clock when `None`.
     pub save_time: Option<i64>,
+    /// Seconds east of UTC for the date and time of a save; the system's local time zone when `None`.
+    pub utc_offset: Option<i32>,
     /// The CG seen flags of the common file, one byte per name of
     /// `cg.dat`, as the session has them when a screen is asked to open
     /// (the museum reads them). Filled by the session.
@@ -191,6 +193,7 @@ impl Options {
             flags: BTreeMap::new(),
             save_dir: None,
             save_time: None,
+            utc_offset: None,
             cg_seen: Vec::new(),
             cg_seen_names: Vec::new(),
             scene_seen: Vec::new(),

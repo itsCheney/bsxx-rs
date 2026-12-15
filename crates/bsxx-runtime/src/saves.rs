@@ -853,7 +853,7 @@ impl Session {
             .map_err(|e| err(e.to_string()))?;
         let mut s = self.save_slot();
         s.thumbnail = thumbnail;
-        let (date, time) = clock_text(self.options.save_time);
+        let (date, time) = clock_text(self.options.save_time, self.options.utc_offset);
         s.info.date = date;
         s.info.time = time;
         // The text of the shown message: the name in brackets, a literal
@@ -938,14 +938,15 @@ const QUICK_FILE: &str = "no-01";
 
 /// Date and time of a save as the info record has them: `YYYY/MM/DD` and
 /// `HH:MM:SS`. Read: the original writes local time (the C library's
-/// local time of the 64-bit clock). The runtime writes UTC, as it has no
-/// time zone data.
-fn clock_text(unix: Option<i64>) -> (String, String) {
+/// local time of the 64-bit clock); so does the runtime, through the
+/// system's time zone unless `Options::utc_offset` fixes it.
+fn clock_text(unix: Option<i64>, offset: Option<i32>) -> (String, String) {
     let t = unix.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs() as i64)
     });
+    let t = t + i64::from(offset.unwrap_or_else(|| local_offset(t)));
     let (days, rem) = (t.div_euclid(86400), t.rem_euclid(86400));
     // Civil date from days since 1970-01-01.
     let z = days + 719_468;
@@ -963,18 +964,32 @@ fn clock_text(unix: Option<i64>) -> (String, String) {
     )
 }
 
+/// Seconds east of UTC of the system's time zone at `t`.
+fn local_offset(t: i64) -> i32 {
+    use chrono::{Local, Offset, TimeZone};
+    Local
+        .timestamp_opt(t, 0)
+        .single()
+        .map_or(0, |d| d.offset().fix().local_minus_utc())
+}
+
 #[cfg(test)]
 mod clock_tests {
     use super::clock_text;
 
     #[test]
     fn dates() {
-        assert_eq!(clock_text(Some(0)).0, "1970/01/01");
+        assert_eq!(clock_text(Some(0), Some(0)).0, "1970/01/01");
         assert_eq!(
-            clock_text(Some(1_797_170_582)),
+            clock_text(Some(1_797_170_582), Some(0)),
             ("2026/12/13".into(), "14:03:02".into())
         );
-        assert_eq!(clock_text(Some(951_782_399)).0, "2000/02/28");
-        assert_eq!(clock_text(Some(951_782_400)).0, "2000/02/29");
+        assert_eq!(clock_text(Some(951_782_399), Some(0)).0, "2000/02/28");
+        assert_eq!(clock_text(Some(951_782_400), Some(0)).0, "2000/02/29");
+        assert_eq!(
+            clock_text(Some(0), Some(9 * 3600)),
+            ("1970/01/01".into(), "09:00:00".into())
+        );
+        assert_eq!(clock_text(Some(0), Some(-3600)).0, "1969/12/31");
     }
 }

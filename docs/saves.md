@@ -186,7 +186,7 @@ Info record, 0x250 bytes, read by the slot list:
 | 0x04C | u32 index of the script label that was running (the VM's current label when the slot was saved); the name of the scene caption comes from it. Files: 41 (`L90_100`) in `no001` and `no002`, 42 (`L01_003`) in `no003` and `no-01`; a slot saved in the map has `map_main` |
 | 0x050 | 256 units: the text of the current and previous messages, `\r\n` between them |
 
-The writer takes the date and time from the C library's local time of the 64-bit clock (Read), so they are local time; the runtime has no time zone data and writes UTC. The list sorts slots by the digits of date and time joined. When the date cannot be read, the field holds whatever was on the stack.
+The writer takes the date and time from the C library's local time of the 64-bit clock (Read), so they are local time; the runtime does the same through the system's time zone. The list sorts slots by the digits of date and time joined. When the date cannot be read, the field holds whatever was on the stack.
 
 System state (item 5), in order:
 

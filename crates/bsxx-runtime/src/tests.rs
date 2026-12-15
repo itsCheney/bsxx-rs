@@ -3288,6 +3288,7 @@ radio button = lamp\nauto only = auto\n";
         let mut s = Session::new(Vm::new(a.build()).unwrap(), Box::new(make_assets()), cfg);
         s.options.save_dir = Some(dir.to_path_buf());
         s.options.save_time = Some(1_000_000);
+        s.options.utc_offset = Some(0);
         assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
         s
     }
@@ -3358,6 +3359,7 @@ radio button = lamp\nauto only = auto\n";
         assert!(d.join("common.dat").is_file());
         // Used now: a click opens the popup instead of saving.
         s.options.save_time = Some(2_000_000);
+        s.options.utc_offset = Some(0);
         click(&mut s, 5, 1);
         assert_eq!(read(&d, "no001").unwrap().info.time, "13:46:40");
         // Back (right click) closes only the popup.

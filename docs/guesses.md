@@ -49,7 +49,6 @@ A Guess is a choice made to fit what was read, not something read from the engin
 
 | What | Why it is open | Where |
 |---|---|---|
-| A save takes its date and time as UTC. | no reason recorded | [runtime.md](runtime.md#save-and-load-screen) |
 | The head words of each character entry in the data store file: the character number, the show flag and a reserved word. | no reason recorded | [saves.md](saves.md#data-store-files), `crates/bsxx-runtime/src/screens/bu.rs` |
 
 ## Sound
