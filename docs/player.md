@@ -63,6 +63,10 @@ Sound comes out through the system's default output device (`cpal`). The runtime
 
 The `audio` cargo feature (on by default) holds this. `cargo build -p bsxx-player --no-default-features` leaves it out and needs no system sound library. On Linux the build needs ALSA headers (`libasound2-dev` on Debian and Ubuntu).
 
+## Releases
+
+The GitHub workflow in `.github/workflows/release.yml` builds the player and the tool for four targets: Linux x86_64, Windows x86_64, macOS arm64 and macOS x86_64. Pushing a tag named `v*` builds the four archives and creates a draft GitHub release with them; someone has to review and publish that draft by hand. Running the workflow by hand (workflow_dispatch) builds the archives as workflow artifacts only, and creates no release.
+
 ## Not done
 
 - No movie decoder.
