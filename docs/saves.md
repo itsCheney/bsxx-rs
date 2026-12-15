@@ -49,16 +49,16 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 1 | 32 | Hash |
 | 2 | u32 | Last data slot used (the page is this divided by the slots per page). 80 and 7 in the files |
 | 3 | u32 | Slot screen sort mode, 0 to 3 |
-| 4 | u32 | Flag, 0 or 1, meaning not known |
+| 4 | u32 | Full screen mode, 0 or 1 (set when the window goes to full screen or back, and read at start to open the window that way) |
 | 5 | u8 | Not known |
-| 6 | u32 | Not known, 1 in the files |
+| 6 | u32 | Screen change effects (wipe) switch, 1 in the files |
 | 7 | u32 | "Liquid" level, cycles from 0 to a maximum set in the game's config. 2 in the 2022 files, 0x7FFFFFFF in 放課後3 |
-| 8, 9 | f32, f32 | Not known, 0.5 and 0.5 (0 and 0 in 放課後3) |
+| 8, 9 | f32, f32 | Message speed and auto speed, as the config screen keeps them (`1 - slider`; 0.5 is the default, 0 is instant). 0 and 0 in 放課後3 (2016 engine, see the guesses) |
 | 10 | u32 | Message window background colour, ARGB |
-| 11 | u32 | Bit mask, 0xFFFFFFFF |
-| 12 | u32 | Option flags; bit 31 gates others |
-| 13 | 4 x u8 | Not known |
-| 14 | u32 | Not known, 0 |
+| 11 | u32 | Layer action mask, one bit per action kind, 0xFFFFFFFF = all on |
+| 12 | u32 | Effect switches (blink, parts animation, cut-in, steam, hair, ahe, jerk, bits of the config screen); bit 31 is the master switch that gates the others. 0x80001DFF in the 2022 files |
+| 13 | 4 x u8 | Auto mode on, cease skip (stop skip at choices), skip unread, voice mode (0 to 3). One 侵蝕 file has skip unread on |
+| 14 | u32 | A log switch of the engine, 0 |
 | 15 | N x u8 | One byte per select-window type. No length; N = 2 in the files |
 | 16 | u32 | Number of costume tables (one per character), 5 in the files |
 | 17 | per table: u32 n, n x u8 | Per costume table, the "costume seen ever" byte of each element (one element per costume number, element 0 is the all-costumes entry) |
@@ -75,7 +75,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 28 | 2 x f32 | SE volume, BGS volume |
 | 29 | 2 x f32 | Voice volume, BGV volume |
 | 30 | i32 | Voice manager field, -1 in the files, not known |
-| 31 | M x (4 bytes, f32, f32) | Per character voice map: key is two UTF-16 characters (`01` to `05`), then a volume and a float not known. No count; M = 5 in the files, in key order |
+| 31 | M x (4 bytes, f32, f32) | Per character voice map: key is two UTF-16 characters (`01` to `05`, the value of a `voiceNN` key of `[config screen]`), then the character's voice volume and its background voice volume. No count; M = 5 in the files, in key order |
 | 32 | 2 x f32 | Voice manager fields, 1.0 and 1.0, not known |
 | 33 | W x u8 | One byte per registered window (the visible flag). W = 3 in the files |
 | 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum lists. E = 10, all empty in the files. Item: three u32 (page and position of a scene in the scene list, and a third word, 0 for a plain add; it is added to the scene's first label number when the scene is played, so it is a start offset). The scene playlists are kept here: the overlay has ten page buttons and each is one list of its own, with no size limit (Read) |
@@ -83,7 +83,27 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 
 The file ends after item 35.
 
-The volume items (27 to 29) are copied to and from the voice manager's fields as plain floats by the writer and reader (Read, in all builds that have them); the files hold the `[default volume]` values until the player changes them, so the scale is the config screen's 0 to 1. The runtime applies the six of them to its options when `common.dat` is loaded and writes them back when it saves; an unchanged file round trips byte for byte. There is no master volume item. See [open guesses](guesses.md).
+The volume items (27 to 29) are copied to and from the voice manager's fields as plain floats by the writer and reader (Read, in all builds that have them); the files hold the `[default volume]` values until the player changes them, so the scale is the config screen's 0 to 1. There is no master volume item. See [open guesses](guesses.md).
+
+### What the runtime does with the settings
+
+`load_common` applies these to `Options`, `save_common` writes the live values back, and an unchanged file round trips byte for byte (a flag word such as 7 for the wipe switch keeps its value while the setting stays on). Items 4 to 14 are applied for the 2022 layout only (see the guesses for the older builds); the volumes and the voice map for every layout.
+
+| Field | Stored in | Runtime |
+| --- | --- | --- |
+| Full screen | item 4 | `Options::full_screen`, read by `Session::fullscreen()` at start |
+| Screen change effects | item 6 | `Options::wipe` |
+| Message speed, auto speed | items 8, 9 | `Options::text_speed`, `Options::auto_factor` |
+| Message window colour and alpha | item 10 | `Options::window_color` (red, green, blue, alpha from ARGB) |
+| Layer actions | item 11 | `Options::layer_actions` |
+| Effect switches (blink, cut-in, steam, hair, ahe, jerk and the master) | item 12 | `Options::effects` |
+| Auto mode | item 13, byte 0 | `Session::auto` |
+| Cease skip, skip unread | item 13, bytes 1, 2 | `Options::cease_skip`, `Options::skip_unread` |
+| Voice mode | item 13, byte 3 | `Options::voice_mode` |
+| Six group volumes | items 27 to 29 | `Options` volumes |
+| Per character voice and background voice volume | item 31 | `Options::actor_voice`, `Options::actor_bgv`; the entry belongs to the actor whose `voiceNN` key holds the entry's two characters |
+
+Not in `common.dat` (nothing was found in the writer): the master volume, the BGM selector, the per character voice on/off switches (the voice manager starts with all switches on), the square mode, auto select and mouse or wheel options. The mouse chord and wheel bytes come from `bsxx.ini`, which the engine only reads. The original writes `common.dat` when the engine ends and whenever a slot is saved, not when a setting is changed; `Session::write_common` does the first and the slot save the second, and `bsxx-player` calls it when its window closes.
 
 Item 15 and 31 and 33 have game-data lengths (the number of `type%d pos0` keys in the select window config, the `ch%d default volume` keys, the registered windows). `CommonLayout::guess` tries 0 to 16, 0 to 32 and 0 to 8, with the two optional blocks off, a zero flag table and printable ASCII voice keys, and takes the one layout that ends exactly at the end of the file. It finds `2, 5, 3` for the three files. If several layouts fit, it takes the one with the fewest windows when that is unique, otherwise it fails.
 

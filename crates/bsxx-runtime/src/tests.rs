@@ -3005,6 +3005,82 @@ mod saves {
     }
 
     #[test]
+    fn common_settings_are_applied_and_written_back() {
+        let a = script();
+        let mut s = running(&a);
+        let mut c = s.save_common();
+        c.full_screen = 1;
+        c.wipe = 0;
+        c.text_speed = 0.25;
+        c.auto_speed = 0.75;
+        c.message_bg_color = 0x4010_2030;
+        c.layer_actions = 0xFFFF_FFF5;
+        c.option_flags = 0x8000_0123;
+        c.mode_bytes = [1, 1, 1, 2];
+        let bytes = c.write();
+        s.load_common(&c).unwrap();
+        let o = &s.options;
+        assert!(o.full_screen && !o.wipe && s.fullscreen());
+        assert_eq!((o.text_speed, o.auto_factor), (0.25, 0.75));
+        assert_eq!(o.window_color, [0x10, 0x20, 0x30, 0x40]);
+        assert_eq!(o.layer_actions, 0xFFFF_FFF5);
+        assert_eq!(o.effects, 0x8000_0123);
+        assert!(o.cease_skip && o.skip_unread && s.auto);
+        assert_eq!(o.voice_mode, 2);
+        assert_eq!(s.save_common().write(), bytes);
+        s.options.text_speed = 0.5;
+        s.options.skip_unread = false;
+        s.options.wipe = true;
+        let back = s.save_common();
+        assert_eq!(
+            (back.text_speed, back.mode_bytes[2], back.wipe),
+            (0.5, 0, 1)
+        );
+    }
+
+    #[test]
+    fn a_stored_flag_word_survives_when_the_setting_is_unchanged() {
+        let a = script();
+        let mut s = running(&a);
+        let mut c = s.save_common();
+        c.wipe = 7;
+        c.full_screen = 2;
+        let bytes = c.write();
+        s.load_common(&c).unwrap();
+        assert!(s.options.wipe && s.options.full_screen);
+        assert_eq!(s.save_common().write(), bytes);
+    }
+
+    #[test]
+    fn the_voice_map_sets_the_actor_volumes() {
+        let a = script();
+        let mut m = assets();
+        m.files.insert(
+            "bsxx.cfg".into(),
+            b"[config screen]\nvoice01 = 03\nvoice02 = 01\n".to_vec(),
+        );
+        let mut s = session(&a, m);
+        let mut c = s.save_common();
+        c.voice_map = vec![
+            ([b'0' as u16, b'1' as u16], 0.3, 0.6),
+            ([b'0' as u16, b'3' as u16], 0.9, 0.2),
+        ];
+        let bytes = c.write();
+        s.load_common(&c).unwrap();
+        assert_eq!(
+            (s.options.actor_voice[1], s.options.actor_bgv[1]),
+            (0.3, 0.6)
+        );
+        assert_eq!(
+            (s.options.actor_voice[0], s.options.actor_bgv[0]),
+            (0.9, 0.2)
+        );
+        assert_eq!(s.save_common().write(), bytes);
+        s.options.actor_voice[0] = 0.5;
+        assert_eq!(s.save_common().voice_map[1].1, 0.5);
+    }
+
+    #[test]
     fn the_playlist_goes_into_the_museum_lists_and_back() {
         let a = script();
         let mut s = running(&a);

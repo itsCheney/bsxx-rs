@@ -173,7 +173,12 @@ fn run(a: &[String]) -> Result<(), String> {
     let title = saves::game_name(&args.path);
     let event_loop = winit::event_loop::EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = app::App::new(session, size, title, device);
-    event_loop.run_app(&mut app).map_err(|e| e.to_string())
+    let ran = event_loop.run_app(&mut app).map_err(|e| e.to_string());
+    // The original writes `common.dat` when it ends, so the settings stay.
+    if let Err(e) = app.session.write_common() {
+        eprintln!("bsxx-player: common.dat not written: {e}");
+    }
+    ran
 }
 
 fn main() -> ExitCode {

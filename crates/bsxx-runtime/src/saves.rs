@@ -697,8 +697,95 @@ impl Session {
         o.bgs_volume = common.bgs_volume;
         o.voice_volume = common.voice_volume;
         o.bgv_volume = common.bgv_volume;
+        self.apply_settings(common);
         self.saves.common = Some(common.clone());
         Ok(())
+    }
+
+    /// The actor slot of a voice map entry: the actor whose `voiceNN` key
+    /// of `[config screen]` holds the entry's prefix.
+    fn voice_slot(&self, key: [u16; 2]) -> Option<usize> {
+        let prefix = String::from_utf16(&key).ok()?;
+        crate::screens::config::voice_speaker(self.game_cfg(), &prefix)
+    }
+
+    /// The player settings stored in the common file go into the options.
+    /// The per-character voice volumes are read in every build; the
+    /// settings block of items 4 to 14 only for the 2022 layout, the one
+    /// whose reader and writer were read (Guess for the older builds, see
+    /// the guesses page).
+    fn apply_settings(&mut self, c: &CommonSave) {
+        for &(key, voice, bgv) in &c.voice_map {
+            if let Some(i) = self.voice_slot(key) {
+                self.options.actor_voice[i] = voice;
+                self.options.actor_bgv[i] = bgv;
+            }
+        }
+        if c.generation != SaveGeneration::G2022 {
+            return;
+        }
+        let speed = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        let o = &mut self.options;
+        o.full_screen = c.full_screen != 0;
+        o.wipe = c.wipe != 0;
+        o.text_speed = speed(c.text_speed, crate::screens::config::DEFAULT_SPEED);
+        o.auto_factor = f64::from(speed(c.auto_speed, crate::screens::config::DEFAULT_SPEED));
+        let argb = c.message_bg_color;
+        o.window_color = [
+            (argb >> 16) as u8,
+            (argb >> 8) as u8,
+            argb as u8,
+            (argb >> 24) as u8,
+        ];
+        o.layer_actions = c.layer_actions;
+        o.effects = c.option_flags;
+        let [auto, cease, unread, voice] = c.mode_bytes;
+        self.auto = auto != 0;
+        o.cease_skip = cease != 0;
+        o.skip_unread = unread != 0;
+        o.voice_mode = voice.min(3);
+    }
+
+    /// The live settings written into a common file (the inverse of
+    /// `apply_settings`). A stored word keeps its value while the setting
+    /// it holds is unchanged.
+    fn store_settings(&self, c: &mut CommonSave) {
+        for (key, voice, bgv) in &mut c.voice_map {
+            if let Some(i) = self.voice_slot(*key) {
+                *voice = self.options.actor_voice[i];
+                *bgv = self.options.actor_bgv[i];
+            }
+        }
+        if c.generation != SaveGeneration::G2022 {
+            return;
+        }
+        let keep = |old: u32, on: bool| if (old != 0) == on { old } else { u32::from(on) };
+        let o = &self.options;
+        c.full_screen = keep(c.full_screen, o.full_screen);
+        c.wipe = keep(c.wipe, o.wipe);
+        c.text_speed = o.text_speed;
+        c.auto_speed = o.auto_factor as f32;
+        let [r, g, b, a] = o.window_color.map(u32::from);
+        c.message_bg_color = a << 24 | r << 16 | g << 8 | b;
+        c.layer_actions = o.layer_actions;
+        c.option_flags = o.effects;
+        let [auto, cease, unread, voice] = &mut c.mode_bytes;
+        *auto = u8::from(self.auto);
+        *cease = u8::from(o.cease_skip);
+        *unread = u8::from(o.skip_unread);
+        *voice = o.voice_mode;
+    }
+
+    /// Writes `common.dat` into the save folder. The original does it when
+    /// it ends and whenever a slot is saved, so a host calls this on exit.
+    pub fn write_common(&mut self) -> Result<()> {
+        let Some(dir) = self.options.save_dir.clone() else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
+        self.ensure_common();
+        std::fs::write(dir.join("common.dat"), self.save_common().write())
+            .map_err(|e| err(e.to_string()))
     }
 
     fn blank_common(&self) -> CommonSave {
@@ -709,16 +796,16 @@ impl Session {
             hash: sc.save_hash(),
             last_slot: 0,
             slot_sort: 0,
-            unknown_flag_834: 0,
+            full_screen: 0,
             unknown_838: 0,
-            unknown_83c: 0,
+            wipe: 0,
             liquid: 0,
-            unknown_844: 0.5,
-            unknown_848: 0.5,
+            text_speed: 0.5,
+            auto_speed: 0.5,
             message_bg_color: 0xFF00_0000,
-            unknown_850: 0xFFFF_FFFF,
+            layer_actions: 0xFFFF_FFFF,
             option_flags: 0,
-            unknown_858: [0; 4],
+            mode_bytes: [0; 4],
             unknown_85c: 0,
             option_types: vec![0; 2],
             costume_seen: Vec::new(),
@@ -776,6 +863,7 @@ impl Session {
         c.bgs_volume = o.bgs_volume;
         c.voice_volume = o.voice_volume;
         c.bgv_volume = o.bgv_volume;
+        self.store_settings(&mut c);
         if let Some(chart) = &self.chart {
             let (count, rest) = chart.seen_table();
             c.flag_table = FlagTable { count, rest };

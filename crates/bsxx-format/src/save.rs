@@ -416,19 +416,24 @@ pub struct CommonSave {
     pub last_slot: u32,
     /// 3: slot screen sort mode, 0 to 3.
     pub slot_sort: u32,
-    pub unknown_flag_834: u32,
+    /// 4: full screen mode (0 or 1).
+    pub full_screen: u32,
     pub unknown_838: u8,
-    pub unknown_83c: u32,
+    /// 6: screen change effects (wipe) switch.
+    pub wipe: u32,
     /// 7: "liquid" level.
     pub liquid: u32,
-    pub unknown_844: f32,
-    pub unknown_848: f32,
+    /// 8, 9: message speed and auto speed, the config screen's `1 - slider`.
+    pub text_speed: f32,
+    pub auto_speed: f32,
     /// 10: message window background colour, ARGB.
     pub message_bg_color: u32,
-    pub unknown_850: u32,
-    /// 12: option flags (bit 31 gates others).
+    /// 11: layer action mask, one bit per kind.
+    pub layer_actions: u32,
+    /// 12: effect switches (bit 31 gates others).
     pub option_flags: u32,
-    pub unknown_858: [u8; 4],
+    /// 13: auto mode on, cease skip, skip unread, voice mode (0 to 3).
+    pub mode_bytes: [u8; 4],
     pub unknown_85c: u32,
     /// 15: one byte per select-window type.
     pub option_types: Vec<u8>,
@@ -512,16 +517,16 @@ impl CommonSave {
         let hash = r.array::<32>("save hash")?;
         let last_slot = r.u32("last slot")?;
         let slot_sort = r.u32("slot sort")?;
-        let unknown_flag_834 = r.u32("common 0x834")?;
+        let full_screen = r.u32("common 0x834")?;
         let unknown_838 = r.u8("common 0x838")?;
-        let unknown_83c = r.u32("common 0x83c")?;
+        let wipe = r.u32("common 0x83c")?;
         let liquid = r.u32("liquid")?;
-        let unknown_844 = r.f32("common 0x844")?;
-        let unknown_848 = r.f32("common 0x848")?;
+        let text_speed = r.f32("common 0x844")?;
+        let auto_speed = r.f32("common 0x848")?;
         let message_bg_color = r.u32("message colour")?;
-        let unknown_850 = r.u32("common 0x850")?;
+        let layer_actions = r.u32("common 0x850")?;
         let option_flags = r.u32("option flags")?;
-        let unknown_858 = r.array::<4>("common 0x858")?;
+        let mode_bytes = r.array::<4>("common 0x858")?;
         let unknown_85c = r.u32("common 0x85c")?;
         let option_types = r.take(layout.option_types, "option types")?.to_vec();
         let ng = r.count(4, "costume tables")?;
@@ -601,16 +606,16 @@ impl CommonSave {
             hash,
             last_slot,
             slot_sort,
-            unknown_flag_834,
+            full_screen,
             unknown_838,
-            unknown_83c,
+            wipe,
             liquid,
-            unknown_844,
-            unknown_848,
+            text_speed,
+            auto_speed,
             message_bg_color,
-            unknown_850,
+            layer_actions,
             option_flags,
-            unknown_858,
+            mode_bytes,
             unknown_85c,
             option_types,
             costume_seen,
@@ -656,16 +661,16 @@ impl CommonSave {
         w.raw(&self.hash);
         w.u32(self.last_slot);
         w.u32(self.slot_sort);
-        w.u32(self.unknown_flag_834);
+        w.u32(self.full_screen);
         w.u8(self.unknown_838);
-        w.u32(self.unknown_83c);
+        w.u32(self.wipe);
         w.u32(self.liquid);
-        w.f32(self.unknown_844);
-        w.f32(self.unknown_848);
+        w.f32(self.text_speed);
+        w.f32(self.auto_speed);
         w.u32(self.message_bg_color);
-        w.u32(self.unknown_850);
+        w.u32(self.layer_actions);
         w.u32(self.option_flags);
-        w.raw(&self.unknown_858);
+        w.raw(&self.mode_bytes);
         w.u32(self.unknown_85c);
         w.raw(&self.option_types);
         w.u32(self.costume_seen.len() as u32);

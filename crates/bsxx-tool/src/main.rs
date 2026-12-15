@@ -718,14 +718,14 @@ fn save_command(a: &[&str]) -> Res {
             c.option_flags
         );
         out!(
-            "unknown: 834 {}, 838 {}, 83c {}, 844 {}, 848 {}, 850 {:#x}, 858 {:?}, 85c {}",
-            c.unknown_flag_834,
+            "settings: full screen {}, 838 {}, wipe {}, text speed {}, auto speed {}, layer mask {:#x}, modes (auto, cease, unread, voice) {:?}, 85c {}",
+            c.full_screen,
             c.unknown_838,
-            c.unknown_83c,
-            c.unknown_844,
-            c.unknown_848,
-            c.unknown_850,
-            c.unknown_858,
+            c.wipe,
+            c.text_speed,
+            c.auto_speed,
+            c.layer_actions,
+            c.mode_bytes,
             c.unknown_85c
         );
         out!("option types {:?}", c.option_types);
