@@ -37,7 +37,7 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 
 | What | Why it is open | Where |
 |---|---|---|
-| The volumes, the per character voice map and (2022 layout only) the settings of items 4 to 14 are applied at load; the movie volume is kept as loaded. The master volume is not stored in `common.dat` (no field found). In the voice map the second float is taken as the background voice volume. | The settings block was read in the 2023 build only; the 2014 to 2020 builds were not traced and their file has 0 for both speeds, so applying it there could show all text at once. The voice map order (voice, then background voice) follows the entry loader, not a traced setter. The values in the files match `[default volume]`, which supports the scale. | [saves.md](saves.md), `crates/bsxx-runtime/src/saves.rs` |
+| The volumes, the per character voice map and the settings of items 4 to 14 are applied at load; the movie volume is kept as loaded. The master volume is not stored in `common.dat` (no field found). In the voice map the second float is taken as the background voice volume. | The voice map order (voice, then background voice) follows the entry loader, not a traced setter. The values in the files match `[default volume]`, which supports the scale. The 12 bytes after the layer mask of `kk.exe` (黒の教室) were not decoded; the runtime leaves effects and mode bytes alone there, and no file of it was seen. | [saves.md](saves.md), `crates/bsxx-runtime/src/saves.rs` |
 | The head words of each character entry in the data store file: the character number, the show flag and a reserved word. | no reason recorded | [saves.md](saves.md#data-store-files), `crates/bsxx-runtime/src/screens/bu.rs` |
 
 ## Older builds (2014–20)

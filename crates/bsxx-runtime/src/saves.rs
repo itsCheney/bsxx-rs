@@ -710,19 +710,16 @@ impl Session {
     }
 
     /// The player settings stored in the common file go into the options.
-    /// The per-character voice volumes are read in every build; the
-    /// settings block of items 4 to 14 only for the 2022 layout, the one
-    /// whose reader and writer were read (Guess for the older builds, see
-    /// the guesses page).
+    /// The per-character voice volumes and the settings block of items 4 to
+    /// 14 are applied in every layout (the block has the same fields in the
+    /// same order in the 2014 to 2023 builds; see `has_effect_word` for the
+    /// one build whose tail differs).
     fn apply_settings(&mut self, c: &CommonSave) {
         for &(key, voice, bgv) in &c.voice_map {
             if let Some(i) = self.voice_slot(key) {
                 self.options.actor_voice[i] = voice;
                 self.options.actor_bgv[i] = bgv;
             }
-        }
-        if c.generation != SaveGeneration::G2022 {
-            return;
         }
         let speed = |v: f32, d: f32| if v.is_finite() { v } else { d };
         let o = &mut self.options;
@@ -738,6 +735,9 @@ impl Session {
             (argb >> 24) as u8,
         ];
         o.layer_actions = c.layer_actions;
+        if !has_effect_word(c) {
+            return;
+        }
         o.effects = c.option_flags;
         let [auto, cease, unread, voice] = c.mode_bytes;
         self.auto = auto != 0;
@@ -756,9 +756,6 @@ impl Session {
                 *bgv = self.options.actor_bgv[i];
             }
         }
-        if c.generation != SaveGeneration::G2022 {
-            return;
-        }
         let keep = |old: u32, on: bool| if (old != 0) == on { old } else { u32::from(on) };
         let o = &self.options;
         c.full_screen = keep(c.full_screen, o.full_screen);
@@ -768,6 +765,9 @@ impl Session {
         let [r, g, b, a] = o.window_color.map(u32::from);
         c.message_bg_color = a << 24 | r << 16 | g << 8 | b;
         c.layer_actions = o.layer_actions;
+        if !has_effect_word(c) {
+            return;
+        }
         c.option_flags = o.effects;
         let [auto, cease, unread, voice] = &mut c.mode_bytes;
         *auto = u8::from(self.auto);
@@ -1051,6 +1051,15 @@ const QUICK_FILE: &str = "no-01";
 /// `HH:MM:SS`. Read: the original writes local time (the C library's
 /// local time of the 64-bit clock); so does the runtime, through the
 /// system's time zone unless `Options::utc_offset` fixes it.
+/// Whether the 12 bytes after the layer mask are the effect word, the four
+/// mode bytes and a log word. They are in the 2014 builds from 牝教師4 on
+/// and in the later ones; 黒の教室's build (2014) writes the same 12 bytes as
+/// single switches instead, which sets bits no effect word uses (bits 16 to
+/// 30), so such a file leaves the effects and the mode bytes alone.
+fn has_effect_word(c: &CommonSave) -> bool {
+    c.generation != SaveGeneration::G2014 || c.option_flags & 0x7FFF_0000 == 0
+}
+
 fn clock_text(unix: Option<i64>, offset: Option<i32>) -> (String, String) {
     let t = unix.unwrap_or_else(|| {
         std::time::SystemTime::now()

@@ -3006,9 +3006,21 @@ mod saves {
 
     #[test]
     fn common_settings_are_applied_and_written_back() {
+        use bsxx_format::save::SaveGeneration;
+        for g in [
+            SaveGeneration::G2014,
+            SaveGeneration::G2020,
+            SaveGeneration::G2022,
+        ] {
+            settings_round_trip(g);
+        }
+    }
+
+    fn settings_round_trip(g: bsxx_format::save::SaveGeneration) {
         let a = script();
         let mut s = running(&a);
         let mut c = s.save_common();
+        c.generation = g;
         c.full_screen = 1;
         c.wipe = 0;
         c.text_speed = 0.25;
@@ -3036,6 +3048,40 @@ mod saves {
             (back.text_speed, back.mode_bytes[2], back.wipe),
             (0.5, 0, 1)
         );
+    }
+
+    #[test]
+    fn a_zero_speed_in_an_old_file_is_the_instant_setting() {
+        use bsxx_format::save::SaveGeneration;
+        let a = script();
+        let mut s = running(&a);
+        let mut c = s.save_common();
+        c.generation = SaveGeneration::G2014;
+        c.text_speed = 0.0;
+        c.auto_speed = 0.0;
+        let bytes = c.write();
+        s.load_common(&c).unwrap();
+        assert_eq!((s.options.text_speed, s.options.auto_factor), (0.0, 0.0));
+        assert_eq!(s.save_common().write(), bytes);
+    }
+
+    #[test]
+    fn the_switch_byte_tail_of_the_first_2014_build_keeps_effects_and_modes() {
+        use bsxx_format::save::SaveGeneration;
+        let a = script();
+        let mut s = running(&a);
+        let before = s.options.effects;
+        let mut c = s.save_common();
+        c.generation = SaveGeneration::G2014;
+        c.text_speed = 0.25;
+        c.option_flags = 0x0101_0101;
+        c.mode_bytes = [1, 0, 1, 1];
+        let bytes = c.write();
+        s.load_common(&c).unwrap();
+        assert_eq!(s.options.text_speed, 0.25);
+        assert_eq!(s.options.effects, before);
+        assert!(!s.auto && !s.options.cease_skip);
+        assert_eq!(s.save_common().write(), bytes);
     }
 
     #[test]

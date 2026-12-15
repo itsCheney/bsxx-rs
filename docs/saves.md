@@ -53,7 +53,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 5 | u8 | Not known |
 | 6 | u32 | Screen change effects (wipe) switch, 1 in the files |
 | 7 | u32 | "Liquid" level, cycles from 0 to a maximum set in the game's config. 2 in the 2022 files, 0x7FFFFFFF in 放課後3 |
-| 8, 9 | f32, f32 | Message speed and auto speed, as the config screen keeps them (`1 - slider`; 0.5 is the default, 0 is instant). 0 and 0 in 放課後3 (2016 engine, see the guesses) |
+| 8, 9 | f32, f32 | Message speed and auto speed, as the config screen keeps them (`1 - slider`; 0.5 is the default, 0 is instant). 0 and 0 in 放課後3: the slider at its far end, and 0 is the instant setting in the old builds too (Read, see below) |
 | 10 | u32 | Message window background colour, ARGB |
 | 11 | u32 | Layer action mask, one bit per action kind, 0xFFFFFFFF = all on |
 | 12 | u32 | Effect switches (blink, parts animation, cut-in, steam, hair, ahe, jerk, bits of the config screen); bit 31 is the master switch that gates the others. 0x80001DFF in the 2022 files |
@@ -87,7 +87,7 @@ The volume items (27 to 29) are copied to and from the voice manager's fields as
 
 ### What the runtime does with the settings
 
-`load_common` applies these to `Options`, `save_common` writes the live values back, and an unchanged file round trips byte for byte (a flag word such as 7 for the wipe switch keeps its value while the setting stays on). Items 4 to 14 are applied for the 2022 layout only (see the guesses for the older builds); the volumes and the voice map for every layout.
+`load_common` applies these to `Options`, `save_common` writes the live values back, and an unchanged file round trips byte for byte (a flag word such as 7 for the wipe switch keeps its value while the setting stays on). Items 4 to 14 and the volumes and the voice map are applied for every layout.
 
 | Field | Stored in | Runtime |
 | --- | --- | --- |
@@ -102,6 +102,28 @@ The volume items (27 to 29) are copied to and from the voice manager's fields as
 | Voice mode | item 13, byte 3 | `Options::voice_mode` |
 | Six group volumes | items 27 to 29 | `Options` volumes |
 | Per character voice and background voice volume | item 31 | `Options::actor_voice`, `Options::actor_bgv`; the entry belongs to the actor whose `voiceNN` key holds the entry's two characters |
+
+### The settings block in the older builds
+
+Read in the writer, reader and defaults function of `kk.exe`, `mk4.exe`, `hkg3.exe`, `snk.exe` and `snk2.exe` ([addresses](builds/engine-2014-20.md)). The block is the same list of fields in the same order in all of them and in the 2023 build; only the offset of its start differs. Items 2 to 14 are written as 4, 4, 4, 1, 4, 4, 4, 4, 4, 4, 4 bytes, then four single bytes and 4 bytes, from the system object, starting at +0x82C in the 2023 build, +0x830 in `snk.exe` and `snk2.exe`, +0xD20 in `hkg3.exe`, +0xD00 in `mk4.exe` and +0xCE0 in `kk.exe`.
+
+| Item | Field | `mk4.exe` | `hkg3.exe` | `snk.exe`, `snk2.exe` | Same meaning as 2023 |
+| --- | --- | --- | --- | --- | --- |
+| 4 | Full screen | +0xD08 | +0xD28 | +0x838 | yes (the window mode switch writes 1 or 0) |
+| 5 | Byte | +0xD0C | +0xD2C | +0x83C | recomputed by the engine, not a setting |
+| 6 | Wipe | +0xD10 | +0xD30 | +0x840 | yes (effects only run when the master bit and this are on) |
+| 7 | Liquid | +0xD14 | +0xD34 | +0x844 | yes; default 0x7FFFFFFF in `kk.exe`, `mk4.exe`, `hkg3.exe`; `snk.exe` takes it from `[main window] liquid mode` (`hell` 0x7FFFFFFF, `zetsurin` 2, `normal` 1, else 0) |
+| 8 | Message speed | +0xD18 | +0xD38 | +0x848 | yes: wait is the cfg `speed` times it; 0 shows the text at once |
+| 9 | Auto speed | +0xD1C | +0xD3C | +0x84C | yes: the factor of the auto wait |
+| 10 | Window colour | +0xD20 | +0xD40 | +0x850 | yes (ARGB, default the cfg `bg color`) |
+| 11 | Layer action mask | +0xD24 | +0xD44 | +0x854 | yes, default all ones |
+| 12 | Effect word | +0xD28 | +0xD48 | +0x858 | yes; default 0x80000097 plus 8 when the cfg has `detailed effect setting` (`snk.exe`: 0x80000E97, `snk2.exe`: the 2023 value 0x80001D97 and the cfg additions) |
+| 13 | Auto, cease skip, skip unread, voice mode | +0xD2C to +0xD2F | +0xD4C to +0xD4F | +0x85C to +0x85F | yes (voice mode compared with 1, 2, 3) |
+| 14 | Word | +0xD30 | +0xD50 | +0x860 | not known |
+
+The classic config screen's sliders set items 8 and 9 as `1 - slider` (`hkg3.exe`), the same as the 2023 screen, and all default speeds are the float 0.5. The reveal code of every old build compares the message speed with 0 first and shows all text at once when it is 0, and otherwise waits `speed * factor` per glyph (compare in `mk4.exe`, `hkg3.exe`, `snk.exe`, `snk2.exe`). So the 0 and 0 of the 放課後3 file means both sliders at the fast end, not a different scale, and the runtime applies it as it is.
+
+`kk.exe` (黒の教室, 2014) has no effect word: after the layer mask it writes twelve single bytes (+0xD08 to +0xD13: three switches that default on, the detailed switch, and others), so items 12 to 14 mean something else there. The runtime applies items 4 to 11 and leaves the effects and the mode bytes alone when the stored word has a bit between 16 and 30 set, which the 12 bytes of that build do (`has_effect_word` in `saves.rs`). No `common.dat` of `kk.exe` was seen.
 
 Not in `common.dat` (nothing was found in the writer): the master volume, the BGM selector, the per character voice on/off switches (the voice manager starts with all switches on), the square mode, auto select and mouse or wheel options. The mouse chord and wheel bytes come from `bsxx.ini`, which the engine only reads. The original writes `common.dat` when the engine ends and whenever a slot is saved, not when a setting is changed; `Session::write_common` does the first and the slot save the second, and `bsxx-player` calls it when its window closes.
 
