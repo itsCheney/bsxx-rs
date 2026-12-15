@@ -135,18 +135,27 @@ impl Session {
     }
 
     /// Whether the button shows its disabled frame (Read: each button class
-    /// has its own rule; skip, auto and voice are disabled only at a choice
-    /// and at the custom map, whatever the message state; the others here
-    /// follow what a click needs).
+    /// has its own rule). Skip, auto and voice are disabled only at a choice
+    /// and at the custom map, whatever the message state. Quick save, quick
+    /// load, save, load and status are disabled while a museum scene
+    /// replays, and so is dress unless `[dress screen] enable in replay
+    /// mode` is set. The other buttons never show it.
     fn button_disabled(&self, action: Action) -> bool {
         if !self.screens.is_empty() {
             return true;
         }
+        let replay = self.replay.is_some();
         match action {
             Action::Skip | Action::Auto | Action::Voice => {
                 matches!(self.wait, Wait::Select | Wait::Map)
             }
-            _ => !self.button_usable(action),
+            Action::QuickSave
+            | Action::QuickLoad
+            | Action::Save
+            | Action::Load
+            | Action::Status => replay,
+            Action::Dress => replay && !self.dress_in_replay(),
+            _ => false,
         }
     }
 

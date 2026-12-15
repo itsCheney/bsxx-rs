@@ -303,3 +303,37 @@ fn skip_auto_and_voice_are_disabled_only_at_a_choice_and_the_map() {
     s.wait = Wait::Map;
     assert_eq!(s.menu_frames()[0], 3);
 }
+
+#[test]
+fn save_is_disabled_in_a_replay_and_config_never() {
+    let cfg = CFG.replace(
+        "voice = vbtn, 4, 3, 2, game\n",
+        "save = sbtn, 4, 3, 2, game\nconfig = vbtn, 4, 5, 2, game\n",
+    );
+    let mut a = Asm::new();
+    a.engine(0x26, &[I(0), I(1)]);
+    a.message("m0");
+    a.quit();
+    let mut m = MemAssets::new();
+    m.files.insert("bsxx.cfg".into(), cfg.into_bytes());
+    m.add("base", solid(W, 2, [255, 0, 0, 255]));
+    m.add("sbtn", solid(2, 8, [1, 1, 1, 255]));
+    m.add("vbtn", solid(2, 8, [2, 2, 2, 255]));
+    let mut s = session(&a, m);
+    s.windows[1] = true;
+    s.run_until_blocked(10_000).unwrap();
+    // The order is the cfg's: skip, save, config.
+    assert_eq!(s.menu_frames().len(), 3);
+    assert_ne!(s.menu_frames()[1], 3);
+    s.replay = Some(crate::session::Replay {
+        queue: Default::default(),
+        below: Vec::new(),
+    });
+    assert_eq!(s.menu_frames()[1], 3);
+    assert_ne!(s.menu_frames()[2], 3);
+    // Not at a message wait: save and config still show their normal frame.
+    s.replay = None;
+    s.wait = Wait::None;
+    assert_ne!(s.menu_frames()[1], 3);
+    assert_ne!(s.menu_frames()[2], 3);
+}

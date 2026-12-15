@@ -12,16 +12,28 @@ pub const KEY_F7: u32 = 0x76;
 const KEY_DIGIT_0: u32 = 0x30;
 
 impl Session {
+    /// Whether the game lets the dress screen work while a museum scene
+    /// replays (Read: `[dress screen] enable in replay mode`).
+    pub(super) fn dress_in_replay(&self) -> bool {
+        self.game_cfg()
+            .and_then(|c| c.section("dress screen"))
+            .is_some_and(|sec| sec.int("enable in replay mode").unwrap_or(0) != 0)
+    }
+
     /// Whether the dress screen may be opened now by the player: no screen
     /// is open (so not from the title), no layer action or transition is
     /// running, and the engine is in the normal, choice or map state.
     pub fn dress_allowed(&self) -> bool {
-        let Some(sec) = self.game_cfg().and_then(|c| c.section("dress screen")) else {
+        if self
+            .game_cfg()
+            .and_then(|c| c.section("dress screen"))
+            .is_none()
+        {
             return false;
-        };
+        }
         // While a museum scene replays the screen only works when the game
         // says so (Read: `enable in replay mode`).
-        let replay_ok = self.replay.is_none() || sec.int("enable in replay mode").unwrap_or(0) != 0;
+        let replay_ok = self.replay.is_none() || self.dress_in_replay();
         replay_ok
             && self.screens.is_empty()
             && !self.quit

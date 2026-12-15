@@ -21,11 +21,14 @@
 //! only `==` and `!=` against a number. The engine's evaluator knows
 //! `== != < > <= >= && || + - * / % & |` (Read; a division or modulo by zero
 //! ends the whole evaluation with 0, here the part reads 0) and a variable
-//! the script does not have reads as 0 (Read). The precedence is the
-//! one of C, and the unary `!` and `-` are accepted although the evaluator
-//! has no case for them. The evaluator works on a postfix token list, so the
-//! precedence is fixed by the tokenizer that builds the list, which was not
-//! followed.
+//! the script does not have reads as 0 (Read). The tokenizer builds the
+//! postfix list with six levels, from the loosest: `||`; `&&`; the six
+//! comparisons; `&` and `|`; `+` and `-`; `*`, `/` and `%`. Operators of one
+//! level group from the left (Read). So `&` and `|` bind tighter than a
+//! comparison, unlike C. There is no `!`: a condition that has one does not
+//! parse and its slot is never shown. A `+` before an operand does nothing;
+//! a `-` negates the integer literal that follows and is lost before a
+//! variable (Read).
 
 use super::button::{self, HitMask, Strip, SysSound};
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
@@ -77,8 +80,6 @@ enum Op {
 enum Expr {
     Num(i64),
     Var(Var),
-    Not(Box<Expr>),
-    Neg(Box<Expr>),
     Bin(Op, Box<Expr>, Box<Expr>),
 }
 
@@ -108,6 +109,8 @@ struct Parser<'a> {
     s: &'a [u8],
     at: usize,
     vm: &'a Vm,
+    /// A `-` was read and no operand has taken it yet.
+    neg: bool,
 }
 
 impl Parser<'_> {
@@ -147,10 +150,15 @@ impl Parser<'_> {
         let ops: &[&[(&str, Op)]] = &[
             &[("||", Op::Or)],
             &[("&&", Op::And)],
-            &[("|", Op::BitOr)],
-            &[("&", Op::BitAnd)],
-            &[("==", Op::Eq), ("!=", Op::Ne)],
-            &[("<=", Op::Le), (">=", Op::Ge), ("<", Op::Lt), (">", Op::Gt)],
+            &[
+                ("==", Op::Eq),
+                ("!=", Op::Ne),
+                ("<=", Op::Le),
+                (">=", Op::Ge),
+                ("<", Op::Lt),
+                (">", Op::Gt),
+            ],
+            &[("|", Op::BitOr), ("&", Op::BitAnd)],
             &[("+", Op::Add), ("-", Op::Sub)],
             &[("*", Op::Mul), ("/", Op::Div), ("%", Op::Rem)],
         ];
@@ -177,11 +185,14 @@ impl Parser<'_> {
     }
 
     fn unary(&mut self) -> Option<Expr> {
-        if self.eat_op("!", b"=") {
-            return Some(Expr::Not(Box::new(self.unary()?)));
-        }
-        if self.eat("-") {
-            return Some(Expr::Neg(Box::new(self.unary()?)));
+        // A sign before an operand: `+` does nothing, `-` negates the next
+        // integer literal and is lost before anything else (Read).
+        loop {
+            if self.eat("-") {
+                self.neg = true;
+            } else if !self.eat("+") {
+                break;
+            }
         }
         if self.eat("(") {
             let e = self.bin(0)?;
@@ -199,7 +210,11 @@ impl Parser<'_> {
                     Some(h) => i64::from_str_radix(h, 16).ok()?,
                     None => t.parse().ok()?,
                 };
-                Some(Expr::Num(n))
+                Some(Expr::Num(if std::mem::take(&mut self.neg) {
+                    -n
+                } else {
+                    n
+                }))
             }
             b'#' | b'@' => {
                 self.at += 1;
@@ -209,6 +224,7 @@ impl Parser<'_> {
                     self.at += 1;
                 }
                 let name = std::str::from_utf8(&self.s[start..self.at]).ok()?;
+                self.neg = false;
                 Some(Expr::Var(find_var(self.vm, name)))
             }
             _ => None,
@@ -223,6 +239,7 @@ impl Cond {
             s: text.as_bytes(),
             at: 0,
             vm,
+            neg: false,
         };
         let e = p.bin(0)?;
         p.skip();
@@ -235,8 +252,6 @@ impl Cond {
             Expr::Var(Var::Hash(i)) => vm.variables.get(*i).copied().unwrap_or(0).into(),
             Expr::Var(Var::Global(i)) => vm.globals.get(*i).copied().unwrap_or(0).into(),
             Expr::Var(Var::Unknown) => 0,
-            Expr::Not(a) => i64::from(Self::value(a, vm) == 0),
-            Expr::Neg(a) => Self::value(a, vm).wrapping_neg(),
             Expr::Bin(op, a, b) => {
                 let (x, y) = (Self::value(a, vm), Self::value(b, vm));
                 match op {
@@ -571,7 +586,14 @@ mod tests {
         let ok = |t: &str| Cond::parse(&r.vm, t).map(|c| c.holds(&r.vm));
         assert_eq!(ok("@v == 0"), Some(true));
         assert_eq!(ok("@v != 0"), Some(false));
-        assert_eq!(ok("1 + 2 * 3 == 7 && !0"), Some(true));
+        assert_eq!(ok("1 + 2 * 3 == 7 && 1"), Some(true));
+        assert_eq!(ok("1 && !0"), None);
+        // `&` binds tighter than a comparison, `==` and `<` share a level.
+        assert_eq!(ok("5 & 4 == 4"), Some(true));
+        assert_eq!(ok("3 < 2 == 0"), Some(true));
+        assert_eq!(ok("1 + 1 & 3 == 2"), Some(true));
+        assert_eq!(ok("2 - -1 == 3 && -1 < 0 && +1 == 1"), Some(true));
+        assert_eq!(ok("-@v == 0"), Some(true));
         assert_eq!(ok("(1 < 2) || @none"), Some(true));
         assert_eq!(ok("#missing >= 1"), Some(false));
         assert_eq!(

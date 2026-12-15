@@ -200,8 +200,15 @@ impl Session {
         let mut p = crate::movie::Playing::new(dec, self.now_ms, size);
         p.step(self.now_ms);
         self.movie = Some(p);
-        // An unknown length (0) ends the movie at once.
-        self.wait = Wait::Movie(self.now_ms + len);
+        // The original plays until the media reports its end and reads no
+        // length (Read); a length is only the usual end, and an unknown one
+        // (0) waits for the decoder's end.
+        let until = if len == 0 {
+            u64::MAX
+        } else {
+            self.now_ms + len
+        };
+        self.wait = Wait::Movie(until);
     }
 
     /// Decodes up to the clock; ends the wait when the stream has run out.

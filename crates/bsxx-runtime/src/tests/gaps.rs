@@ -423,7 +423,8 @@ impl crate::movie::MovieDecoder for FakeMovie {
         Some(&self.frame)
     }
     fn ended(&self) -> bool {
-        false
+        // A movie of length 0 runs for half a second of frames.
+        self.len == 0 && self.at != u64::MAX && self.at >= 5
     }
     fn audio(&mut self, rate: u32) -> Option<Box<dyn bsxx_audio::decode::Source>> {
         Some(Box::new(Tone(rate)))
@@ -461,6 +462,15 @@ fn a_movie_shows_its_frames_and_ends_with_its_length() {
     let first = c.rgba.clone();
     s.advance(200).unwrap();
     assert_ne!(s.snapshot().rgba, first);
+    assert_eq!(s.run_until_blocked(2000).unwrap(), Stop::Message);
+    assert!(s.movie.is_none());
+}
+
+#[test]
+fn a_movie_of_unknown_length_plays_until_the_decoder_ends() {
+    let mut s = movie_session(0);
+    assert_eq!(s.run_until_blocked(300).unwrap(), Stop::Time);
+    assert!(s.movie.is_some());
     assert_eq!(s.run_until_blocked(2000).unwrap(), Stop::Message);
     assert!(s.movie.is_none());
 }

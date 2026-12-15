@@ -42,6 +42,11 @@ fn utf16z(s: &str) -> Vec<u8> {
 /// A script with these messages one after another and then a quit, and
 /// the `@` variables named in `globals`.
 pub fn script(msgs: &[Msg], globals: &[&str]) -> Script {
+    script_with(msgs, globals, &[])
+}
+
+/// Like [`script`], with header entries `(register id, kind, index)`.
+pub fn script_with(msgs: &[Msg], globals: &[&str], regs: &[(u16, u16, u32)]) -> Script {
     let (mut texts, mut names, mut consts) = (Vec::new(), Vec::<String>::new(), Vec::new());
     let mut code = vec![0x38, 0, 0, 0, 0];
     for m in msgs {
@@ -85,7 +90,11 @@ pub fn script(msgs: &[Msg], globals: &[&str]) -> Script {
     set(&mut out, 0x14, 3);
     set(&mut out, 0x1C, globals.len());
     set(&mut out, 0x20, 4);
-    set(&mut out, 0x28, 0);
+    set(&mut out, 0x28, regs.len());
+    for &(id, kind, index) in regs {
+        out.extend((u32::from(id) | u32::from(kind) << 16).to_le_bytes());
+        out.extend(index.to_le_bytes());
+    }
     let code_at = out.len();
     out.extend_from_slice(&code);
     set(&mut out, 0x2C, code_at);
@@ -125,7 +134,12 @@ pub fn script(msgs: &[Msg], globals: &[&str]) -> Script {
 
 /// A VM that has run `msgs` to the end: the message ring holds them all.
 pub fn vm_after(msgs: &[Msg], globals: &[&str]) -> Vm {
-    let mut vm = Vm::new(script(msgs, globals)).unwrap();
+    vm_after_with(msgs, globals, &[])
+}
+
+/// [`vm_after`] for a script with header entries.
+pub fn vm_after_with(msgs: &[Msg], globals: &[&str], regs: &[(u16, u16, u32)]) -> Vm {
+    let mut vm = Vm::new(script_with(msgs, globals, regs)).unwrap();
     while let Ok(f) = vm.fetch() {
         if matches!(f, bsxx_vm::Fetched::Quit) {
             break;

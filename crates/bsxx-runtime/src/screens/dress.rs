@@ -25,6 +25,25 @@ use crate::compose::{blit, Canvas};
 use crate::dress::DressState;
 use crate::picture::{load_picture, Picture};
 use bsxx_format::cfg::Section;
+use bsxx_vm::Vm;
+
+/// The value of the script variable the header table registers under `id`;
+/// 0 when the script has no such entry.
+fn register_value(vm: &Vm, id: u16) -> i32 {
+    let entry = vm
+        .script()
+        .header_entries
+        .iter()
+        .map(|&(a, index)| ((a & 0xFFFF) as u16, (a >> 16) as u16, index as usize))
+        .find(|e| e.0 == id);
+    match entry {
+        Some((_, 0x102, i)) => vm.globals.get(i),
+        Some((_, 0x103, i)) => vm.variables.get(i),
+        _ => None,
+    }
+    .copied()
+    .unwrap_or(0)
+}
 
 /// Frames of a button strip: 0 is only the shape, then normal, hover,
 /// selected, and (costume buttons) not yet seen.
@@ -451,6 +470,12 @@ impl DressScreen {
             return;
         }
         let wear = rec.wear;
+        // Without a live picture the original shows a preview only when the
+        // script variable registered under id 0x64 + character is not 0
+        // (Read); a character without that entry shows none.
+        if self.pose == 0 && register_value(ctx.vm, 0x64 + ch as u16) == 0 {
+            return;
+        }
         let stage = ctx.options.dress.stage(ch, wear) as u32;
         let under = self.under_wear.get(ch).copied().unwrap_or(0);
         let pose = if self.pose == 0 { 1 } else { self.pose };
@@ -644,7 +669,7 @@ impl Screen for DressScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::screens::testkit::{msg, strip_pic, vm_after, Rig};
+    use crate::screens::testkit::{msg, strip_pic, vm_after, vm_after_with, Rig};
 
     /// Small panel: 20 x 10 buttons. Costume 1 and the all entry are seen,
     /// costume 2 is not. Stage buttons 1 to 4 sit on the right.
@@ -670,7 +695,11 @@ mod tests {
         hip button = pre, 4, 150, 60\nknob = knob, 1, 180, 20\n";
 
     fn rig() -> Rig {
-        let mut r = Rig::new(vm_after(&[msg("x")], &[]), CFG, (200, 140));
+        // Register 0x64 is the script variable of character 1 that gates the
+        // preview when no picture of it is on screen.
+        let mut vm = vm_after_with(&[msg("x")], &["@shorts"], &[(0x64, 0x102, 0)]);
+        vm.globals[0] = 1;
+        let mut r = Rig::new(vm, CFG, (200, 140));
         for (n, w, h, f) in [
             ("mode", 20, 10, 4),
             ("who", 20, 10, 4),
@@ -838,6 +867,20 @@ mod tests {
         d.load_preview(&mut ctx);
         assert!(d.preview.is_none());
         click(&mut d, &mut ctx, 105, 15);
+        assert!(d.preview.is_none());
+    }
+
+    #[test]
+    fn without_a_live_picture_the_preview_needs_the_registered_variable() {
+        let mut r = rig();
+        r.assets.add("co010011", strip_pic(20, 20, 1));
+        let mut ctx = r.ctx();
+        let mut d = DressScreen::open(&mut ctx).unwrap();
+        click(&mut d, &mut ctx, 15, 85);
+        click(&mut d, &mut ctx, 105, 35);
+        assert!(d.preview.is_some());
+        ctx.vm.globals[0] = 0;
+        d.load_preview(&mut ctx);
         assert!(d.preview.is_none());
     }
 

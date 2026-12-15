@@ -20,6 +20,8 @@
 | Transition finish | 0x410A80 |
 | Message shown, decides skip, auto or click wait | 0x411A80 |
 | Movie: start (`op`, `staffroll`; not while skip is on), per-frame update, stop (called first by the key and left click handlers) | 0x461240, 0x4611F0, 0x4613C0 |
+| Movie class: constructor, open (DirectShow graph with a texture renderer), is-playing test, set graph volume | 0x461360, 0x429140, 0x429530, 0x429710 |
+| Main loop (frame update, then `Sleep(1)`; once a second the frame counter goes into the window title), timer period set to 1 ms, bitmap copy to the window | 0x446CA0; 0x48F690; 0x490630 |
 | End of a wait (runs layer actions to their end) | 0x411B90 |
 | Clear skip, clear auto | 0x411CC0, 0x411DB0 |
 | `auto save` command (core virtual 0x134: does nothing while flag bit 3 is set; the museum's scene replay sets and clears that bit) | 0x428500, 0x411F70, 0x4C5510 |
@@ -216,6 +218,7 @@ How these fit together is in [../sound.md](../sound.md).
 | bu data store: click, draw, thumbnail read, store (write a slot file), load (wrapper), state read, text records (read, write), image output | 0x4AE6D0, 0x4AE430, 0x4AEA30, 0x4B0070, 0x4AEC20, 0x4AF000, 0x4AFEC0, 0x4B0780, 0x4B08D0 |
 | Dress state of the system object: write, read (the last part of a data store file and of a slot) | 0x450830, 0x450A60 |
 | Dress screen: vtable, init, hover, click and close, load buttons, load costume records, preview, leave a character | 0x577A94, 0x4E77D0, 0x4E79B0, 0x4E7C30, 0x4E7D10, 0x4E8280, 0x4E8BE0, 0x4EB330 |
+| Dress preview gate: register lookup by id (0x64 plus the character) when no live picture gives a pose | 0x4E8BE0; 0x44B830 |
 | Core openers: config, status, backlog, free sight, dress | 0x40D230, 0x40D2F0, 0x40D3A0, 0x40D3F0, 0x40D650 |
 | Open a screen by mode (button or key), scripted open, result dispatcher | 0x412640, 0x412870, 0x4129F0 |
 | Status screen: vtable, init, hover and draw, click | 0x5779C4, 0x4F27E0, 0x4F33A0, 0x4F3740 |
@@ -227,6 +230,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Windows hide (core virtual 0xD8), show (0xD4), clear skip bit (0x124), clear auto bit (0x12C) | 0x40DE30, 0x40DD20, 0x411CC0, 0x411DB0 |
 | Mouse messages: left down is the click event (no release case), wheel up and down events, per-key events; input handler wheel step | 0x447860; 0x40BB60 |
 | View control: set position by delta, clamp, knob offset, position from the pointer; free-sight and dress wheel handlers | 0x4CB9C0, 0x408070, 0x4080B0, 0x4080F0; 0x4ECE20, 0x4E7CD0 |
+| View control class: vtable (wheel is slot 0x1C); wheel up and down events (step 0.05 from the float constants at 0x57FC44 and 0x57FC40; in the log mode the step is the signed `bsxx.ini` byte instead) | 0x5773B8; 0x40BB60 |
 | Backlog: scroll by a float step, knob clip fields | 0x4CC750; 0x4CC120 |
 | Default settings (effect word from the core value, layer actions, volumes), and where the core value is built | 0x44E2F0; 0x44D6E0 (system initialiser, stores 0x80001D97 and the cfg additions) |
 | CG percent (variants unlocked over all, as doubles times 100.0), per page and per CG counts, prev and next CG | 0x471EF0, 0x471F30, 0x471F80, 0x471FF0, 0x4720B0; 0x471860, 0x471970 |
@@ -234,6 +238,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Strip percent (costumes seen over all, floor) and the `floor` helper | 0x44F0A0, 0x54A590 |
 | Named command `達成率` (kinds `cg`, `scene`, `strip`; others 0) | 0x418100 |
 | Status conditions: postfix evaluator, operand value, condition parser; slot draw by the evaluator result | 0x45C880, 0x45C7E0, 0x45C6A0; 0x4F0050 |
+| Expression reader: list builder, next token (`&&` 0x209, `\|\|` 0x20A, compare tokens 0x201 to 0x208), pop rules per level (`* / %`, `+ -`, `& \|`, compare, `&&`, `\|\|`, `)`) | 0x48DB70, 0x48DE50; 0x48E900, 0x48E960, 0x48E9D0, 0x48EA50, 0x48EAC0, 0x48EB30, 0x48EB90 |
 | Message text expander (`\A`, `\B`) and its two getters; environment defaults (hero names) and the `bsxx.ini` reader; call that loads the ini | 0x44F7C0; 0x44CCF0, 0x44CCE0; 0x43C320, 0x43C510; 0x44D5C0 |
 | Message set (text, name, face); message opcode; picture loader by name (solids, then files) | 0x5066D0; 0x410FB0; 0x444C40 |
 | Select window: vtable, hover update, item vtable, item hover test, pick-count read, item open | 0x57715C, 0x406A80; 0x57713C, 0x405F90; 0x403D70; 0x406360 |
@@ -275,6 +280,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Voice manager: per-actor entries from `[config screen]` (`voiceNN` key, `mask`, `voice`, `bgv`, and `voice ex ...`; flag word starts as all ones), entry lookup by the name's two-character key, flag toggle, re-apply, play (entry volume times group volume; started only when entry mask and flag word share a bit and the skip argument is 0) | 0x468C60; 0x468FE0; 0x4685D0; 0x468790; 0x469070 |
 | Voice button handler (needs state 1, skip and auto bits clear, nothing playing; replays every held voice, sets the playing byte +0x735 that a per-frame check clears) | 0x40CD80; 0x467120; 0x40B330 |
 | Game menu button state code (0 normal, 2 on, 3 disabled; the draw base is 0x405190): skip, auto, voice, quick save and hold style, fire, view, disabled in replay | 0x405460, 0x405500, 0x4055A0, 0x405610, 0x405680, 0x405730, 0x4057A0 |
+| Game menu button factory (id to state class: 0 skip, 1 auto, 2 voice, 3 and 4 quick save and load 0x405680, 5, 6 and 8 save, load and status 0x405610, 7, 9, 11, 13 to 17 plain base, 10 dress by `enable in replay mode` (plain or 0x405610), 12 fire 0x4057A0, 18 to 20 view 0x405730); button name and id table | 0x408280; 0x416BE0 |
 | Open gates of config and similar screens (state 1, 3, 9, 10 with a flag, 7 or 6, state bits 3 to 7 clear, button state below 2) | 0x40D160, 0x40CF90 |
 | Config reset button (control 124, case 0x7C): defaults, BGM controller, voice manager re-apply; no per-actor value is set | 0x4129F0 (calls 0x44E2F0, 0x45ABB0, 0x468790) |
 | Mouse chords: the third `bsxx.ini` byte (+0x76, default 1) gates left-with-right (skip) and left-with-middle (hide) in the left-down case | 0x447860 (case 0x201), reader 0x43C510 |
