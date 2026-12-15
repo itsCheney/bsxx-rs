@@ -177,8 +177,9 @@ impl BuRoom {
             .unwrap_or_default();
         let store_ui = StoreUi::load(ctx, &root);
         // The pictures of the first two pages: the backgrounds that the
-        // scene list uses for its thumbnails (Guess: the original's list is
-        // not known).
+        // scene list uses for its thumbnails. Guess: the original takes
+        // the names from a list of the game state (the one `random bg`
+        // draws from); where that list is filled was not found.
         let mut pictures: Vec<String> = Vec::new();
         if let Some(d) = ctx
             .assets
@@ -343,8 +344,9 @@ impl BuRoom {
     }
 
     /// The backdrop as the four bytes of a slot file: a CG flag, then page,
-    /// index and variant (Guess for the plain pictures: page and place in
-    /// the page, 255 for none).
+    /// index and variant (Read: for a plain picture the page and the place
+    /// in the page; 255 for none is the runtime's choice, the editor starts
+    /// with zeros).
     fn backdrop_bytes(&self) -> [u8; 4] {
         match &self.backdrop_src {
             Some(Source::Cg(p, i, v)) => [1, *p as u8, *i as u8, *v as u8],
@@ -531,8 +533,9 @@ impl BuRoom {
         }
         match id {
             ID_OUTPUT => {
-                // Guess: the engine joins the arrangements of the output
-                // slots into one JPEG file; there is no JPEG writer here.
+                // Read: the engine draws the arrangements of the output
+                // slots over each other into one picture and saves it as a
+                // JPEG file; there is no JPEG writer here.
                 if !self.output_noted {
                     self.output_noted = true;
                     ctx.report("museum bu: image output is not done");

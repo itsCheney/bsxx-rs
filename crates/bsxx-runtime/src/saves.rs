@@ -23,9 +23,6 @@ use std::collections::BTreeMap;
 
 /// Lists in the museum item of the common file (Read from the samples).
 const MUSEUM_LISTS: usize = 10;
-/// Scenes of one list: the slots of one page of the playlist overlay
-/// (Guess: 42, as `[scene playlist] slot max`).
-const PLAYLIST_PAGE: usize = 42;
 
 /// Colour adjustment of a new object manager: on, no colours. The background
 /// colour comes from the game's config when a save is made.
@@ -687,8 +684,7 @@ impl Session {
         mem.playlist_keys = common
             .museum
             .iter()
-            .flatten()
-            .map(|i| [i.page, i.index, i.extra])
+            .map(|l| l.iter().map(|i| [i.page, i.index, i.extra]).collect())
             .collect();
         mem.playlist_ready = false;
         self.saves.common = Some(common.clone());
@@ -761,22 +757,22 @@ impl Session {
             let (count, rest) = chart.seen_table();
             c.flag_table = FlagTable { count, rest };
         }
-        // The playlist goes into the museum lists, one list for each page
-        // of the overlay (Guess for how a long queue is split: the engine
-        // adds to the page shown, here the pages fill in order). A queue
-        // that was never turned into scenes is left as it was read.
+        // The playlists go into the museum lists, one for one (Read: each
+        // page button of the overlay is a list). A queue that was never
+        // turned into scenes is left as it was read.
         let mem = &self.options.museum;
         if mem.playlist_ready {
             let lists = c.museum.len().max(MUSEUM_LISTS);
             c.museum = vec![Vec::new(); lists];
-            for (n, k) in mem.playlist_keys.iter().enumerate() {
-                if let Some(list) = c.museum.get_mut(n / PLAYLIST_PAGE) {
-                    list.push(MuseumItem {
+            for (list, keys) in c.museum.iter_mut().zip(&mem.playlist_keys) {
+                *list = keys
+                    .iter()
+                    .map(|k| MuseumItem {
                         page: k[0],
                         index: k[1],
                         extra: k[2],
-                    });
-                }
+                    })
+                    .collect();
             }
         }
         for (&id, &n) in &self.picks {
@@ -941,8 +937,9 @@ impl Session {
 const QUICK_FILE: &str = "no-01";
 
 /// Date and time of a save as the info record has them: `YYYY/MM/DD` and
-/// `HH:MM:SS`. Guess: UTC, as the runtime has no time zone data; the
-/// original writes local time.
+/// `HH:MM:SS`. Read: the original writes local time (the C library's
+/// local time of the 64-bit clock). The runtime writes UTC, as it has no
+/// time zone data.
 fn clock_text(unix: Option<i64>) -> (String, String) {
     let t = unix.unwrap_or_else(|| {
         std::time::SystemTime::now()

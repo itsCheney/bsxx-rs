@@ -7,8 +7,8 @@
 //!
 //! | Part | Content |
 //! | --- | --- |
-//! | thumbnail | `w x h x 4` bytes; the size is not in the file (the same as a slot thumbnail, Guess), so the reader is told its length |
-//! | backdrop | 4 bytes: a CG flag, then page, index, variant (Read for the layout; the meaning of the flag and of page and index for plain pictures is a Guess) |
+//! | thumbnail | `w x h x 4` bytes; the size is not in the file (Read: the editor and the slot thumbnail both take it from the same two game-state fields), so the reader is told its length |
+//! | backdrop | 4 bytes: a CG flag, then page, index, variant (Read: flag 1 asks the CG manager for page, index and variant; flag 0 is a plain picture, number page times the thumbnail count of a page plus index, in a name list of the game state, and the variant byte is cleared) |
 //! | `--order--` | `u32 n`, then n characters: 3 words, `u32 m`, m words |
 //! | `--mesgwnd--` | one word, then two text records |
 //! | `--freemsg--` | `u32 n`, then n free messages: 2 words, 16 bytes, 2 words, a text record |

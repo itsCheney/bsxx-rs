@@ -193,6 +193,9 @@ How these fit together is in [../sound.md](../sound.md).
 | Scene list: seen write and read, percent | 0x486450, 0x486530, vtable slot 0x38 |
 | Scene replay: start next queued scene, enqueue or play, end of replay (opcode 0x36 negative), return from replay | 0x4C63C0, 0x4C6990, 0x40DF30, 0x413F50 |
 | Scene playlist overlay: open, draw, click, step | 0x4C7C60, 0x4C7D30, 0x4C8290, 0x4C8AC0 |
+| Scene click (play now or add), add to the shown list and thumbnail cache, list tab and play handling | 0x4C6990, 0x4C8580, 0x4C85F0, 0x4C8290 |
+| Data slot writer (info record with local time, register ids 0 and 1 lookup) | 0x414740, 0x44B830 |
+| bu editor: background thumbnails by page and place (flag byte 0 plain, 1 CG), picture to JPEG writer, `random bg` command (the name list) | 0x4A56A0, 0x445AB0, 0x4179C0 |
 | BGM room: select track, set volume | 0x4C5960, 0x4C5B00 |
 | bgv layout object: init, hover, draw, click | 0x49B990, 0x49C780, 0x49D390, 0x49D900 |
 | bu editor: start, exit, wheel; strip percent | 0x4A15B0, 0x4A2660, 0x4A2810, 0x44F0A0 |

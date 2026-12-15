@@ -54,16 +54,20 @@ pub struct MuseumMemory {
     pub scene_page: usize,
     /// The scene switch: false plays at once, true adds to the playlist.
     pub scene_add: bool,
-    /// The queued scenes, as positions in `scene.dat`.
-    pub playlist: Vec<usize>,
+    /// The ten playlists (Read: each page button of the overlay is a list
+    /// of its own), as positions in `scene.dat`. Empty until first used.
+    pub playlist: Vec<Vec<usize>>,
     /// The same scenes as the common file keeps them: page, position on
-    /// the page and the extra word. Same length as `playlist` once
+    /// the page and the extra word. Same shape as `playlist` once
     /// `playlist_ready` is set.
-    pub playlist_keys: Vec<[u32; 3]>,
+    pub playlist_keys: Vec<Vec<[u32; 3]>>,
     /// False after a common file was loaded, until the scene page has
     /// turned the keys into positions (only it has `scene.dat`).
     pub playlist_ready: bool,
-    pub playlist_page: usize,
+    /// The list the overlay shows and adds to.
+    pub playlist_list: usize,
+    /// The first row of that list shown (the scroll bar).
+    pub playlist_row: usize,
     /// The BGM room's current track (0 based) and whether it plays.
     pub track: Option<usize>,
     pub playing: bool,

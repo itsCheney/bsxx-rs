@@ -465,10 +465,10 @@ pub struct CommonSave {
     pub unknown_voice_70: [f32; 2],
     /// 33: one byte per registered window.
     pub window_flags: Vec<u8>,
-    /// 34: museum lists. Read: the scene playlist is one list per overlay
-    /// page, and an item is a scene of the scene list (see
-    /// [`MuseumItem`]). Guess: the other lists belong to other museum
-    /// modes and stay empty; no sample file has an item.
+    /// 34: museum lists. Read: each page button of the scene playlist
+    /// overlay is one list, and an item is a scene of the scene list (see
+    /// [`MuseumItem`]). All ten lists are playlists; no sample file has an
+    /// item.
     pub museum: Vec<Vec<MuseumItem>>,
     /// 35: flag table.
     pub flag_table: FlagTable,
@@ -477,7 +477,8 @@ pub struct CommonSave {
 /// One item of a museum list: three little-endian words (Read in the code
 /// that queues a scene). The page and the position of the scene in the
 /// scene list, then a third word that the queueing code takes from its
-/// caller; it is 0 for the plain add of a scene (Guess: a start offset).
+/// caller; it is 0 for the plain add of a scene (Read: the replay adds it to the
+/// scene's first label number, so it is a start offset).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MuseumItem {
     pub page: u32,

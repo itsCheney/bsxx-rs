@@ -78,7 +78,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 31 | M x (4 bytes, f32, f32) | Per character voice map: key is two UTF-16 characters (`01` to `05`), then a volume and a float not known. No count; M = 5 in the files, in key order |
 | 32 | 2 x f32 | Voice manager fields, 1.0 and 1.0, not known |
 | 33 | W x u8 | One byte per registered window (the visible flag). W = 3 in the files |
-| 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum lists. E = 10, all empty in the files. Item: three u32 (page and position of a scene in the scene list, and a third word, 0 for a plain add). The scene playlist is kept here, one list per page of the overlay (Read for the item words; Guess for the page split, 42 items a list) |
+| 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum lists. E = 10, all empty in the files. Item: three u32 (page and position of a scene in the scene list, and a third word, 0 for a plain add; it is added to the scene's first label number when the scene is played, so it is a start offset). The scene playlists are kept here: the overlay has ten page buttons and each is one list of its own, with no size limit (Read) |
 | 35 | u32 N, then bytes | Flag table: the scene chart of 館. N is the number of blocks of the chart (0 in the files of games without one). Then per page one byte per block and one per line, holding the seen bit (Read in the engine; the crate keeps the bytes raw) |
 
 The file ends after item 35.
@@ -186,7 +186,7 @@ Info record, 0x250 bytes, read by the slot list:
 | 0x04C | u32 index of the script label that was running (the VM's current label when the slot was saved); the name of the scene caption comes from it. Files: 41 (`L90_100`) in `no001` and `no002`, 42 (`L01_003`) in `no003` and `no-01`; a slot saved in the map has `map_main` |
 | 0x050 | 256 units: the text of the current and previous messages, `\r\n` between them |
 
-The list sorts slots by the digits of date and time joined. When the date cannot be read, the field holds whatever was on the stack.
+The writer takes the date and time from the C library's local time of the 64-bit clock (Read), so they are local time; the runtime has no time zone data and writes UTC. The list sorts slots by the digits of date and time joined. When the date cannot be read, the field holds whatever was on the stack.
 
 System state (item 5), in order:
 
@@ -219,7 +219,7 @@ Counts are checked against the script on load. The `@` variables, choice flags a
 
 The runtime keeps its layers as a list in which a deleted layer leaves an empty slot, so layer numbers stay put. A save writes each used slot as one node: its kind, visibility (0 shown, 0xFF hidden, 0xFE picture not loaded), name, `x` and `y` (also as `x2` and `y2`), the draw offset, the frame (`src_top` is cell height times frame), alpha, scale and blend mode, with the cell size of its picture. A node of kind 2 gets the animation part with the values of the real files (stop frame 0x7FFFFFFF, stop state 0xFFFFFFFF). Empty slots at the end are dropped; an empty slot before a used one is written as a hidden `reserved` node, the padding the engine writes itself. Screen-effect layers are not written.
 
-A load puts the nodes in the list in order, so the positions are the node numbers. A `reserved` node becomes an empty slot. The rest load their picture by name and then take position, draw offset, frame, alpha, scale, rotation, blend mode and visibility from the node. The 17 colour adjustment bytes are kept and written back; the runtime does not tint with them. When a loaded slot is saved again, the nodes it came from keep every field the runtime has no state for (cell size, the two unknown fields, the alpha padding bytes), so an unchanged slot gives the same bytes. The background colour of a new save comes from `[bu color adjustment]` of the game's config, by the name of the first layer. The values of the info record that stand for the day and the time of day are kept from the loaded file; for a new save the first two registers are written, which is a Guess.
+A load puts the nodes in the list in order, so the positions are the node numbers. A `reserved` node becomes an empty slot. The rest load their picture by name and then take position, draw offset, frame, alpha, scale, rotation, blend mode and visibility from the node. The 17 colour adjustment bytes are kept and written back; the runtime does not tint with them. When a loaded slot is saved again, the nodes it came from keep every field the runtime has no state for (cell size, the two unknown fields, the alpha padding bytes), so an unchanged slot gives the same bytes. The background colour of a new save comes from `[bu color adjustment]` of the game's config, by the name of the first layer. The values of the info record that stand for the day and the time of day are kept from the loaded file; for a new save the variables of register ids 0 and 1 are written (Read).
 
 ## How the runtime maps the dress state
 
@@ -241,7 +241,7 @@ The play-time block (every generation) and the label field (from 2020) of the 20
 ## Not known
 
 - The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
-- The third word of a museum item, the lists other than the playlist, the optional tree and unlock blocks.
+- The lists other than the playlists (no sample file has an item), the optional tree and unlock blocks.
 - The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the on-disk form of a button object node (kind 0xA0; the runtime writes it like the other picture nodes) and the slot 0 the game writes on entering the map (no real file exists; the runtime's is made as a normal slot with UI mode 9), the window state values (all 0 in the files) and a non-empty slot flag table.
 - What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
 
@@ -262,8 +262,8 @@ The file is the editor's state in a fixed order, and `bsxx_format::budata` reads
 
 | Part | Content |
 | --- | --- |
-| thumbnail | width x height x 4 bytes, the same size as a slot thumbnail (Guess: the engine takes it from the same two fields, which was not followed to the config) |
-| backdrop | 4 bytes: a flag (1 for a gallery CG), then page, index and variant; for a plain picture the page and the place in the page (Read for the four bytes, Guess for their meaning) |
+| thumbnail | width x height x 4 bytes, the same size as a slot thumbnail (Read: the editor and the slot thumbnail buffer both take the size from the same two game-state fields) |
+| backdrop | 4 bytes: a flag (1 for a gallery CG), then page, index and variant; for a plain picture the page and the place in the page (Read: the flag picks the CG manager or a plain picture; a plain picture is number page times the thumbnails of a page plus place, in a list of names kept by the game state, the same list that `random bg` draws from) |
 | `--order--` | `u32 n`, then n character entries: 3 words, `u32 m`, m words (the switches of the character; the editor checks there are at least six) |
 | `--mesgwnd--` | one word, then two text records |
 | `--freemsg--` | `u32 n`, then n free messages: 2 words, 16 bytes, 2 words, a text record |

@@ -23,9 +23,9 @@ use std::rc::Rc;
 
 /// Pages of the scene gallery (Read: twelve tabs).
 pub const PAGES: usize = 12;
-/// Most scenes the playlist holds. Guess: ten pages of the overlay's
-/// forty-two slots.
-pub const PLAYLIST_MAX: usize = 420;
+/// Playlists of the overlay (Read: one for each page button; the add
+/// path has no size limit).
+pub const PLAYLISTS: usize = 10;
 
 /// Hit ids of the gallery (the numbers of the original's hit table).
 pub const HIT_NOW: u32 = 0x3c;
@@ -178,7 +178,7 @@ impl SceneGallery {
         ctx.options.museum.scene_page = page;
         g.build_page(ctx);
         // Scenes already in the playlist need their thumbnails too.
-        let queued = ctx.options.museum.playlist.clone();
+        let queued: Vec<usize> = ctx.options.museum.playlist.concat();
         for i in queued {
             g.ensure_thumb(ctx, i);
         }
@@ -187,23 +187,28 @@ impl SceneGallery {
 
     /// Turns the playlist items of a loaded common file into positions of
     /// the scene list. Items of a scene that is not in the list are dropped
-    /// (Guess: the original would keep them).
+    /// (the original keeps the items as they are and shows no thumbnail for
+    /// a scene it cannot find; dropping them is the runtime's choice).
     fn resolve_playlist(&self, ctx: &mut ScreenCtx) {
         let mem = &mut ctx.options.museum;
         if mem.playlist_ready {
             return;
         }
-        mem.playlist.clear();
-        let keys = std::mem::take(&mut mem.playlist_keys);
-        for k in keys {
-            let found = self
-                .dat
-                .scenes
-                .iter()
-                .position(|s| s.page as u32 == k[0] && s.index as u32 == k[1]);
-            if let Some(i) = found {
-                mem.playlist.push(i);
-                mem.playlist_keys.push(k);
+        let mut keys = std::mem::take(&mut mem.playlist_keys);
+        keys.resize(PLAYLISTS, Vec::new());
+        mem.playlist = vec![Vec::new(); PLAYLISTS];
+        mem.playlist_keys = vec![Vec::new(); PLAYLISTS];
+        for (n, list) in keys.into_iter().enumerate() {
+            for k in list {
+                let found = self
+                    .dat
+                    .scenes
+                    .iter()
+                    .position(|s| s.page as u32 == k[0] && s.index as u32 == k[1]);
+                if let Some(i) = found {
+                    mem.playlist[n].push(i);
+                    mem.playlist_keys[n].push(k);
+                }
             }
         }
         mem.playlist_ready = true;
@@ -257,9 +262,12 @@ impl SceneGallery {
         (col < o.per_row && slot < o.slots).then_some(slot)
     }
 
-    fn overlay_pages(&self, queued: usize) -> usize {
-        let per = self.overlay.as_ref().map_or(42, |o| o.slots);
-        queued.div_ceil(per).max(1)
+    /// The first row of the shown list that can be at the top: the last
+    /// row still fills the window from its top row on.
+    fn max_row(&self, queued: usize) -> usize {
+        let Some(o) = &self.overlay else { return 0 };
+        let rows = queued.div_ceil(o.per_row);
+        rows.saturating_sub(o.slots.div_ceil(o.per_row))
     }
 
     fn draw_overlay(&self, ctx: &DrawCtx, canvas: &mut Canvas, hover: Option<u32>) {
@@ -276,16 +284,12 @@ impl SceneGallery {
         };
         btn(canvas, &o.play, OV_PLAY);
         btn(canvas, &o.close, OV_CLOSE);
-        let page = mem
-            .playlist_page
-            .min(self.overlay_pages(mem.playlist.len()) - 1);
-        for (i, p) in o
-            .pages
-            .iter()
-            .enumerate()
-            .take(self.overlay_pages(mem.playlist.len()))
-        {
-            let frame = if i == page {
+        let list = mem.playlist_list.min(PLAYLISTS - 1);
+        let empty = Vec::new();
+        let queue = mem.playlist.get(list).unwrap_or(&empty);
+        let first = mem.playlist_row.min(self.max_row(queue.len())) * o.per_row;
+        for (i, p) in o.pages.iter().enumerate() {
+            let frame = if i == list {
                 2
             } else {
                 usize::from(hover == Some(OV_PAGE0 + i as u32))
@@ -297,7 +301,7 @@ impl SceneGallery {
         }
         let (ox, oy, cw, ch) = o.cell;
         for slot in 0..o.slots {
-            let Some(&scene) = mem.playlist.get(page * o.slots + slot) else {
+            let Some(&scene) = queue.get(first + slot) else {
                 break;
             };
             let (x, y) = (
@@ -321,6 +325,18 @@ impl SceneGallery {
 impl Room for SceneGallery {
     fn modal(&self) -> bool {
         self.open
+    }
+
+    fn wheel(&mut self, ctx: &mut ScreenCtx, _x: i32, _y: i32, delta: i32) {
+        if !self.open {
+            return;
+        }
+        let mem = &mut ctx.options.museum;
+        let list = mem.playlist_list.min(PLAYLISTS - 1);
+        let len = mem.playlist.get(list).map_or(0, Vec::len);
+        let row = mem.playlist_row.min(self.max_row(len)) as i64;
+        let to = (row - i64::from(delta.signum())).clamp(0, self.max_row(len) as i64);
+        mem.playlist_row = to as usize;
     }
 
     fn hit(&self, x: i32, y: i32) -> Option<u32> {
@@ -370,16 +386,19 @@ impl Room for SceneGallery {
     fn click(&mut self, ctx: &mut ScreenCtx, id: u32) {
         let mem_page = ctx.options.museum.scene_page;
         if self.open {
-            let per = self.overlay.as_ref().map_or(42, |o| o.slots);
-            let pages = self.overlay_pages(ctx.options.museum.playlist.len());
-            let page = ctx.options.museum.playlist_page.min(pages - 1);
+            let per_row = self.overlay.as_ref().map_or(7, |o| o.per_row);
+            let list = ctx.options.museum.playlist_list.min(PLAYLISTS - 1);
+            ctx.options.museum.playlist.resize(PLAYLISTS, Vec::new());
+            ctx.options
+                .museum
+                .playlist_keys
+                .resize(PLAYLISTS, Vec::new());
+            let len = ctx.options.museum.playlist[list].len();
+            let first = ctx.options.museum.playlist_row.min(self.max_row(len)) * per_row;
             match id {
                 OV_CLOSE => self.open = false,
                 OV_PLAY => {
-                    let labels: Vec<String> = ctx
-                        .options
-                        .museum
-                        .playlist
+                    let labels: Vec<String> = ctx.options.museum.playlist[list]
                         .iter()
                         .filter_map(|&i| self.dat.scenes.get(i).map(|s| s.name.clone()))
                         .collect();
@@ -389,16 +408,17 @@ impl Room for SceneGallery {
                 }
                 i if (OV_PAGE0..OV_PAGE0 + 10).contains(&i) => {
                     let p = (i - OV_PAGE0) as usize;
-                    if p < pages {
-                        ctx.options.museum.playlist_page = p;
+                    if p != list {
+                        ctx.options.museum.playlist_list = p;
+                        ctx.options.museum.playlist_row = 0;
                     }
                 }
                 i if i >= OV_SLOT0 => {
                     // A click on a queued scene takes it out of the list.
-                    let at = page * per + (i - OV_SLOT0) as usize;
-                    if at < ctx.options.museum.playlist.len() {
-                        ctx.options.museum.playlist.remove(at);
-                        ctx.options.museum.playlist_keys.remove(at);
+                    let at = first + (i - OV_SLOT0) as usize;
+                    if at < len {
+                        ctx.options.museum.playlist[list].remove(at);
+                        ctx.options.museum.playlist_keys[list].remove(at);
                     }
                 }
                 _ => {}
@@ -425,15 +445,14 @@ impl Room for SceneGallery {
                     return;
                 }
                 if ctx.options.museum.scene_add {
-                    if ctx.options.museum.playlist.len() < PLAYLIST_MAX {
-                        ctx.options.museum.playlist.push(scene);
-                        let s = &self.dat.scenes[scene];
-                        ctx.options
-                            .museum
-                            .playlist_keys
-                            .push([s.page as u32, s.index as u32, 0]);
-                        self.ensure_thumb(ctx, scene);
-                    }
+                    let mem = &mut ctx.options.museum;
+                    mem.playlist.resize(PLAYLISTS, Vec::new());
+                    mem.playlist_keys.resize(PLAYLISTS, Vec::new());
+                    let list = mem.playlist_list.min(PLAYLISTS - 1);
+                    let s = &self.dat.scenes[scene];
+                    mem.playlist[list].push(scene);
+                    mem.playlist_keys[list].push([s.page as u32, s.index as u32, 0]);
+                    self.ensure_thumb(ctx, scene);
                 } else if let Some(s) = self.dat.scenes.get(scene) {
                     ctx.close(ScreenResult::Replay(vec![s.name.clone()]));
                 }
@@ -532,7 +551,7 @@ mod tests {
                    playlist button = lst, 2, 40, 60\n\
                    [scene playlist]\nplay button = play, 2, 0, 0\nclose button = close, 2, 90, 0\n\
                    thumb = 0, 10, 135, 103\nthumb x count = 2\nslot max = 4\n\
-                   page button0 = pg, 3, 0, 80\n";
+                   page button0 = pg, 3, 0, 80\npage button1 = pg, 3, 0, 90\n";
         let mut r = Rig::new(vm_after(&[msg("x")], &[]), cfg, (300, 100));
         r.assets.files.insert("scene.dat".into(), DAT.into());
         r.assets.add("pa", pic_solid(300, 100, [200, 0, 0, 255]));
@@ -600,11 +619,11 @@ mod tests {
         g.click(&mut ctx, 0);
         g.click(&mut ctx, 1);
         assert!(ctx.take_request().is_none());
-        assert_eq!(ctx.options.museum.playlist, [0, 1]);
+        assert_eq!(ctx.options.museum.playlist[0], [0, 1]);
         // The second page holds the third scene.
         g.click(&mut ctx, HIT_PAGE0 + 1);
         g.click(&mut ctx, 0);
-        assert_eq!(ctx.options.museum.playlist, [0, 1, 2]);
+        assert_eq!(ctx.options.museum.playlist[0], [0, 1, 2]);
         // The overlay takes the pointer and its first slot removes a scene.
         g.click(&mut ctx, HIT_LIST);
         assert!(g.modal());
@@ -612,7 +631,7 @@ mod tests {
         assert_eq!(g.hit(5, 15), Some(OV_SLOT0));
         assert_eq!(g.hit(140, 15), Some(OV_SLOT0 + 1));
         g.click(&mut ctx, OV_SLOT0);
-        assert_eq!(ctx.options.museum.playlist, [1, 2]);
+        assert_eq!(ctx.options.museum.playlist[0], [1, 2]);
         g.click(&mut ctx, OV_PLAY);
         match ctx.take_request() {
             Some(ScreenStep::Close(ScreenResult::Replay(l))) => {
@@ -626,25 +645,49 @@ mod tests {
     }
 
     #[test]
+    fn each_page_button_is_a_list_of_its_own_and_adds_go_to_the_shown_one() {
+        let mut r = rig();
+        r.options.scene_seen = vec![1, 1, 1];
+        let mut ctx = r.ctx();
+        let mut g = SceneGallery::open(&mut ctx).unwrap();
+        g.click(&mut ctx, HIT_ADD);
+        g.click(&mut ctx, 0);
+        g.click(&mut ctx, HIT_LIST);
+        assert_eq!(g.hit(5, 80), Some(OV_PAGE0));
+        assert_eq!(g.hit(5, 90), Some(OV_PAGE0 + 1));
+        g.click(&mut ctx, OV_PAGE0 + 1);
+        assert_eq!(ctx.options.museum.playlist_list, 1);
+        // Back on the scene page, the add lands in the second list.
+        assert!(g.back(&mut ctx));
+        g.click(&mut ctx, 1);
+        let lists = &ctx.options.museum.playlist;
+        assert_eq!(
+            (lists[0].as_slice(), lists[1].as_slice()),
+            (&[0][..], &[1][..])
+        );
+        assert_eq!(ctx.options.museum.playlist_keys[1], [[0, 1, 0]]);
+    }
+
+    #[test]
     fn the_playlist_keeps_scene_keys_and_comes_back_from_them() {
         let mut r = rig();
         r.options.scene_seen = vec![1, 1, 1];
         let mut ctx = r.ctx();
         // A queue that was read from a file: the second and third scene
         // (page 0 position 1, page 1 position 0) and one that is unknown.
-        ctx.options.museum.playlist_keys = vec![[0, 1, 0], [9, 9, 0], [1, 0, 4]];
+        ctx.options.museum.playlist_keys = vec![vec![[0, 1, 0], [9, 9, 0], [1, 0, 4]]];
         ctx.options.museum.playlist_ready = false;
         let mut g = SceneGallery::open(&mut ctx).unwrap();
-        assert_eq!(ctx.options.museum.playlist, [1, 2]);
-        assert_eq!(ctx.options.museum.playlist_keys, [[0, 1, 0], [1, 0, 4]]);
+        assert_eq!(ctx.options.museum.playlist[0], [1, 2]);
+        assert_eq!(ctx.options.museum.playlist_keys[0], [[0, 1, 0], [1, 0, 4]]);
         // Adding writes the key of the scene; removing takes it out.
         g.click(&mut ctx, HIT_ADD);
         g.click(&mut ctx, 0);
-        assert_eq!(ctx.options.museum.playlist, [1, 2, 0]);
-        assert_eq!(ctx.options.museum.playlist_keys[2], [0, 0, 0]);
+        assert_eq!(ctx.options.museum.playlist[0], [1, 2, 0]);
+        assert_eq!(ctx.options.museum.playlist_keys[0][2], [0, 0, 0]);
         g.click(&mut ctx, HIT_LIST);
         g.click(&mut ctx, OV_SLOT0);
-        assert_eq!(ctx.options.museum.playlist, [2, 0]);
-        assert_eq!(ctx.options.museum.playlist_keys, [[1, 0, 4], [0, 0, 0]]);
+        assert_eq!(ctx.options.museum.playlist[0], [2, 0]);
+        assert_eq!(ctx.options.museum.playlist_keys[0], [[1, 0, 4], [0, 0, 0]]);
     }
 }

@@ -2907,18 +2907,21 @@ mod saves {
     fn the_playlist_goes_into_the_museum_lists_and_back() {
         let a = script();
         let mut s = running(&a);
-        // 90 queued scenes fill two lists of 42 and part of a third.
-        s.options.museum.playlist_keys = (0..90).map(|i| [i / 50, i % 50, 0]).collect();
+        // Lists 1 and 3 hold scenes; the others stay empty.
+        let mut keys = vec![Vec::new(); 10];
+        keys[1] = (0..42).map(|i| [i / 50, i % 50, 0]).collect();
+        keys[3] = (0..6).map(|i| [1, i, 0]).collect();
+        s.options.museum.playlist_keys = keys;
         s.options.museum.playlist_ready = true;
         let c = s.save_common();
         let sizes: Vec<_> = c.museum.iter().map(Vec::len).collect();
-        assert_eq!(sizes, [42, 42, 6, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(c.museum[1][0].page, 0);
-        assert_eq!(c.museum[1][0].index, 42);
+        assert_eq!(sizes, [0, 42, 0, 6, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(c.museum[3][0].page, 1);
+        assert_eq!(c.museum[1][41].index, 41);
         let mut t = session(&a, assets());
         t.load_common(&c).unwrap();
         assert!(!t.options.museum.playlist_ready);
-        assert_eq!(t.options.museum.playlist_keys.len(), 90);
+        assert_eq!(t.options.museum.playlist_keys[1].len(), 42);
         // Nothing is rewritten before the scene page has read the items.
         assert_eq!(t.save_common().museum, c.museum);
     }
