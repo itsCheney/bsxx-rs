@@ -70,9 +70,13 @@ fn run(a: &[String]) -> Result<(), String> {
     let dat = files
         .read("bsxx.dat")
         .map_err(|e| format!("{}: no bsxx.dat ({e})", args.path.display()))?;
-    let vm = script::Script::parse(dat)
-        .map_err(|e| e.to_string())
-        .and_then(|s| bsxx_vm::Vm::new(s).map_err(|e| e.to_string()))?;
+    let script = script::Script::parse(dat).map_err(|e| e.to_string())?;
+    let messages: Vec<String> = (0..script.string_count(script::MESSAGE_TABLE).min(4000))
+        .filter_map(|i| script.message(i).ok())
+        .collect();
+    let lang = font::probe(messages.iter().map(String::as_str));
+    eprintln!("text language: {lang:?}");
+    let vm = bsxx_vm::Vm::new(script).map_err(|e| e.to_string())?;
     let size = game_size(&files);
 
     let user = match &args.font {
@@ -93,7 +97,7 @@ fn run(a: &[String]) -> Result<(), String> {
                 .map(|s| s.trim().to_string())
         })
         .unwrap_or_default();
-    let chosen = font::choose(user, &face);
+    let chosen = font::choose(user, &face, lang);
     let font = if chosen.is_empty() {
         eprintln!("bsxx-player: no font found; text will be blank (use --font FILE)");
         Vec::new()

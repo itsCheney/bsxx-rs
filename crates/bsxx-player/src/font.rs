@@ -25,6 +25,41 @@ pub struct Chosen {
     pub file: FontFile,
 }
 
+/// The language of a game's text, as [`probe`] finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Japanese,
+    Chinese,
+    English,
+}
+
+/// Guesses the language of the messages: kana mean Japanese, Han
+/// characters with almost no kana mean Chinese, mostly Latin letters mean
+/// English. The first few thousand messages are enough.
+pub fn probe<'a>(messages: impl IntoIterator<Item = &'a str>) -> Lang {
+    let (mut kana, mut han, mut latin) = (0usize, 0usize, 0usize);
+    for m in messages.into_iter().take(4000) {
+        for c in m.chars() {
+            match c {
+                // The long vowel mark and the middle dot turn up in Chinese
+                // text too.
+                '\u{30FB}' | '\u{30FC}' => {}
+                '\u{3041}'..='\u{30FF}' => kana += 1,
+                '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}' => han += 1,
+                'A'..='Z' | 'a'..='z' => latin += 1,
+                _ => {}
+            }
+        }
+    }
+    if latin > 2 * (kana + han) {
+        Lang::English
+    } else if han > 0 && kana * 20 < han {
+        Lang::Chinese
+    } else {
+        Lang::Japanese
+    }
+}
+
 /// The letter style of a face: the CJK fallbacks of the same style as the
 /// game's face go first, so a message does not mix Mincho with Gothic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,7 +379,7 @@ pub fn load(path: &Path) -> std::io::Result<Chosen> {
 /// the game names, then the system's CJK fonts of the same style as that
 /// face (Japanese, then Chinese) and after them those of the other style.
 /// Faces from the same file and number are taken once.
-pub fn choose(user: Option<Chosen>, face_name: &str) -> Vec<Chosen> {
+pub fn choose(user: Option<Chosen>, face_name: &str, lang: Lang) -> Vec<Chosen> {
     let mut v: Vec<Chosen> = user.into_iter().collect();
     let named = (!face_name.trim().is_empty())
         .then(|| find_by_name(face_name))
@@ -360,17 +395,37 @@ pub fn choose(user: Option<Chosen>, face_name: &str) -> Vec<Chosen> {
     } else {
         style_of(first)
     };
+    // A script in Chinese is drawn in a Chinese face of the named face's
+    // style; the named face only fills in after it.
+    if lang == Lang::Chinese {
+        for p in chinese_candidates(style) {
+            if let Some(c) = load_candidate(&p, false) {
+                push(c, &mut v);
+                break;
+            }
+        }
+    }
     if let Some(c) = named {
         push(c, &mut v);
     } else if !face_name.trim().is_empty() {
         eprintln!("font: face {:?} is not installed", face_name.trim());
     }
-    for st in [style, style.other()] {
-        // A few fonts of each kind are enough: more only add memory.
-        for (list, japanese, max) in [
-            (japanese_candidates(st), true, 1),
-            (chinese_candidates(st), false, 2),
-        ] {
+    // The faces of the text's language come first, the named style before
+    // the other one. A few fonts of each kind are enough: more only add
+    // memory.
+    let (jp, cn) = ((true, 1), (false, 2));
+    let kinds = if lang == Lang::Chinese {
+        [cn, jp]
+    } else {
+        [jp, cn]
+    };
+    for (japanese, max) in kinds {
+        for st in [style, style.other()] {
+            let list = if japanese {
+                japanese_candidates(st)
+            } else {
+                chinese_candidates(st)
+            };
             let mut n = 0;
             for p in list {
                 if n == max {
@@ -389,6 +444,17 @@ pub fn choose(user: Option<Chosen>, face_name: &str) -> Vec<Chosen> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_tells_the_languages_apart() {
+        assert_eq!(probe(["「ここは教室です」", "そうだね。"]), Lang::Japanese);
+        assert_eq!(
+            probe(["「然后，在１５８２年……织田信长遭到背叛」", "我知道了"]),
+            Lang::Chinese
+        );
+        assert_eq!(probe(["\"Well then, let's begin.\"", "OK"]), Lang::English);
+        assert_eq!(probe(["「ー・」"]), Lang::Japanese);
+    }
 
     #[test]
     fn garbage_is_not_a_font() {
@@ -454,8 +520,8 @@ mod tests {
 
     #[test]
     fn choose_finds_something_on_this_machine_without_panicking() {
-        let v = choose(None, "no such face anywhere");
-        let again = choose(None, "no such face anywhere");
+        let v = choose(None, "no such face anywhere", Lang::Japanese);
+        let again = choose(None, "no such face anywhere", Lang::Japanese);
         assert_eq!(v.len(), again.len());
     }
 }
