@@ -415,6 +415,21 @@ fn info_without_its_base_picture_is_not_there() {
 }
 
 #[test]
+fn missing_strips_are_silent_and_missing_bases_are_reported() {
+    let mut a = MemAssets::new();
+    a.files
+        .insert("bsxx.cfg".into(), INFO_CFG.as_bytes().to_vec());
+    a.add("ibase", Picture::solid(60, 40, [9, 9, 9, 255]));
+    let notes = Windows::load(&mut a, (64, 48), None).unwrap().1;
+    assert!(!notes.iter().any(|n| n.contains("picture not found")));
+    let mut a = MemAssets::new();
+    a.files
+        .insert("bsxx.cfg".into(), INFO_CFG.as_bytes().to_vec());
+    let notes = Windows::load(&mut a, (64, 48), None).unwrap().1;
+    assert!(notes.iter().any(|n| n.contains("\"ibase\"")));
+}
+
+#[test]
 fn day_plan_follows_the_exe_rules() {
     let r = DayRule {
         border: 100,

@@ -151,6 +151,22 @@ fn a_button_missing_from_the_cfg_fails() {
 }
 
 #[test]
+fn the_old_programs_take_a_button_missing_from_the_cfg_as_value_zero() {
+    // Script 3.1 and 3.2 (2014 to 2018): no error, value 0, two frames.
+    let cfg = "[button object]\nother = 9\n\n[custom map phase]\nresult = #select_value\n";
+    let mut script = script().build();
+    script.minor = 1;
+    let mut s = Session::new(Vm::new(script).unwrap(), Box::new(assets(cfg)), config());
+    s.vm.variables = vec![0; 4];
+    assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Map);
+    assert!(!s.unsupported.keys().any(|k| k.contains("not in bsxx.cfg")));
+    s.input(Input::Move(3, 2));
+    s.input(Input::Down(3, 2));
+    assert!(!s.map_active());
+    assert_eq!(s.vm.variables[0], 0);
+}
+
+#[test]
 fn a_missing_result_variable_lets_the_script_go_on() {
     let cfg = "[button object]\nbtn = 7\n\n[custom map phase]\nresult = #nothing\n";
     let mut s = new_session(cfg, assets(cfg));

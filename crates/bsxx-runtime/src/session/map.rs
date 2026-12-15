@@ -258,11 +258,14 @@ impl Session {
                     None
                 }
             },
-            (None, true) => {
+            // The 2014 to 2018 programs (script 3.1 and 3.2) take a name
+            // that the cfg lacks as value 0 with two frames, and say nothing;
+            // from 2020 (3.3) it is an error and the button is not made.
+            (None, true) if self.vm.script().minor >= 3 => {
                 self.report(format!("button object {name:?} is not in bsxx.cfg"));
                 None
             }
-            (None, false) => Some((0, 2)),
+            (None, _) => Some((0, 2)),
         };
         let Some((value, frames)) = value else {
             let s = &mut self.layers.slots[pos];

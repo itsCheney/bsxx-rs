@@ -295,17 +295,20 @@ impl Windows {
             cfg,
         };
         let mut names: Vec<String> = Vec::new();
+        // The icons and strips the engine skips without a word when their
+        // picture is missing: the window loads and draws without them.
+        let mut optional: Vec<String> = Vec::new();
         {
             let c = &w.cfg;
             names.push(c.message.base_window.clone());
-            names.extend(c.message.unagashi_icon.clone());
+            optional.extend(c.message.unagashi_icon.clone());
             names.push(c.game.base.clone());
             for i in [&c.game.autoex, &c.game.cut_in, &c.game.hold, &c.info.hold]
                 .into_iter()
                 .chain([&c.extra.hold])
                 .flatten()
             {
-                names.push(i.name.clone());
+                optional.push(i.name.clone());
             }
             names.push(c.info.base.clone());
             names.push(c.extra.base.clone());
@@ -321,7 +324,7 @@ impl Windows {
             .into_iter()
             .flatten()
             {
-                names.push(st.name.clone());
+                optional.push(st.name.clone());
             }
             names.extend(c.buttons.iter().map(|b| b.name.clone()));
             for d in c.select.designs.iter().flatten() {
@@ -337,12 +340,20 @@ impl Windows {
         names.retain(|n| !n.is_empty());
         names.sort();
         names.dedup();
-        for n in names {
+        optional.retain(|n| !n.is_empty() && !names.contains(n));
+        optional.sort();
+        optional.dedup();
+        for (n, required) in names
+            .into_iter()
+            .map(|n| (n, true))
+            .chain(optional.into_iter().map(|n| (n, false)))
+        {
             match load_picture(assets, &n, screen.0, screen.1) {
                 Some(p) => {
                     w.pics.insert(n, Rc::new(p));
                 }
-                None => notes.push(format!("window picture not found: {n:?}")),
+                None if required => notes.push(format!("window picture not found: {n:?}")),
+                None => {}
             }
         }
         w.build_buttons(assets);
