@@ -108,6 +108,39 @@ impl Session {
         }
     }
 
+    /// `system "desire"`: the gauge rows of the extra window take the values
+    /// of their variables. With the window shown and skip off the gauge
+    /// animates and the script waits for it (the sound named by `sound` plays
+    /// at its start); otherwise the rows jump to the values. Read in
+    /// `cs.exe`; a game without the gauge keys does nothing.
+    fn desire_command(&mut self) {
+        let names: Vec<String> = match &self.ui {
+            Some(ui) => ui.gauge_vars().to_vec(),
+            None => return,
+        };
+        let mut targets = Vec::with_capacity(names.len());
+        for n in &names {
+            match self.find_var(n).and_then(|v| self.var_get(v)) {
+                Some(v) => targets.push(v),
+                None => {
+                    // Read: the window loads without its rows and logs the
+                    // name.
+                    self.report(format!("extra window: variable {n:?} is not defined"));
+                    return;
+                }
+            }
+        }
+        let (shown, skip, now) = (self.windows[3], self.skip, self.now_ms);
+        let Some(ui) = &mut self.ui else { return };
+        let start = ui.gauge_command(&targets, now, shown, skip);
+        if let Some(name) = start.sound {
+            self.play_sys(&name);
+        }
+        if let Some(until) = start.wait_until {
+            self.wait = Wait::Gauge(until);
+        }
+    }
+
     /// The commands that only the old builds have. Returns whether `cmd`
     /// was one of them.
     pub(crate) fn old_command(&mut self, cmd: &str) -> bool {
@@ -119,6 +152,10 @@ impl Session {
         }
         if lower.starts_with("is animeted") {
             self.is_animated_command(&cmd["is animeted".len()..]);
+            return true;
+        }
+        if lower == "desire" {
+            self.desire_command();
             return true;
         }
         if lower == "op" || lower == "staffroll" {
@@ -462,6 +499,11 @@ impl Session {
         self.windows = [false; 4];
         self.skip = false;
         self.auto = false;
+        // Read: the extra window's animation ends (the rows take their
+        // targets).
+        if let Some(ui) = &mut self.ui {
+            ui.gauge_finish();
+        }
         self.view = View::default();
         if let Some(side) = &mut self.sound {
             side.sound.reset();

@@ -163,6 +163,32 @@ pub struct PlainWindowCfg {
     pub sync_button_pos: bool,
 }
 
+/// The pictures of one row of the extra window's gauge: `info%d` and
+/// `info%d bar`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GaugeRowCfg {
+    pub icon: Option<StripAt>,
+    pub bar: Option<StripAt>,
+}
+
+/// The gauge keys of `[extra window]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GaugeCfg {
+    /// `desire`: the variables, one row each. Empty without the key.
+    pub vars: Vec<String>,
+    /// `sound`: a sound effect played when the animation starts.
+    pub sound: String,
+    /// `max value`: the value that fills a bar.
+    pub max: i32,
+    /// `play time`: the animation length in milliseconds.
+    pub play_ms: i32,
+    /// `number font`: ten frames of digits.
+    pub number: Option<StripAt>,
+    /// `unit`: two frames, the percent sign and `MAX`.
+    pub unit: Option<StripAt>,
+    pub rows: Vec<GaugeRowCfg>,
+}
+
 /// Everything the window drawing reads.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WindowsCfg {
@@ -173,6 +199,7 @@ pub struct WindowsCfg {
     pub info: PlainWindowCfg,
     pub info_extra: InfoCfg,
     pub extra: PlainWindowCfg,
+    pub gauge: GaugeCfg,
     pub buttons: Vec<SystemButtonCfg>,
     /// `[follow window view]`: for each window (message, game, information,
     /// extra) a bit set of the windows that are shown and hidden with it
@@ -376,6 +403,25 @@ fn load_info(sec: &Section) -> InfoCfg {
     }
 }
 
+fn load_gauge(sec: &Section) -> GaugeCfg {
+    let vars: Vec<String> = sec.list("desire").into_iter().map(str::to_string).collect();
+    let rows = (1..=vars.len())
+        .map(|n| GaugeRowCfg {
+            icon: strip_at(sec, &format!("info{n}")),
+            bar: strip_at(sec, &format!("info{n} bar")),
+        })
+        .collect();
+    GaugeCfg {
+        vars,
+        sound: text(sec, "sound").unwrap_or_default(),
+        max: int(sec, "max value").unwrap_or(0),
+        play_ms: int(sec, "play time").unwrap_or(0),
+        number: strip_at(sec, "number font"),
+        unit: strip_at(sec, "unit"),
+        rows,
+    }
+}
+
 fn load_buttons(sec: &Section) -> Vec<SystemButtonCfg> {
     sec.entries()
         .iter()
@@ -426,6 +472,7 @@ pub fn from_config(cfg: &Config) -> WindowsCfg {
         info: load_plain(sec("information window")),
         info_extra: load_info(sec("information window")),
         extra: load_plain(sec("extra window")),
+        gauge: load_gauge(sec("extra window")),
         buttons: load_buttons(sec("system button")),
         follow: load_follow(sec("follow window view")),
     }

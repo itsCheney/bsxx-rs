@@ -9,6 +9,7 @@
 //! text, system buttons), then the select window (Read).
 
 pub mod cfg;
+pub mod gauge;
 pub mod text;
 
 use crate::compose::{blit_part, Canvas};
@@ -189,6 +190,8 @@ pub struct Windows {
     buttons: Vec<SysButton>,
     /// The `_hit` masks of the select window's item pictures, by item name.
     select_masks: HashMap<String, HitMask>,
+    /// The rows of the extra window's gauge, when its keys name variables.
+    gauge: Option<gauge::Gauge>,
 }
 
 fn crop(part: &Part, x: i32, y: i32, w: i32, h: i32) -> Part {
@@ -295,6 +298,7 @@ impl Windows {
             select: None,
             buttons: Vec::new(),
             select_masks: HashMap::new(),
+            gauge: (!cfg.gauge.vars.is_empty()).then(|| gauge::Gauge::new(cfg.gauge.vars.len())),
             cfg,
         };
         let mut names: Vec<String> = Vec::new();
@@ -328,6 +332,16 @@ impl Windows {
             .flatten()
             {
                 optional.push(st.name.clone());
+            }
+            // The gauge pictures: a missing one is skipped without a word.
+            let g = &c.gauge;
+            for st in [&g.number, &g.unit].into_iter().flatten() {
+                optional.push(st.name.clone());
+            }
+            for r in &g.rows {
+                for st in [&r.icon, &r.bar].into_iter().flatten() {
+                    optional.push(st.name.clone());
+                }
             }
             names.extend(c.buttons.iter().map(|b| b.name.clone()));
             for d in c.select.designs.iter().flatten() {
@@ -1022,9 +1036,13 @@ impl Windows {
         }
         if st.shown[3] {
             self.draw_plain(canvas, &self.cfg.extra);
+            self.draw_gauge_icons(canvas, st.now_ms);
         }
         if st.shown[0] {
             self.draw_message(canvas, st, true);
+        }
+        if st.shown[3] {
+            self.draw_gauge_anim(canvas, st.now_ms);
         }
         for w in 1..4 {
             if st.shown[w] && (w != 2 || self.pic(&self.cfg.info.base).is_some()) {
