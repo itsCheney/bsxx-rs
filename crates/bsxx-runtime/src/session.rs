@@ -226,8 +226,9 @@ pub enum Wait {
     Effects,
     /// Until a left click on a button of the custom map phase.
     Map,
-    /// The gauge animation of the extra window runs until the deadline; a
-    /// click does not end it (Read: `system "desire"`).
+    /// The gauge animation of the extra window runs until the deadline and
+    /// the layer actions and the view movement are done; a click does not
+    /// end it (Read: `system "desire"`).
     Gauge(u64),
     /// Until a click.
     Forever,
@@ -2449,7 +2450,10 @@ impl Session {
             ui.gauge_step(self.now_ms);
         }
         let ended = match self.wait {
-            Wait::Timer(d) | Wait::Movie(d) | Wait::Gauge(d) => self.now_ms >= d,
+            Wait::Timer(d) | Wait::Movie(d) => self.now_ms >= d,
+            // The animation is over and the effects wait is done (the
+            // gauge wait is that wait with the animation added).
+            Wait::Gauge(d) => self.now_ms >= d && !self.tasks.running() && self.view.settled(),
             // A running transition does not hold this wait.
             Wait::Effects => !self.tasks.running() && self.view.settled(),
             Wait::Message => self.auto_deadline.is_some_and(|d| self.now_ms >= d),

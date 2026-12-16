@@ -95,7 +95,10 @@ fn decoder_reads_mono_fixture() {
     assert!((secs - 0.5).abs() < 0.05, "{secs}");
     let secs = duration_secs(STEREO).unwrap();
     assert!((secs - 0.3).abs() < 0.05, "{secs}");
+    let (granule, rate) = crate::decode::last_granule_and_rate(MONO).unwrap();
+    assert!((granule as f64 / rate as f64 - 0.5).abs() < 0.05);
     assert!(duration_secs(b"nothing").is_none());
+    assert!(crate::decode::last_granule_and_rate(b"nothing").is_none());
     assert!(Decoder::new(arc(b"not ogg at all")).is_err());
 }
 

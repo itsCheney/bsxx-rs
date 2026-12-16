@@ -83,7 +83,7 @@ The data of the plain map phase of the 2015 and 2016 programs (`smie.exe` names 
 | Signature | 16 bytes: `BSX MAP INFO r3` and a zero |
 | Time variable | string, the script variable that holds the time of day (`#time`) |
 | Time zones | count, then `i32` each: the values the time variable may have; a value not in the list stops the phase |
-| Picture names | count, then a string each; the name `null` is a blank picture; numbers that point here are 1 based |
+| Picture names | count, then a string each; the name `null` is a blank 1 by 1 picture; numbers that point here are 1 based; a number past the list fails the phase's begin (Read) |
 | Places | count, then per place: `u8` (not read by the engine), `i16` x, `i16` y, count, then two `i32` per entry. The entries are rows: the row for `n` characters has `n` offsets, so icon `k` of `n` uses entry `n(n-1)/2 + k` |
 | Characters | count, then per character: string (progress variable), string (gone variable), count of stages, then per stage `i32` threshold, count `k`, and `k` pairs of bytes (place number, picture number; both 1 based, 0 for none), one pair per time zone |
 | Result variables | count, then a string each; they are set to -1 when the phase begins and the first gets the number of the chosen character |

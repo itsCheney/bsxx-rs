@@ -43,8 +43,11 @@ const BUTTON_KEYS: [&str; 9] = [
     "log button",
     "dress button",
 ];
-/// The icon name that means no picture.
+/// The icon name that is a 1 by 1 empty picture.
 const NO_ICON: &str = "null";
+/// The stand-in for picture number 0: no picture is loaded and the icon is
+/// an empty picture of size 0 by 0.
+const EMPTY_ICON: &str = "";
 
 /// A picture cut into frames of equal height, with the position the cfg
 /// gives and the frame it shows (a frame the program sets only counts when
@@ -603,28 +606,33 @@ impl Session {
             Some(t) => p.data.stand(t, &value),
             None => vec![Vec::new(); p.data.places.len()],
         };
-        p.stand = stand
-            .into_iter()
-            .map(|l| {
-                l.into_iter()
-                    .map(|(ch, pic)| {
-                        let name = usize::from(pic)
-                            .checked_sub(1)
-                            .and_then(|i| p.data.names.get(i))
-                            .cloned()
-                            .unwrap_or_else(|| NO_ICON.to_string());
-                        (ch, name)
-                    })
-                    .collect()
-            })
-            .collect();
+        let mut named = Vec::with_capacity(stand.len());
+        for l in stand {
+            let mut list = Vec::with_capacity(l.len());
+            for (ch, pic) in l {
+                // Read: picture number 0 loads nothing (the icon stays an
+                // empty picture); a number past the name list is an error.
+                let name =
+                    match usize::from(pic) {
+                        0 => EMPTY_ICON.to_string(),
+                        n => p.data.names.get(n - 1).cloned().ok_or_else(|| {
+                            format!("the icon number {n} is not in the name list")
+                        })?,
+                    };
+                list.push((ch, name));
+            }
+            named.push(list);
+        }
+        p.stand = named;
         let size = p.size;
         for l in &p.stand {
             for (_, name) in l {
                 if !p.icons.contains_key(name) {
                     let s = Strip::icon(self.assets.as_mut(), size, name);
-                    if s.is_none() && name != NO_ICON {
-                        self.report(format!("map: the icon picture {name:?} is not found"));
+                    // Read: an icon picture that is not found fails the
+                    // begin.
+                    if s.is_none() && name != NO_ICON && name != EMPTY_ICON {
+                        return Err(format!("the icon picture {name:?} is not found"));
                     }
                     p.icons.insert(name.clone(), s);
                 }
@@ -736,7 +744,8 @@ impl Session {
                 self.pmap_update();
                 self.pmap_press();
             }
-            Input::Key(crate::screens::KeyCode::Other(KEY_BACK)) => {
+            // Read: the mouse mapping gives the right button the key B.
+            Input::RightDown(..) | Input::Key(crate::screens::KeyCode::Other(KEY_BACK)) => {
                 if let Some(p) = &mut self.pmap {
                     if p.chosen.take().is_some() {
                         p.rects.clear();
@@ -779,7 +788,10 @@ impl Session {
                         let (x, y) = p.data.places[place]
                             .slot(list.len(), k)
                             .map_or((0, 0), |(dx, dy)| (dx, dy));
-                        let (w, h) = p.icon(&list[k].1).map_or((1, 1), Strip::cell);
+                        let empty = list[k].1 == EMPTY_ICON;
+                        let (w, h) = p
+                            .icon(&list[k].1)
+                            .map_or(if empty { (0, 0) } else { (1, 1) }, Strip::cell);
                         [
                             p.data.places[place].x as i32 + x,
                             p.data.places[place].y as i32 + y,

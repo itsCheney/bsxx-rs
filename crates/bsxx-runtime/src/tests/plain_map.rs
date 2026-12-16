@@ -230,6 +230,33 @@ fn the_back_key_leaves_the_choice_and_the_second_icon_is_character_two() {
 }
 
 #[test]
+fn the_right_button_leaves_the_choice_like_the_back_key() {
+    let mut s = mapped("");
+    s.advance(600).unwrap();
+    click(&mut s, 1, 3);
+    s.input(Input::RightDown(1, 3));
+    s.input(Input::Move(1, 3));
+    assert!(s.plain_map_active());
+    assert!(is(px(&s.snapshot(), 1, 4), RED));
+    // Another key does not.
+    click(&mut s, 1, 3);
+    s.input(Input::Key(KeyCode::Other(0x43)));
+    s.input(Input::Move(1, 3));
+    assert!(is(px(&s.snapshot(), 1, 4), GREEN));
+}
+
+#[test]
+fn an_icon_picture_that_is_not_found_fails_the_begin() {
+    let mut m = assets("");
+    m.pictures.remove("ic");
+    let mut s = session(&script(), m);
+    s.vm.variables = vec![0; 12];
+    assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+    assert!(!s.plain_map_active());
+    assert!(s.unsupported.keys().any(|k| k.contains("icon picture")));
+}
+
+#[test]
 fn a_forced_selection_takes_a_single_character_at_once() {
     let mut s = {
         let mut t = session(&script(), assets("forsed selection = 1\n"));

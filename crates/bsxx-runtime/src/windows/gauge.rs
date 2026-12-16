@@ -11,6 +11,7 @@
 use super::cfg::{GaugeCfg, StripAt};
 use super::{blit_part, crop, Windows};
 use crate::compose::Canvas;
+use std::cell::Cell;
 
 /// One variable of the gauge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +29,12 @@ pub struct Gauge {
     pub rows: Vec<Row>,
     /// The clock value at which the animation started.
     run_from: Option<u64>,
+    /// The play time in force: the cfg's, or the length of the sound file
+    /// when the cfg has 0. None until the first `desire`.
+    play: Option<u64>,
+    /// The frame the digit picture shows. All rows share the picture, so a
+    /// digit frame that cannot be set leaves the one drawn last.
+    digit_frame: Cell<i32>,
 }
 
 /// What `system "desire"` asks the session to do.
@@ -50,6 +57,8 @@ impl Gauge {
                 rows
             ],
             run_from: None,
+            play: None,
+            digit_frame: Cell::new(0),
         }
     }
 
@@ -97,20 +106,29 @@ pub fn bar_width(picture_w: i32, ratio: f64) -> i32 {
     to_int(picture_w as f64 * ratio)
 }
 
-/// The number shown for a share below 1: `ratio * 100` cut down. None when
-/// it does not fit an integer.
-pub fn percent(ratio: f64) -> Option<i32> {
-    let n = to_int((ratio * 100.0).floor());
-    (n != i32::MIN).then_some(n)
+/// The number shown for a share below 1: `ratio * 100` cut down. A value
+/// that does not fit an integer, or is not a number, gives `i32::MIN`.
+pub fn percent(ratio: f64) -> i32 {
+    to_int((ratio * 100.0).floor())
 }
 
 /// What a row draws: the frame of the unit picture (1 once the share
-/// reaches 1) and the digit frames of the tens and ones when it is below 1.
+/// reaches 1) and, below 1, the digits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumberPlan {
     pub unit_frame: i32,
+    /// None from a share of 1 on.
+    pub digits: Option<Digits>,
+}
+
+/// The digit frames of a share below 1. A frame outside the picture (a
+/// negative one, from a negative or not-a-number share, or one past its
+/// end) is not set: the digit is drawn with the frame shown before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Digits {
+    /// The tens digit, drawn from 10 on.
     pub tens: Option<i32>,
-    pub ones: Option<i32>,
+    pub ones: i32,
 }
 
 pub fn number_plan(ratio: f64) -> NumberPlan {
@@ -119,15 +137,16 @@ pub fn number_plan(ratio: f64) -> NumberPlan {
     if ratio >= 1.0 {
         return NumberPlan {
             unit_frame: 1,
-            tens: None,
-            ones: None,
+            digits: None,
         };
     }
-    let n = percent(ratio).filter(|n| *n >= 0);
+    let n = percent(ratio);
     NumberPlan {
         unit_frame: 0,
-        tens: n.filter(|n| *n >= 10).map(|n| n / 10),
-        ones: n.map(|n| n % 10),
+        digits: Some(Digits {
+            tens: (n > 9).then_some(n / 10),
+            ones: n % 10,
+        }),
     }
 }
 
@@ -172,24 +191,48 @@ impl Windows {
         }
     }
 
+    /// The play time: the cfg's, or once `desire` has taken the length of
+    /// the sound file in its place, that.
     fn play_ms(&self) -> u64 {
-        self.gauge_cfg().play_ms.max(0) as u64
+        self.gauge
+            .as_ref()
+            .and_then(|g| g.play)
+            .unwrap_or_else(|| self.gauge_cfg().play_ms.max(0) as u64)
+    }
+
+    /// The sound whose length `desire` takes as the play time: the cfg has
+    /// `play time = 0` and names a sound.
+    pub fn gauge_sound_for_length(&self) -> Option<&str> {
+        let c = self.gauge_cfg();
+        (self.gauge_on() && c.play_ms <= 0 && !c.sound.is_empty()).then_some(c.sound.as_str())
     }
 
     /// `system "desire"`: the rows take the variables' values as targets.
     /// With the window shown and skip off the rows that were never set start
     /// from 0 and the animation starts; otherwise every row jumps to its
-    /// target. `targets` has one value per row.
+    /// target. `targets` has one value per row. `sound_ms` is the length of
+    /// the sound file (see `gauge_sound_for_length`), which stands in for a
+    /// `play time` of 0; without a file the play time stays 0 and the
+    /// animation is over at once.
     pub fn gauge_command(
         &mut self,
         targets: &[i32],
         now_ms: u64,
         shown: bool,
         skip: bool,
+        sound_ms: Option<u64>,
     ) -> GaugeStart {
         let mut out = GaugeStart::default();
         if !self.gauge_on() {
             return out;
+        }
+        let cfg_play = self.gauge_cfg().play_ms;
+        if let Some(g) = &mut self.gauge {
+            g.play = Some(if cfg_play > 0 {
+                cfg_play as u64
+            } else {
+                sound_ms.unwrap_or(0)
+            });
         }
         let play = self.play_ms();
         let sound = self.gauge_cfg().sound.clone();
@@ -340,13 +383,24 @@ impl Windows {
                 y + u.pos.1,
             );
         }
-        if let Some(n) = &c.number {
-            for (frame, dx) in [(plan.tens, 3), (plan.ones, 11)] {
+        if let (Some(n), Some(d)) = (&c.number, &plan.digits) {
+            for (frame, dx) in [(d.tens, 3), (Some(d.ones), 11)] {
                 if let Some(k) = frame {
-                    self.draw_strip(canvas, &n.name, n.frames, k, nx + dx + n.pos.0, y + n.pos.1);
+                    self.draw_digit(canvas, n, k, nx + dx + n.pos.0, y + n.pos.1);
                 }
             }
         }
+    }
+
+    /// One digit: the frame is set when it is inside the picture, else the
+    /// picture keeps the frame it had.
+    fn draw_digit(&self, canvas: &mut Canvas, n: &StripAt, k: i32, x: i32, y: i32) {
+        let Some(g) = &self.gauge else { return };
+        if (0..n.frames.max(1)).contains(&k) {
+            g.digit_frame.set(k);
+        }
+        let held = g.digit_frame.get().min(n.frames.max(1) - 1);
+        self.draw_strip(canvas, &n.name, n.frames, held, x, y);
     }
 }
 

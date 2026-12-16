@@ -322,6 +322,16 @@ impl Sound {
         Some((secs * 1000.0) as u32)
     }
 
+    /// The length of a sound effect in milliseconds as the extra window's
+    /// gauge takes it when its `play time` is 0: the last page's granule
+    /// position over the rate, held as a single float, times 1000, cut down.
+    pub fn se_length_ms(&self, name: &str) -> Option<u32> {
+        let data = self.files.find(Class::Se, name)?;
+        let (granule, rate) = crate::decode::last_granule_and_rate(&data)?;
+        let secs = (granule as f64 / rate as f64) as f32;
+        Some((f64::from(secs) * 1000.0).floor() as u32)
+    }
+
     /// 0x3E. Only logged. The engine asks the voice manager for a message
     /// voice with a placeholder name (`NN_99999_999`); what that does is not
     /// read yet. Skipped by the engine while skipping messages.

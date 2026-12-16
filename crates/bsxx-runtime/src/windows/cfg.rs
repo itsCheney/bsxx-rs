@@ -457,6 +457,12 @@ pub fn from_config(cfg: &Config) -> WindowsCfg {
     let none = Section::default();
     let sec = |n: &str| cfg.section(n).unwrap_or(&none);
     let game = sec("game menu");
+    let gauge = load_gauge(sec("extra window"));
+    let mut extra = load_plain(sec("extra window"));
+    if !gauge.vars.is_empty() && extra.base_pos.is_none() {
+        // Read: a missing point key reads as 0, 0 and the window takes it.
+        extra.base_pos = Some((0, 0));
+    }
     WindowsCfg {
         font: load_font(sec("default font")),
         message: load_message(sec("message window")),
@@ -471,8 +477,8 @@ pub fn from_config(cfg: &Config) -> WindowsCfg {
         },
         info: load_plain(sec("information window")),
         info_extra: load_info(sec("information window")),
-        extra: load_plain(sec("extra window")),
-        gauge: load_gauge(sec("extra window")),
+        extra,
+        gauge,
         buttons: load_buttons(sec("system button")),
         follow: load_follow(sec("follow window view")),
     }

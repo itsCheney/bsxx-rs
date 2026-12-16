@@ -129,6 +129,13 @@ impl Source for Decoder {
 /// last page over the rate in the identification header. This is also how
 /// the engine gets the length it uses for auto mode.
 pub fn duration_secs(data: &[u8]) -> Option<f32> {
+    let (granule, rate) = last_granule_and_rate(data)?;
+    Some(granule as f32 / rate as f32)
+}
+
+/// The granule position of the last page of an Ogg Vorbis file and the
+/// rate of its identification header.
+pub fn last_granule_and_rate(data: &[u8]) -> Option<(u64, u32)> {
     let head = data.get(..data.len().min(512))?;
     let at = head.windows(7).position(|w| w == b"\x01vorbis")?;
     let rate = u32::from_le_bytes(head.get(at + 12..at + 16)?.try_into().ok()?);
@@ -143,5 +150,5 @@ pub fn duration_secs(data: &[u8]) -> Option<f32> {
     if granule == u64::MAX {
         return None;
     }
-    Some(granule as f32 / rate as f32)
+    Some((granule, rate))
 }

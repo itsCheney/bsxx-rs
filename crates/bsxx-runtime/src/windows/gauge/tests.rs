@@ -125,7 +125,7 @@ fn rows_are_hidden_until_they_get_a_value() {
 #[test]
 fn desire_with_the_window_shown_starts_from_zero_and_animates() {
     let mut w = windows();
-    let s = w.gauge_command(&[75, 150], 1000, true, false);
+    let s = w.gauge_command(&[75, 150], 1000, true, false, None);
     assert_eq!(s.wait_until, Some(1500));
     assert_eq!(s.sound.as_deref(), Some("ping"));
     assert_eq!(w.gauge_values(), [(0, 75), (0, 150)]);
@@ -151,7 +151,7 @@ fn desire_with_the_window_shown_starts_from_zero_and_animates() {
 #[test]
 fn the_number_follows_the_animation() {
     let mut w = windows();
-    w.gauge_command(&[75, 150], 0, true, false);
+    w.gauge_command(&[75, 150], 0, true, false, None);
     // Row 1 at a quarter: 25 percent. The unit sits at the bar's top,
     // centred: 54 + (40 - 12) / 2 = 68; the tens digit is 3 further, the
     // ones 11.
@@ -173,7 +173,7 @@ fn the_number_follows_the_animation() {
 #[test]
 fn a_full_row_shows_the_max_frame_without_digits() {
     let mut w = windows();
-    w.gauge_command(&[75, 150], 0, true, false);
+    w.gauge_command(&[75, 150], 0, true, false, None);
     // The animation is over: a bar of 20 and a full bar.
     let c = draw(&w, 500);
     assert_eq!(bar_len(&c, 27), 20);
@@ -191,7 +191,7 @@ fn a_full_row_shows_the_max_frame_without_digits() {
 #[test]
 fn the_state_after_the_time_is_up_is_the_targets() {
     let mut w = windows();
-    w.gauge_command(&[75, 150], 0, true, false);
+    w.gauge_command(&[75, 150], 0, true, false, None);
     let before = draw(&w, 700);
     w.gauge_step(700);
     assert_eq!(w.gauge_values(), [(75, 75), (150, 150)]);
@@ -202,10 +202,10 @@ fn the_state_after_the_time_is_up_is_the_targets() {
 #[test]
 fn a_second_desire_runs_from_the_values_shown_before() {
     let mut w = windows();
-    w.gauge_command(&[75, 150], 0, true, false);
+    w.gauge_command(&[75, 150], 0, true, false, None);
     w.gauge_step(600);
     // Row 1 goes 75 to 150, row 2 goes 150 to 0.
-    let s = w.gauge_command(&[150, 0], 1000, true, false);
+    let s = w.gauge_command(&[150, 0], 1000, true, false, None);
     assert_eq!(s.wait_until, Some(1500));
     assert_eq!(w.gauge_values(), [(75, 150), (150, 0)]);
     let c = draw(&w, 1000);
@@ -216,7 +216,7 @@ fn a_second_desire_runs_from_the_values_shown_before() {
     assert_eq!(bar_len(&c, 37), 20);
     // A restart in the middle starts again from the old start values, not
     // from what was on the screen.
-    w.gauge_command(&[0, 0], 1250, true, false);
+    w.gauge_command(&[0, 0], 1250, true, false, None);
     assert_eq!(w.gauge_values(), [(75, 0), (150, 0)]);
 }
 
@@ -224,7 +224,7 @@ fn a_second_desire_runs_from_the_values_shown_before() {
 fn desire_with_skip_or_a_hidden_window_jumps_at_once() {
     for (shown, skip) in [(true, true), (false, false)] {
         let mut w = windows();
-        let s = w.gauge_command(&[30, 60], 0, shown, skip);
+        let s = w.gauge_command(&[30, 60], 0, shown, skip, None);
         assert_eq!(s, GaugeStart::default());
         assert_eq!(w.gauge_values(), [(30, 30), (60, 60)]);
         let c = draw(&w, 0);
@@ -234,8 +234,8 @@ fn desire_with_skip_or_a_hidden_window_jumps_at_once() {
     }
     // A jump ends a running animation.
     let mut w = windows();
-    w.gauge_command(&[30, 60], 0, true, false);
-    w.gauge_command(&[90, 90], 100, true, true);
+    w.gauge_command(&[30, 60], 0, true, false, None);
+    w.gauge_command(&[90, 90], 100, true, true, None);
     assert_eq!(w.gauge_values(), [(90, 90), (90, 90)]);
     assert_eq!(bar_len(&draw(&w, 150), 27), 24);
 }
@@ -243,7 +243,7 @@ fn desire_with_skip_or_a_hidden_window_jumps_at_once() {
 #[test]
 fn a_row_with_a_negative_value_is_not_shown() {
     let mut w = windows();
-    w.gauge_command(&[-1, 150], 0, true, false);
+    w.gauge_command(&[-1, 150], 0, true, false, None);
     assert_eq!(w.gauge_values(), [(-1, -1), (0, 150)]);
     let c = draw(&w, 500);
     assert!(!is(px(&c, 8, 22), GREEN));
@@ -272,23 +272,33 @@ fn shares_and_numbers() {
         number_plan(0.999),
         NumberPlan {
             unit_frame: 0,
-            tens: Some(9),
-            ones: Some(9)
+            digits: Some(Digits {
+                tens: Some(9),
+                ones: 9
+            })
         }
     );
     assert_eq!(
         number_plan(0.05),
         NumberPlan {
             unit_frame: 0,
-            tens: None,
-            ones: Some(5)
+            digits: Some(Digits {
+                tens: None,
+                ones: 5
+            })
         }
     );
     assert_eq!(number_plan(1.0).unit_frame, 1);
-    assert_eq!(number_plan(1.5).tens, None);
-    // Not a number, or below zero: the unit alone.
-    assert_eq!(number_plan(f64::NAN).ones, None);
-    assert_eq!(number_plan(-0.5).ones, None);
+    assert_eq!(number_plan(1.5).digits, None);
+    // Below zero: the digits come from the cut-down percent with the sign
+    // kept, so a frame below 0 is out of the strip.
+    let d = number_plan(-0.5).digits.unwrap();
+    assert_eq!((d.tens, d.ones), (None, 0));
+    let d = number_plan(-0.05).digits.unwrap();
+    assert_eq!((d.tens, d.ones), (None, -5));
+    // Not a number: the integer indefinite value, whose remainder is -8.
+    let d = number_plan(f64::NAN).digits.unwrap();
+    assert_eq!((d.tens, d.ones), (None, -8));
 }
 
 #[test]
@@ -319,7 +329,50 @@ fn a_missing_bar_picture_draws_nothing_without_a_note() {
     a.add("ic1", Picture::solid(6, 6, GREEN));
     let (mut w, notes) = Windows::load(&mut a, (200, 100), Vec::new()).unwrap();
     assert!(!notes.iter().any(|n| n.contains("picture not found")));
-    w.gauge_command(&[75, 75], 0, false, false);
+    w.gauge_command(&[75, 75], 0, false, false, None);
     let c = draw(&w, 0);
     assert!(is(px(&c, 8, 22), GREEN));
+}
+
+#[test]
+fn a_digit_frame_outside_the_strip_keeps_the_frame_shown_before() {
+    let mut w = windows();
+    w.set_gauge_values(&[(0, 0), (0, 0)]);
+    // Halfway: row 1 is at 28.5 of 150 (19 percent); row 2 goes toward a
+    // negative target and is at -37.5 of 150 (-25 percent, a frame of -5).
+    w.gauge_command(&[57, -75], 0, true, false, None);
+    let c = draw(&w, 250);
+    assert!(is(px(&c, 71, 24), digit(1)));
+    assert!(is(px(&c, 79, 24), digit(9)));
+    // The picture is shared, so row 2 draws the frame row 1 left on it; the
+    // bar is empty and there is no tens digit.
+    assert!(is(px(&c, 79, 34), digit(9)));
+    assert!(is(px(&c, 71, 34), YELLOW));
+    assert_eq!(bar_len(&c, 37), 0);
+}
+
+#[test]
+fn a_play_time_of_zero_takes_the_length_of_the_sound() {
+    let cfg = CFG.replace("play time = 500", "play time = 0");
+    let mut w = windows_with(&cfg);
+    let s = w.gauge_command(&[75, 150], 1000, true, false, Some(800));
+    assert_eq!(s.wait_until, Some(1800));
+    // Halfway through the file's length.
+    let c = draw(&w, 1400);
+    assert_eq!(bar_len(&c, 37), 20);
+    // Without a sound file the animation is over at once.
+    let mut w = windows_with(&cfg);
+    let s = w.gauge_command(&[75, 150], 1000, true, false, None);
+    assert_eq!(s.wait_until, None);
+    assert_eq!(w.gauge_values(), [(75, 75), (150, 150)]);
+}
+
+#[test]
+fn a_missing_base_pos_puts_the_window_at_the_corner() {
+    let cfg = CFG.replace("base pos = 8, 20\n", "");
+    let mut w = windows_with(&cfg);
+    w.set_gauge_values(&[(75, 75), (75, 75)]);
+    let c = draw(&w, 0);
+    assert!(is(px(&c, 1, 3), GREEN));
+    assert!(is(px(&c, 50, 7), RED));
 }

@@ -131,8 +131,15 @@ impl Session {
             }
         }
         let (shown, skip, now) = (self.windows[3], self.skip, self.now_ms);
+        // A `play time` of 0 takes the length of the sound file instead.
+        let sound_ms = self
+            .ui
+            .as_ref()
+            .and_then(|u| u.gauge_sound_for_length())
+            .and_then(|name| self.sound.as_ref()?.sound.se_length_ms(name))
+            .map(u64::from);
         let Some(ui) = &mut self.ui else { return };
-        let start = ui.gauge_command(&targets, now, shown, skip);
+        let start = ui.gauge_command(&targets, now, shown, skip, sound_ms);
         if let Some(name) = start.sound {
             self.play_sys(&name);
         }
