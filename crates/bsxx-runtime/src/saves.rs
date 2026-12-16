@@ -15,7 +15,7 @@ use bsxx_audio::SoundState;
 use bsxx_format::save::{
     choice_bytes, choice_words, ColourAdjust, CommonSave, FlagTable, LayerState, LuaText,
     MuseumItem, ObjectBase, ObjectExtra, ObjectPayload, SaveGeneration, SlotInfo, SlotObject,
-    SlotSave, VmState, WindowState, SLOT_INFO_LEN,
+    SlotSave, UnlockEntry, VmState, WindowState, SLOT_INFO_LEN,
 };
 use bsxx_format::script::CONSTANT_TABLE;
 use bsxx_vm::{Choice, Error};
@@ -209,6 +209,14 @@ impl Session {
         }
     }
 
+    /// The gauge rows of the extra window when slot files carry them: the
+    /// window has rows (`desire` in the cfg) and the save generation is the
+    /// 2014 kind (Read: the 2014 and 2016 builds write them, the later
+    /// ones write a level word instead). The window's index is 3.
+    fn gauge_for_slot(&self, g: SaveGeneration) -> Option<Vec<(i32, i32)>> {
+        (g == SaveGeneration::G2014 && self.gauge_row_count() > 0).then(|| self.gauge_row_values())
+    }
+
     /// What `load_slot` does: replace the VM state, the layers, and the sound
     /// state with the saved ones.
     ///
@@ -271,8 +279,22 @@ impl Session {
         let states: Vec<u32> = save
             .layers
             .as_ref()
-            .map(|l| l.windows.iter().map(|w| w.state).collect())
+            .map(|l| l.windows.iter().map(|w| w.state.unwrap_or(0)).collect())
             .unwrap_or_default();
+        if self.gauge_for_slot(save.generation).is_some() {
+            let rows: Vec<(i32, i32)> = save
+                .layers
+                .as_ref()
+                .and_then(|l| l.windows.get(3))
+                .map(|w| {
+                    w.extra
+                        .chunks_exact(2)
+                        .map(|p| (p[0] as i32, p[1] as i32))
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.set_gauge_row_values(&rows);
+        }
         self.after_load(&states);
         // A slot saved in the map phase goes back into it, without a save.
         if save.ui_mode == UI_MODE_CUSTOM_MAP {
@@ -517,8 +539,8 @@ impl Session {
                 objects: Vec::new(),
                 windows: vec![
                     WindowState {
-                        state: 0,
-                        extra: None
+                        state: Some(0),
+                        extra: Vec::new()
                     };
                     3
                 ],
@@ -628,6 +650,7 @@ impl Session {
         s.counters = self.options.dress.counters();
         self.options.dress.store(&mut s.costume_stage, |c| c.stage);
         let objects = self.objects_for_save();
+        let gauge = self.gauge_for_slot(s.generation);
         let colour = self.colour_for_save(s.layers.as_ref().map(|l| l.colour));
         if let Some(l) = &mut s.layers {
             l.objects = objects;
@@ -636,10 +659,27 @@ impl Session {
             // (bit 0 of the state word; bit 1 is the temporary hide of the
             // right button, which a save does not meet).
             for (w, &on) in l.windows.iter_mut().zip(&self.windows) {
-                let shown = w.state == 0;
-                if shown != on {
-                    w.state = u32::from(!on);
+                let shown = w.state == Some(0);
+                if w.state.is_some() && shown != on {
+                    w.state = Some(u32::from(!on));
                 }
+            }
+            if let Some(rows) = &gauge {
+                // Read: the 2014 and 2016 builds write the extra window's
+                // state word and then a start and a target per gauge row.
+                let at = 3;
+                while l.windows.len() <= at {
+                    l.windows.push(WindowState {
+                        state: Some(0),
+                        extra: Vec::new(),
+                    });
+                }
+                let w = &mut l.windows[at];
+                w.state = Some(u32::from(!self.windows[at]));
+                w.extra = rows
+                    .iter()
+                    .flat_map(|&(a, b)| [a as u32, b as u32])
+                    .collect();
             }
             if let Some(c) = &self.chart {
                 let (page, id, count, rest) = c.slot_table();
@@ -698,6 +738,24 @@ impl Session {
         o.voice_volume = common.voice_volume;
         o.bgv_volume = common.bgv_volume;
         self.apply_settings(common);
+        // Read: every entry starts locked, the saved entries with value 1
+        // unlock theirs; unknown ids are skipped and the last duplicate wins.
+        if let Some(list) = &common.unlock {
+            let mut state: Vec<(String, bool)> = Vec::new();
+            for e in list {
+                let id = String::from_utf8_lossy(&e.name).into_owned();
+                match state.iter_mut().find(|(n, _)| *n == id) {
+                    Some(x) => x.1 = e.value == 1,
+                    None => state.push((id, e.value == 1)),
+                }
+            }
+            self.set_achievements(
+                state
+                    .into_iter()
+                    .filter_map(|(n, on)| on.then_some(n))
+                    .collect(),
+            );
+        }
         self.saves.common = Some(common.clone());
         Ok(())
     }
@@ -885,6 +943,18 @@ impl Session {
         c.voice_volume = o.voice_volume;
         c.bgv_volume = o.bgv_volume;
         self.store_settings(&mut c);
+        // Read: every entry of the achievement database is written, in
+        // file order, 1 for an unlocked one and 0 for a locked one.
+        if let Some(ids) = self.achievement_ids() {
+            c.unlock = Some(
+                ids.iter()
+                    .map(|id| UnlockEntry {
+                        value: u32::from(self.achievements().contains(id)),
+                        name: id.clone().into_bytes(),
+                    })
+                    .collect(),
+            );
+        }
         if let Some(chart) = &self.chart {
             let (count, rest) = chart.seen_table();
             c.flag_table = FlagTable { count, rest };
@@ -918,6 +988,14 @@ impl Session {
         c
     }
 
+    /// The layout of a `common.dat`: the "unlock" block is there when the
+    /// game's achievement database loads.
+    pub fn common_layout_for(&self, data: &[u8]) -> Result<bsxx_format::save::CommonLayout> {
+        let unlock = self.achievement_ids().is_some();
+        bsxx_format::save::CommonLayout::guess_with_unlock(data, unlock)
+            .map_err(|e| err(e.to_string()))
+    }
+
     /// The common file in memory, made from the folder's `common.dat` or
     /// from defaults when there is none yet.
     fn ensure_common(&mut self) {
@@ -926,7 +1004,7 @@ impl Session {
         }
         let from_disk = self.options.save_dir.as_ref().and_then(|d| {
             let data = std::fs::read(d.join("common.dat")).ok()?;
-            let layout = bsxx_format::save::CommonLayout::guess(&data).ok()?;
+            let layout = self.common_layout_for(&data).ok()?;
             let c = CommonSave::read(&data, &layout).ok()?;
             (c.hash == self.vm.script().save_hash()).then_some(c)
         });
@@ -1032,6 +1110,24 @@ impl Session {
     }
 
     /// Loads a slot file; closes every screen on success.
+    /// The layout of a slot file. With the gauge on, the 2014 layout with
+    /// the extra window as window 3 and one pair of words per row is tried
+    /// first (the file does not say how many rows there are).
+    pub fn slot_layout_for(&self, data: &[u8]) -> Result<bsxx_format::save::SlotLayout> {
+        use bsxx_format::save::{ExtraWindowKind, SlotLayout};
+        let rows = self.gauge_row_count();
+        if rows > 0 {
+            let mut l = SlotLayout::new(SaveGeneration::G2014);
+            l.windows = 4;
+            l.extra_window = Some(3);
+            l.extra_kind = ExtraWindowKind::Gauge { rows };
+            if SlotSave::read(data, &l).is_ok_and(|s| s.layers.is_some()) {
+                return Ok(l);
+            }
+        }
+        SlotLayout::guess(data).map_err(|e| err(e.to_string()))
+    }
+
     fn read_slot(&mut self, dir: &std::path::Path, slot: u32) -> Result<()> {
         self.read_slot_file(dir, &format!("no{slot:03}"), Some(slot))
     }
@@ -1043,7 +1139,7 @@ impl Session {
         last: Option<u32>,
     ) -> Result<()> {
         let data = std::fs::read(dir.join(file)).map_err(|e| err(e.to_string()))?;
-        let layout = bsxx_format::save::SlotLayout::guess(&data).map_err(|e| err(e.to_string()))?;
+        let layout = self.slot_layout_for(&data)?;
         let save = SlotSave::read(&data, &layout).map_err(|e| err(e.to_string()))?;
         self.ensure_common();
         self.load_slot(&save)?;

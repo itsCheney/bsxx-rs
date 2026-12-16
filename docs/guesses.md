@@ -56,6 +56,7 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 | A gauge row with a negative or not-a-number share, or a `max value` of 0, draws no bar and no digits; a digit frame past the end of the strip is the last frame. | The original keeps the frame its shared digit picture was last set to, and what its blit does with a negative width was not read. | `crates/bsxx-runtime/src/windows/gauge.rs` |
 | An animated gauge row is drawn over a clean base; the original first draws a picture over the bar's rectangle (mode 0). | What that picture is was not read. It is probably the window background restored; a full redraw gives the same result. | `crates/bsxx-runtime/src/windows/gauge.rs` |
 | Without `base pos` the extra window's rows are placed from the bottom-centre default the base picture uses. | The loader sets the window place from the getter's result for a missing key, which was not read; the game has the key. | `crates/bsxx-runtime/src/windows/gauge.rs` |
+| The runtime writes the extra window's gauge rows in a slot only when the game has `desire` rows and the slot's generation is the 2014 kind, with the extra window as window 3 of 4. | The 2014 generation also covers 2018, which has the level form, and a gauge-form game without rows writes nothing where a level-form game writes 8 bytes; the build year is not known to the runtime, and the position of the extra window in the list was not read. | [saves.md](saves.md), `crates/bsxx-runtime/src/saves.rs` |
 
 ## Other
 

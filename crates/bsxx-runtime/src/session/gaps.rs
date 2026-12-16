@@ -429,9 +429,9 @@ impl Session {
         });
     }
 
-    /// The name of an achievement entry, `None` when there is no such
-    /// entry. A game without the database has no entries.
-    fn achievement_name(&mut self, id: &str) -> Option<String> {
+    /// The achievement database as a tree, `None` when the game has none
+    /// (`[main window] achievement db` missing or not loadable).
+    fn achievement_db(&mut self) -> Option<bsxx_format::layout::Value> {
         let key = self
             .game_cfg()?
             .get("main window", "achievement db")?
@@ -441,13 +441,59 @@ impl Session {
             .assets
             .script(&key)
             .or_else(|| self.assets.script(&format!("{key}.db")))?;
-        let root = bsxx_format::layout::parse(&bool_words_to_numbers(&data)).ok()?;
+        bsxx_format::layout::parse(&bool_words_to_numbers(&data)).ok()
+    }
+
+    /// The name of an achievement entry, `None` when there is no such
+    /// entry. A game without the database has no entries.
+    fn achievement_name(&mut self, id: &str) -> Option<String> {
+        let root = self.achievement_db()?;
         let entry = root.get(id)?;
         entry
             .get("name")
             .and_then(|v| v.as_str())
             .map(str::to_string)
             .or(Some(String::new()))
+    }
+
+    /// The number of gauge rows of the extra window (0 without `desire`).
+    pub(crate) fn gauge_row_count(&self) -> usize {
+        self.ui.as_ref().map_or(0, |u| u.gauge_vars().len())
+    }
+
+    /// Start and target of every gauge row, for a slot file.
+    pub(crate) fn gauge_row_values(&self) -> Vec<(i32, i32)> {
+        self.ui
+            .as_ref()
+            .map(|u| u.gauge_values())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_gauge_row_values(&mut self, rows: &[(i32, i32)]) {
+        if let Some(u) = &mut self.ui {
+            u.set_gauge_values(rows);
+        }
+    }
+
+    /// Reads the ids of every entry of the achievement database, in file
+    /// order, once at start-up. Stays `None` when the game has no database.
+    pub(super) fn load_achievement_ids(&mut self) {
+        self.achievement_order = self
+            .achievement_db()
+            .and_then(|root| Some(root.as_map()?.iter().map(|(k, _)| k.clone()).collect()));
+    }
+
+    /// The ids of the database entries in file order; `None` when the game
+    /// has no achievement database.
+    pub fn achievement_ids(&self) -> Option<&[String]> {
+        self.achievement_order.as_deref()
+    }
+
+    /// Replaces the unlocked list with the given ids, as a loaded
+    /// `common.dat` does. Ids that are not in the database are dropped.
+    pub fn set_achievements(&mut self, ids: Vec<String>) {
+        let known = self.achievement_order.clone().unwrap_or_default();
+        self.achievements = ids.into_iter().filter(|i| known.contains(i)).collect();
     }
 
     /// The ids of the achievements unlocked so far, in order.

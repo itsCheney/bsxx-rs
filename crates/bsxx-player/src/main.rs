@@ -158,9 +158,10 @@ fn run(a: &[String]) -> Result<(), String> {
     match saves::save_dir(&args.path, data_dir.as_deref()) {
         Ok(dir) => {
             if let Ok(data) = std::fs::read(dir.join("common.dat")) {
-                let loaded = save::CommonLayout::guess(&data)
-                    .and_then(|l| save::CommonSave::read(&data, &l))
+                let loaded = session
+                    .common_layout_for(&data)
                     .map_err(|e| e.to_string())
+                    .and_then(|l| save::CommonSave::read(&data, &l).map_err(|e| e.to_string()))
                     .and_then(|c| session.load_common(&c).map_err(|e| e.to_string()));
                 if let Err(e) = loaded {
                     eprintln!("bsxx-player: common.dat not used: {e}");

@@ -117,3 +117,40 @@ fn an_achievement_unlocks_once() {
         ]
     );
 }
+
+#[test]
+fn achievements_go_through_common_dat() {
+    let mut a = Asm::new();
+    a.engine(0x37, &[S("実績解除 ID01")]);
+    a.quit();
+    let mut s = session(&a, assets());
+    s.run_until_blocked(1000).unwrap();
+    // every database entry is written, in file order, locked ones as 0
+    let c = s.save_common();
+    let list: Vec<(Vec<u8>, u32)> = c
+        .unlock
+        .clone()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.name, e.value))
+        .collect();
+    assert_eq!(list, [(b"ID00".to_vec(), 0), (b"ID01".to_vec(), 1)]);
+    let bytes = c.write();
+    let layout = s.common_layout_for(&bytes).unwrap();
+    assert!(layout.unlock);
+    let back = bsxx_format::save::CommonSave::read(&bytes, &layout).unwrap();
+    // load: only value 1 counts, unknown ids are dropped, the last wins
+    let mut c2 = back.clone();
+    let u = c2.unlock.as_mut().unwrap();
+    u[0].value = 1;
+    u[1].value = 2;
+    u.push(bsxx_format::save::UnlockEntry {
+        name: b"ID99".to_vec(),
+        value: 1,
+    });
+    let mut t = session(&a, assets());
+    t.load_common(&c2).unwrap();
+    assert_eq!(t.achievements(), ["ID00".to_string()]);
+    t.load_common(&back).unwrap();
+    assert_eq!(t.achievements(), ["ID01".to_string()]);
+}

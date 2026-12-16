@@ -63,7 +63,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 16 | u32 | Number of costume tables (one per character), 5 in the files |
 | 17 | per table: u32 n, n x u8 | Per costume table, the "costume seen ever" byte of each element (one element per costume number, element 0 is the all-costumes entry) |
 | 18 | optional | "Common" config tree: u32 node count; per node u32, u32 pair count, pairs of two u32. Never seen in a file. **Unverified** |
-| 19 | optional | "Unlock" list: u32 count; per entry u32 length, name bytes, u32 value. Never seen in a file |
+| 19 | optional | "Unlock" list: u32 count; per entry u32 length, name bytes, u32 value. Present only when the achievement database loaded (`[main window] achievement db` names a file that loads); otherwise nothing is read or written. One entry per top-level entry of the database, in file order, locked ones too (value 0, unlocked 1). The name is the entry key, the id of `実績解除 IDnn` (`ID01`), not the display name. On load every entry is first locked, then the saved entries apply in order: only value 1 unlocks, unknown ids are skipped, a repeated id is last wins; a name is cut to 0x103 bytes. Read in all builds; never seen in a file |
 | 20 | u32 + bytes | Choice flags, one byte per choice: how many times it was picked, saturating at 255 (script header 0x18) |
 | 21 | u32 + bytes | Read flags, one byte per message (header 0x34); 1 = read |
 | 22 | u32 + i32s | The `@` variables (header 0x1C); `[-1]` in the files |
@@ -167,10 +167,10 @@ Sizes (Files): 54772 bytes for slot 1 and slot 2 (one background object), 55603 
 | 9 | u32 n + n x (4 bytes, u32) | Looping voices: character prefix, string index |
 | 10 | u32 n + n x (4 bytes, u32) | Pan settings per voice, applied on load unless the config turns pan off. Value type not known |
 | 11 | | Object (layer) manager: 17 colour adjustment bytes, then the layers up to the end mark 0xFF. See below. Files |
-| 12 | | Windows: a u32 state per window; the extra window writes two. 3 windows, all 0 in the files. Files (the extra window and the custom window with its Lua call are Read) |
+| 12 | | Windows: a u32 state per window; the extra window's record has two forms. 3 windows, all 0 in the files. Files (the extra window and the custom window with its Lua call are Read). **Gauge form** (2014 and 2016 builds, `hkg3.exe` and `cs.exe`): one row per gauge row of the extra window (`desire` in `bsxx.cfg`); the state word, then a start and a target u32 per row (i32 values, start -1 = never set). With no rows the window writes nothing, not even its state word. **Level form** (2018 and later builds): the state word and one u32, a strip level. Always 8 bytes. `kk.exe` and `mk4.exe` have no extra window |
 | 13 | | Flag table: the current page and the current block id (two u32), then a u32 count and bytes laid out as in common item 35 but holding the current bit. All 0 in the files. Read in the engine; Files |
 
-`SlotSave` decodes items 1 to 13. `SlotLayout` carries what the file does not say: the window count (3) and which window, if any, writes two u32. When items 11 to 13 do not parse to exactly the end of the file, they are kept as raw bytes (`raw_rest`) and written back unchanged.
+`SlotSave` decodes items 1 to 13. `SlotLayout` carries what the file does not say: the window count (3), which window, if any, is the extra window, and its form (`ExtraWindowKind::Level`, or `Gauge { rows }`, where the row count comes from the game, not from the file). `WindowState` holds an optional state word and the extra words. `SlotLayout::guess` knows no extra window; the runtime builds the gauge layout itself. When items 11 to 13 do not parse to exactly the end of the file, they are kept as raw bytes (`raw_rest`) and written back unchanged.
 
 ### Layer nodes (Files)
 

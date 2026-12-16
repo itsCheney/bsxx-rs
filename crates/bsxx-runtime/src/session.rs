@@ -403,6 +403,8 @@ pub struct Session {
     flags_stored: (bool, bool),
     /// The achievements unlocked by `実績解除`, in order.
     achievements: Vec<String>,
+    /// The ids of the achievement database's entries in file order.
+    achievement_order: Option<Vec<String>>,
     auto_deadline: Option<u64>,
     /// How long the current message waits in auto mode, in ms.
     auto_wait: u64,
@@ -524,6 +526,7 @@ impl Session {
             bg_list: None,
             flags_stored: (false, false),
             achievements: Vec::new(),
+            achievement_order: None,
             auto_deadline: None,
             auto_wait: 0,
             calls: Vec::new(),
@@ -584,6 +587,7 @@ impl Session {
         for n in notes {
             s.report(n);
         }
+        s.load_achievement_ids();
         s
     }
 

@@ -355,6 +355,13 @@ impl CommonLayout {
     /// is unique; otherwise the result is an error. (Not needed on the
     /// three real files, each of which fits exactly one layout.)
     pub fn guess(data: &[u8]) -> Result<CommonLayout> {
+        CommonLayout::guess_with_unlock(data, false)
+    }
+
+    /// Like [`CommonLayout::guess`], with the "unlock" block (item 19) on or
+    /// off. The file does not say whether it is there: it is when the game's
+    /// achievement database loads.
+    pub fn guess_with_unlock(data: &[u8], unlock: bool) -> Result<CommonLayout> {
         let mut found: Vec<(CommonLayout, CommonSave)> = Vec::new();
         for generation in [SaveGeneration::G2022, SaveGeneration::G2014] {
             for option_types in 0..=16 {
@@ -366,7 +373,7 @@ impl CommonLayout {
                             voice_chars,
                             windows,
                             tree_common: false,
-                            unlock: false,
+                            unlock,
                         };
                         if let Ok(s) = CommonSave::read(data, &l) {
                             let keys_ok = s
@@ -739,9 +746,23 @@ pub struct SlotLayout {
     pub tree_common: bool,
     /// Number of windows after the object list (no count in the file).
     pub windows: usize,
-    /// Index of the window that writes two u32 instead of one (the "extra"
-    /// window). Not registered in the 侵蝕 files.
+    /// Index of the extra window, whose record is not a single state word.
+    /// Not registered in the 侵蝕 files.
     pub extra_window: Option<usize>,
+    /// The form of the extra window's record (ignored without one).
+    pub extra_kind: ExtraWindowKind,
+}
+
+/// The record of the extra window in a slot file (Read).
+///
+/// `Level`: the state word and one more u32, the strip level (2018 and later
+/// builds). `Gauge`: the 2014 and 2016 builds write, for the window's gauge
+/// rows, the state word and then a start and a target per row; with no rows
+/// nothing is written at all, not even the state word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraWindowKind {
+    Level,
+    Gauge { rows: usize },
 }
 
 impl SlotLayout {
@@ -751,6 +772,7 @@ impl SlotLayout {
             tree_common: false,
             windows: 3,
             extra_window: None,
+            extra_kind: ExtraWindowKind::Level,
         }
     }
 
@@ -1081,14 +1103,28 @@ impl SlotSave {
     }
 
     pub fn layout(&self) -> SlotLayout {
+        // The extra window is the one without a state word or with extra
+        // words; one word is the level form, pairs are gauge rows.
+        let extra = self.layers.as_ref().and_then(|l| {
+            l.windows
+                .iter()
+                .position(|w| w.state.is_none() || !w.extra.is_empty())
+                .map(|i| (i, &l.windows[i]))
+        });
+        let extra_window = extra.map(|(i, _)| i);
+        let extra_kind = match extra {
+            Some((_, w)) if w.state.is_some() && w.extra.len() == 1 => ExtraWindowKind::Level,
+            Some((_, w)) => ExtraWindowKind::Gauge {
+                rows: w.extra.len() / 2,
+            },
+            None => ExtraWindowKind::Level,
+        };
         SlotLayout {
             generation: self.generation,
             tree_common: self.tree.is_some(),
             windows: self.layers.as_ref().map_or(3, |l| l.windows.len()),
-            extra_window: self
-                .layers
-                .as_ref()
-                .and_then(|l| l.windows.iter().position(|w| w.extra.is_some())),
+            extra_window,
+            extra_kind,
         }
     }
 
@@ -1255,11 +1291,13 @@ pub struct SlotObject {
     pub payload: ObjectPayload,
 }
 
-/// Window state: the u32 at +0x120, and a second u32 for the extra window.
+/// Window state: the u32 at +0x120, and for the extra window the words that
+/// follow it (see [`ExtraWindowKind`]). A gauge form extra window with no
+/// rows writes nothing: `state` is `None` and `extra` is empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowState {
-    pub state: u32,
-    pub extra: Option<u32>,
+    pub state: Option<u32>,
+    pub extra: Vec<u32>,
 }
 
 /// The 17 header bytes of the object manager: the colour adjustment that
@@ -1530,12 +1568,22 @@ impl LayerState {
     fn tail(mut r: Reader, layout: &SlotLayout) -> Option<(Vec<WindowState>, [u32; 2], FlagTable)> {
         let mut windows = Vec::new();
         for i in 0..layout.windows {
-            let state = r.u32("window").ok()?;
-            let extra = if layout.extra_window == Some(i) {
-                Some(r.u32("window extra").ok()?)
+            let mut extra = Vec::new();
+            let mut state = None;
+            if layout.extra_window == Some(i) {
+                let words = match layout.extra_kind {
+                    ExtraWindowKind::Level => 1,
+                    ExtraWindowKind::Gauge { rows } => rows.checked_mul(2)?,
+                };
+                if words > 0 || layout.extra_kind == ExtraWindowKind::Level {
+                    state = Some(r.u32("window").ok()?);
+                }
+                for _ in 0..words {
+                    extra.push(r.u32("window extra").ok()?);
+                }
             } else {
-                None
-            };
+                state = Some(r.u32("window").ok()?);
+            }
             windows.push(WindowState { state, extra });
         }
         let flag_words = [r.u32("flag word").ok()?, r.u32("flag word").ok()?];
@@ -1566,10 +1614,10 @@ impl LayerState {
         }
         w.u32(OBJECT_END);
         for win in &self.windows {
-            w.u32(win.state);
-            if let Some(e) = win.extra {
-                w.u32(e);
+            if let Some(st) = win.state {
+                w.u32(st);
             }
+            win.extra.iter().for_each(|&e| w.u32(e));
         }
         self.flag_words.iter().for_each(|&v| w.u32(v));
         w.u32(self.flag_table.count);

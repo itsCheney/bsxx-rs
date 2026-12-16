@@ -147,3 +147,25 @@ fn a_game_without_the_gauge_keys_ignores_desire() {
         s.unsupported
     );
 }
+
+#[test]
+fn gauge_rows_go_through_a_2014_slot() {
+    use bsxx_format::save::{SaveGeneration, SlotSave};
+    let mut s = start(&script(true, &["a", "b"]));
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    // a slot of the 2014 kind in memory, as a loaded file would leave
+    let mut base = s.save_slot();
+    base.generation = SaveGeneration::G2014;
+    base.lua = None;
+    base.vm.label = None;
+    s.load_slot(&base).unwrap();
+    s.set_gauge_row_values(&[(-1, 5), (20, 30)]);
+    let bytes = s.save_slot().write();
+    let layout = s.slot_layout_for(&bytes).unwrap();
+    let back = SlotSave::read(&bytes, &layout).unwrap();
+    let w = &back.layers.as_ref().unwrap().windows[3];
+    assert_eq!(w.extra, [u32::MAX, 5, 20, 30]);
+    s.set_gauge_row_values(&[(0, 0), (0, 0)]);
+    s.load_slot(&back).unwrap();
+    assert_eq!(s.gauge_row_values(), [(-1, 5), (20, 30)]);
+}

@@ -198,8 +198,8 @@ fn sample_layers() -> LayerState {
         ],
         windows: vec![
             WindowState {
-                state: 1,
-                extra: None
+                state: Some(1),
+                extra: Vec::new()
             };
             3
         ],
@@ -307,7 +307,7 @@ fn layers_decode_and_fall_back() {
     // extra window
     let mut s3 = s.clone();
     let l3 = s3.layers.as_mut().unwrap();
-    l3.windows[1].extra = Some(9);
+    l3.windows[1].extra = vec![9];
     let b3 = s3.write();
     assert_eq!(SlotSave::read(&b3, &s3.layout()).unwrap(), s3);
 }
@@ -452,4 +452,58 @@ fn museum_items_are_three_little_endian_words() {
         &bytes[at - 8..at + 8],
         &[17, 0, 0, 0, 0, 0, 0, 0, 4, 3, 2, 1, 1, 0, 0, 0]
     );
+}
+
+#[test]
+fn extra_window_forms_round_trip() {
+    let base = sample_slot(SaveGeneration::G2014);
+    let plain = base.write();
+    // level form: state word and one level word
+    let mut level = base.clone();
+    let l = level.layers.as_mut().unwrap();
+    l.windows.push(WindowState {
+        state: Some(0),
+        extra: vec![4],
+    });
+    let b = level.write();
+    assert_eq!(b.len(), plain.len() + 8);
+    let lay = level.layout();
+    assert_eq!(lay.extra_window, Some(3));
+    assert_eq!(lay.extra_kind, ExtraWindowKind::Level);
+    assert_eq!(SlotSave::read(&b, &lay).unwrap(), level);
+    // gauge form: state, then start and target per row (-1 = never set)
+    let mut gauge = base.clone();
+    let l = gauge.layers.as_mut().unwrap();
+    l.windows.push(WindowState {
+        state: Some(1),
+        extra: vec![u32::MAX, 5, 20, 30],
+    });
+    let b = gauge.write();
+    assert_eq!(b.len(), plain.len() + 4 + 16);
+    let lay = gauge.layout();
+    assert_eq!(lay.extra_kind, ExtraWindowKind::Gauge { rows: 2 });
+    let back = SlotSave::read(&b, &lay).unwrap();
+    assert_eq!(back, gauge);
+    assert_eq!(back.write(), b);
+    // gauge form without rows: the window writes nothing
+    let mut none = base.clone();
+    let l = none.layers.as_mut().unwrap();
+    l.windows.push(WindowState {
+        state: None,
+        extra: Vec::new(),
+    });
+    let b = none.write();
+    assert_eq!(b, plain);
+    let lay = none.layout();
+    assert_eq!(lay.extra_window, Some(3));
+    assert_eq!(lay.extra_kind, ExtraWindowKind::Gauge { rows: 0 });
+    let mut l4 = SlotLayout::new(SaveGeneration::G2014);
+    l4.windows = 4;
+    l4.extra_window = Some(3);
+    l4.extra_kind = ExtraWindowKind::Gauge { rows: 0 };
+    let back = SlotSave::read(&b, &l4).unwrap();
+    assert_eq!(back, none);
+    assert_eq!(back.write(), b);
+    // the guessed layout still reads the plain file
+    assert_eq!(SlotLayout::guess(&plain).unwrap().extra_window, None);
 }
