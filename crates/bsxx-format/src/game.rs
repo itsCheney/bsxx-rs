@@ -402,7 +402,7 @@ mod tests {
     }
 
     fn archive_bytes() -> Vec<u8> {
-        bsa::build_v2(&[(">bg", b""), ("a.bsg", b"pic"), ("<", b"")])
+        bsa::build_v3(&[(">bg", b""), ("a.bsg", b"pic"), ("<", b"")])
     }
 
     fn check_game(g: &GameFiles) {

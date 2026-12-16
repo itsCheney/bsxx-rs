@@ -529,13 +529,13 @@ fn game_sounds_index() {
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("voice")).unwrap();
     fs::write(root.join("bsxx.dat"), b"x").unwrap();
-    let a = bsa::build_v2(&[
+    let a = bsa::build_v3(&[
         ("se001.ogg", MONO),
         (">sub", b""),
         ("se002.v2.ogg", STEREO),
         ("<", b""),
     ]);
-    let b = bsa::build_v2(&[("se001.ogg", STEREO)]);
+    let b = bsa::build_v3(&[("se001.ogg", STEREO)]);
     fs::write(root.join("se.bsa"), &a).unwrap();
     fs::write(root.join("se2.bsa"), &b).unwrap();
     fs::write(root.join("voice").join("01_001.ogg"), MONO).unwrap();
@@ -577,12 +577,12 @@ fn game_sounds_mod_after_bsa() {
     fs::write(root.join("bsxx.dat"), b"x").unwrap();
     fs::write(
         root.join("bgm_ex.mod"),
-        bsa::build_v2(&[("bgm01.ogg", STEREO)]),
+        bsa::build_v3(&[("bgm01.ogg", STEREO)]),
     )
     .unwrap();
     fs::write(
         root.join("BGM.BSA"),
-        bsa::build_v2(&[("bgm01.ogg", MONO), ("bgm02.ogg", MONO)]),
+        bsa::build_v3(&[("bgm01.ogg", MONO), ("bgm02.ogg", MONO)]),
     )
     .unwrap();
     let game = GameFiles::open(&root).unwrap();

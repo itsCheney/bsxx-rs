@@ -21,7 +21,8 @@
 //! A composition starts with `BSS-Composition\0`, a u8 frame count at 0x11,
 //! and at 0x20 the frames, each a graphics header followed by its data.
 //! Some games ship a composition that is only the 0x20-byte header (with
-//! a frame count of 1); it is read as having no frames.
+//! a frame count of 1); it is read as having no frames. A frame may itself
+//! be a composition; its frames then count as frames of the outer one.
 
 use crate::bytes::{i16_at, i32_at, slice, u16_at, u32_at, u8_at};
 use crate::{Error, Result};
@@ -131,13 +132,19 @@ pub fn is_bsg(data: &[u8]) -> bool {
     data.starts_with(GRAPHICS) || data.starts_with(COMPOSITION)
 }
 
+/// Where the first graphics header is: past the header of a composition,
+/// and of any composition nested as its first frame.
+fn first_frame(data: &[u8]) -> usize {
+    let mut base = 0;
+    while data.get(base..).is_some_and(|d| d.starts_with(COMPOSITION)) {
+        base += 0x20;
+    }
+    base
+}
+
 /// Decodes a graphics file, or the first frame of a composition.
 pub fn decode(data: &[u8]) -> Result<Image> {
-    let base = if data.starts_with(COMPOSITION) {
-        0x20
-    } else {
-        0
-    };
+    let base = first_frame(data);
     decode_at(data, base)
 }
 
@@ -149,18 +156,31 @@ pub fn frames(data: &[u8]) -> Result<Vec<usize>> {
         Header::parse_at(data, 0)?;
         return Ok(vec![0]);
     }
-    let count = u8_at(data, 0x11, "frame count")?;
     if data.len() == 0x20 {
         return Ok(Vec::new());
     }
-    let mut offsets = Vec::with_capacity(count as usize);
-    let mut at = 0x20usize;
+    let mut offsets = Vec::new();
+    walk_composition(data, 0, &mut offsets)?;
+    Ok(offsets)
+}
+
+/// Adds the graphics frames of the composition at `base` to `out` and
+/// returns where it ends. A frame may itself be a composition; the engine
+/// loads it as a child picture at the parent's origin, so its frames are
+/// added in place.
+fn walk_composition(data: &[u8], base: usize, out: &mut Vec<usize>) -> Result<usize> {
+    let count = u8_at(data, base + 0x11, "frame count")?;
+    let mut at = base + 0x20;
     for _ in 0..count {
+        if data.get(at..).is_some_and(|d| d.starts_with(COMPOSITION)) {
+            at = walk_composition(data, at, out)?;
+            continue;
+        }
         let h = Header::parse_at(data, at)?;
-        offsets.push(at);
+        out.push(at);
         at += 0x40 + h.data_size as usize;
     }
-    Ok(offsets)
+    Ok(at)
 }
 
 /// A picture with all its frames: a plain graphics file has one frame, a
@@ -200,11 +220,7 @@ pub fn decode_all(data: &[u8]) -> Result<Frames> {
 /// composition), rows top-down, with its size. `None` when the picture is
 /// not indexed.
 pub fn decode_indices(data: &[u8]) -> Result<Option<(u32, u32, Vec<u8>)>> {
-    let base = if data.starts_with(COMPOSITION) {
-        0x20
-    } else {
-        0
-    };
+    let base = first_frame(data);
     let h = Header::parse_at(data, base)?;
     if h.color != ColorMode::Indexed {
         return Ok(None);
@@ -551,6 +567,22 @@ mod tests {
         assert_eq!(fr, [0x20, 0x20 + 0x44]);
         assert_eq!(decode_at(&data, fr[1]).unwrap().rgba, [7, 6, 5, 8]);
         assert_eq!(decode(&data).unwrap().rgba, [3, 2, 1, 4]);
+    }
+
+    #[test]
+    fn nested_composition() {
+        let f1 = header(1, 1, 0, 0, 4, &[1, 2, 3, 4]);
+        let f2 = header(1, 1, 0, 0, 4, &[5, 6, 7, 8]);
+        let mut data = vec![0u8; 0x40];
+        data[..COMPOSITION.len()].copy_from_slice(COMPOSITION);
+        data[0x11] = 1;
+        data[0x20..0x20 + COMPOSITION.len()].copy_from_slice(COMPOSITION);
+        data[0x31] = 2;
+        data.extend_from_slice(&f1);
+        data.extend_from_slice(&f2);
+        assert_eq!(frames(&data).unwrap(), [0x40, 0x40 + 0x44]);
+        assert_eq!(decode(&data).unwrap().rgba, [3, 2, 1, 4]);
+        assert_eq!(decode_all(&data).unwrap().images.len(), 2);
     }
 
     #[test]

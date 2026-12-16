@@ -14,7 +14,7 @@ What `bsxx-format` reads. "How sure" says where each part comes from:
 | Versions 1 and 2 | Public |
 | Shift-JIS names | Public (館 uses ASCII names only) |
 
-The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at 0xA, u32 index offset at 0xC. Version 1 entries are 0x28 bytes (0x20-byte name, u32 offset, u32 size). Versions 2 and 3 use 12-byte entries (u32 name offset into the name block after the index, u32 offset, u32 size). A name starting with `>` opens a folder; `<` closes it. What version 3 changes over version 2 is not known yet.
+The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at 0xA, u32 index offset at 0xC. Version 1 and 2 entries are 0x28 bytes (the 2023 exe's version 2 index class is the base of its version 1 class; 三射面談 ships a version 2 `sesys.bsa`) (0x20-byte name, u32 offset, u32 size). Version 3 uses 12-byte entries (u32 name offset into the name block after the index, u32 offset, u32 size). A name starting with `>` opens a folder; `<` closes it.
 
 ## BSS-Graphics and BSS-Composition (`bsg.rs`)
 
@@ -28,6 +28,7 @@ The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at
 | 8-bit with palette offset 0: no palette, drawn as grey | Game (支配の教壇, `_hit` button masks) |
 | Composition frame list | Game (館, one or two frames) |
 | Composition with only its header: no frames | Game (淫獄の放課後2) |
+| Composition as a frame of a composition: a child at the origin, its frames drawn in place | Exe (2023) and game (三射面談) |
 | Composition header fields 0x12 to 0x1F | Not known |
 
 Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed pictures pack each channel on its own: run-length (signed count bytes), or LZ with a control byte followed by a delta pass. The x and y offsets place the picture on its canvas.

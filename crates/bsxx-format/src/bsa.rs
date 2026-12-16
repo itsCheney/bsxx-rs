@@ -5,9 +5,10 @@
 //! in order; an entry whose name starts with `>` opens a folder and one
 //! starting with `<` closes it, so the archive is a tree.
 //!
-//! - Version 1: 0x28-byte entries, a 0x20-byte name then u32 offset and size.
-//! - Versions 2 and 3: 12-byte entries, u32 name offset (into the name block
-//!   right after the index), u32 offset, u32 size.
+//! - Versions 1 and 2: 0x28-byte entries, a 0x20-byte name then u32 offset
+//!   and size.
+//! - Version 3: 12-byte entries, u32 name offset (into the name block right
+//!   after the index), u32 offset, u32 size.
 //!
 //! Names are Shift-JIS. Paths use `/` between folders.
 
@@ -77,7 +78,7 @@ fn header(data: &[u8]) -> Result<(u16, u16, u32)> {
 fn parse_index(head: &[u8], tail: &[u8], file_len: u64) -> Result<Index> {
     let (version, count, _) = header(head)?;
     let count = count as usize;
-    let (stride, names) = if version == 1 {
+    let (stride, names) = if version < 3 {
         (0x28, &[][..])
     } else {
         let names = tail.get(count * 12..).ok_or(Error::Truncated {
@@ -90,7 +91,7 @@ fn parse_index(head: &[u8], tail: &[u8], file_len: u64) -> Result<Index> {
     let mut entries = Vec::new();
     for i in 0..count {
         let rec = slice(tail, i * stride, stride, "BSAr entry")?;
-        let (name, offset, size) = if version == 1 {
+        let (name, offset, size) = if version < 3 {
             (
                 cstr_sjis(&rec[..0x20], 0, "BSAr name")?,
                 u32_at(rec, 0x20, "BSAr entry")?,
@@ -193,10 +194,10 @@ impl<R: Read + Seek> Archive<R> {
     }
 }
 
-/// Builds a version 2 archive from (name, data) pairs; `>dir` and `<`
+/// Builds a version 3 archive from (name, data) pairs; `>dir` and `<`
 /// entries carry no data. For tests here and in other modules.
 #[doc(hidden)]
-pub fn build_v2(items: &[(&str, &[u8])]) -> Vec<u8> {
+pub fn build_v3(items: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = vec![0u8; 16];
     let mut recs = Vec::new();
     let mut names = Vec::new();
@@ -217,7 +218,7 @@ pub fn build_v2(items: &[(&str, &[u8])]) -> Vec<u8> {
     out.extend_from_slice(&names);
     out[..4].copy_from_slice(b"BSAr");
     out[4..6].copy_from_slice(&0x63u16.to_le_bytes());
-    out[8..10].copy_from_slice(&2u16.to_le_bytes());
+    out[8..10].copy_from_slice(&3u16.to_le_bytes());
     out[10..12].copy_from_slice(&(items.len() as u16).to_le_bytes());
     out[12..16].copy_from_slice(&index_offset.to_le_bytes());
     out
@@ -228,8 +229,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v2_tree() {
-        let data = build_v2(&[
+    fn v3_tree() {
+        let data = build_v3(&[
             ("top.dat", b"abc"),
             (">bg", b""),
             ("背景.bsg", b"xy"),
@@ -240,7 +241,7 @@ mod tests {
             ("last", b"q"),
         ]);
         let index = Index::parse(&data).unwrap();
-        assert_eq!(index.version, 2);
+        assert_eq!(index.version, 3);
         let paths: Vec<_> = index.entries.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, ["top.dat", "bg/背景.bsg", "bg/sub/deep", "last"]);
         let e = index.find("BG\\SUB\\DEEP").unwrap();
@@ -248,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn v1_entries() {
+    fn v1_v2_entries() {
         let mut out = vec![0u8; 16];
         out.extend_from_slice(b"hello");
         let index_offset = out.len() as u32;
@@ -264,15 +265,20 @@ mod tests {
         out[8..10].copy_from_slice(&1u16.to_le_bytes());
         out[10..12].copy_from_slice(&3u16.to_le_bytes());
         out[12..16].copy_from_slice(&index_offset.to_le_bytes());
-        let index = Index::parse(&out).unwrap();
-        assert_eq!(
-            index.entries,
-            [Entry {
-                path: "d/a.txt".into(),
-                offset: 16,
-                size: 5
-            }]
-        );
+        // Version 2 has the same entries (the engine's version 2 class is
+        // the base of its version 1 class).
+        for version in [1u8, 2] {
+            out[8] = version;
+            let index = Index::parse(&out).unwrap();
+            assert_eq!(
+                index.entries,
+                [Entry {
+                    path: "d/a.txt".into(),
+                    offset: 16,
+                    size: 5
+                }]
+            );
+        }
     }
 
     #[test]
@@ -281,7 +287,7 @@ mod tests {
             Index::parse(b"PK\0\0............"),
             Err(Error::Signature(_))
         ));
-        let mut data = build_v2(&[("a", b"1")]);
+        let mut data = build_v3(&[("a", b"1")]);
         data[8] = 9;
         assert!(matches!(
             Index::parse(&data),
