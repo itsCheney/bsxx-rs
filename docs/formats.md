@@ -67,11 +67,12 @@ Opcodes are described in [vm.md](vm.md).
 | Part | How sure |
 | --- | --- |
 | ISO 9660 tree, Joliet names preferred, primary volume otherwise | Game (キョウセイ支配) |
+| UDF tree (anchor at sector 256, partition and logical volume descriptors, file set, file entries, short, long and embedded data, 8-bit and UCS-2 names), used when there is no Joliet volume and the volume recognition sequence has NSR02 or NSR03 | Public |
 | Files in several extents | Public |
 | Interleaved files | Not read (error) |
-| UDF-only images | Not read |
+| UDF metadata and virtual partitions | Not read (error) |
 
-Package discs carry an ISO 9660 tree next to a UDF one, so the ISO 9660 tree is enough. The whole tree is read when the image opens; file data is read on demand, in place. `game.rs` puts a folder and an image behind one interface and finds the game folder, the one holding `bsxx.dat`.
+Order of preference: Joliet, then UDF, then the primary volume. Package discs carry an ISO 9660 tree with 8.3 names next to a UDF tree with the long names the engine looks up, so UDF has to win over the primary volume. Some discs are UDF only. The whole tree is read when the image opens; file data is read on demand, in place. `game.rs` puts a folder and an image behind one interface and finds the game folder, the one holding `bsxx.dat`.
 
 ## Other files
 

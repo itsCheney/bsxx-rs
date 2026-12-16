@@ -1,13 +1,14 @@
-//! ISO 9660 disc images, as package releases ship them.
+//! Disc images, as package releases ship them: ISO 9660, Joliet and UDF.
 //!
-//! Reads the file tree from the Joliet volume when there is one (UCS-2
-//! names) and from the primary volume otherwise. Files can span several
-//! extents. The whole tree is read when the image is opened; file data is
-//! read on demand. UDF-only images are not read: package discs carry an
-//! ISO 9660 tree next to the UDF one.
+//! The file tree comes from the Joliet volume when there is one (UCS-2
+//! names), else from the UDF tree when the volume recognition sequence names
+//! one (NSR02 or NSR03), else from the primary volume. Package discs keep
+//! the long file names only in UDF; their ISO 9660 tree has 8.3 names. UDF
+//! is public (see [`crate::udf`]). Files can span several extents. The whole
+//! tree is read when the image is opened; file data is read on demand.
 
 use crate::bytes::{slice, u32_at};
-use crate::{Error, Result};
+use crate::{udf, Error, Result};
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -15,22 +16,51 @@ use std::path::{Path, PathBuf};
 
 const SECTOR: u64 = 2048;
 
-/// True when `head` (at least 0x8006 bytes from the start of a file) has an
-/// ISO 9660 volume descriptor at sector 16.
-pub fn is_iso(head: &[u8]) -> bool {
-    head.get(0x8001..0x8006) == Some(b"CD001")
+/// What the descriptors in sectors 16..32 announce.
+#[derive(Default)]
+struct Recognition {
+    iso: bool,
+    udf: bool,
 }
 
-/// Checks the start of a file on disk for an ISO 9660 volume descriptor.
+impl Recognition {
+    fn note(&mut self, sector: &[u8]) {
+        match sector.get(1..6) {
+            Some(b"CD001") => self.iso = true,
+            Some(b"BEA01") | Some(b"NSR02") | Some(b"NSR03") => self.udf = true,
+            _ => {}
+        }
+    }
+}
+
+/// True when `head` (the start of a file, ideally 32 sectors) has an ISO 9660
+/// or UDF volume descriptor in sectors 16 to 31.
+pub fn is_iso(head: &[u8]) -> bool {
+    let mut r = Recognition::default();
+    for n in 16..32usize {
+        if let Some(s) = head.get(n * SECTOR as usize..n * SECTOR as usize + 6) {
+            r.note(s);
+        }
+    }
+    r.iso || r.udf
+}
+
+/// Checks the start of a file on disk for an ISO 9660 or UDF volume
+/// descriptor.
 pub fn is_iso_file(path: impl AsRef<Path>) -> bool {
     let mut f = match File::open(path) {
         Ok(f) => f,
         Err(_) => return false,
     };
-    let mut buf = [0u8; 5];
-    f.seek(SeekFrom::Start(16 * SECTOR + 1)).is_ok()
-        && f.read_exact(&mut buf).is_ok()
-        && &buf == b"CD001"
+    let mut r = Recognition::default();
+    let mut buf = [0u8; 6];
+    for n in 16..32u64 {
+        if f.seek(SeekFrom::Start(n * SECTOR)).is_err() || f.read_exact(&mut buf).is_err() {
+            break;
+        }
+        r.note(&buf);
+    }
+    r.iso || r.udf
 }
 
 /// One file or directory in the image.
@@ -57,6 +87,8 @@ pub struct Image {
     pub nodes: Vec<Node>,
     /// True when the tree came from the Joliet volume.
     pub joliet: bool,
+    /// True when the tree came from the UDF volume.
+    pub udf: bool,
 }
 
 impl Image {
@@ -66,21 +98,42 @@ impl Image {
         let mut sector = vec![0u8; SECTOR as usize];
         let mut primary = None;
         let mut joliet = None;
+        let mut found = Recognition::default();
+        let mut iso_done = false;
         for n in 16..256u64 {
             file.seek(SeekFrom::Start(n * SECTOR))?;
             if file.read_exact(&mut sector).is_err() {
                 break;
             }
-            if &sector[1..6] != b"CD001" {
+            if n < 32 {
+                found.note(&sector);
+            } else if iso_done || &sector[1..6] != b"CD001" {
                 break;
+            }
+            if iso_done || &sector[1..6] != b"CD001" {
+                continue;
             }
             match sector[0] {
                 1 if primary.is_none() => primary = Some(sector[156..190].to_vec()),
                 2 if is_joliet_escape(&sector[88..91]) && joliet.is_none() => {
                     joliet = Some(sector[156..190].to_vec())
                 }
-                255 => break,
+                255 => iso_done = true,
                 _ => {}
+            }
+        }
+        if joliet.is_none() && found.udf {
+            match udf::read_tree(&mut file) {
+                Ok(nodes) => {
+                    return Ok(Image {
+                        path,
+                        nodes,
+                        joliet: false,
+                        udf: true,
+                    })
+                }
+                Err(e) if primary.is_none() => return Err(e),
+                Err(_) => {}
             }
         }
         let (root, is_joliet) = match (joliet, primary) {
@@ -98,6 +151,7 @@ impl Image {
                 children: Vec::new(),
             }],
             joliet: is_joliet,
+            udf: false,
         };
         let mut seen = HashSet::new();
         image.read_dir(&mut file, 0, &mut seen, 0)?;

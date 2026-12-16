@@ -33,6 +33,7 @@ pub mod link;
 pub mod save;
 pub mod scenedat;
 pub mod script;
+mod udf;
 
 pub use bytes::Error;
 
