@@ -428,6 +428,9 @@ fn flat(pic: &Picture, size: (u32, u32)) -> Canvas {
     c
 }
 
+/// The UI mode a slot saved during the plain map phase stores (Read).
+pub const UI_MODE_PLAIN_MAP: u32 = 7;
+
 impl Session {
     /// Whether the plain map phase is running.
     pub fn plain_map_active(&self) -> bool {
@@ -438,6 +441,17 @@ impl Session {
     /// shows the map. A map that cannot be set up is reported and the
     /// script goes on.
     pub fn plain_map(&mut self) {
+        self.plain_map_start(true);
+    }
+
+    /// A slot saved in the phase (UI mode 7) goes back into it: the begin
+    /// runs again, fade included (Read: the load calls the phase's begin;
+    /// the characters come from the variables).
+    pub(crate) fn plain_map_after_load(&mut self) {
+        self.plain_map_start(true);
+    }
+
+    fn plain_map_start(&mut self, fade: bool) {
         let mut p = match self.pmap_load() {
             Ok(p) => p,
             Err(e) => {
@@ -450,7 +464,7 @@ impl Session {
             self.report(format!("map: {e}"));
             return;
         }
-        p.fade_from_ms = Some(self.now_ms);
+        p.fade_from_ms = fade.then_some(self.now_ms);
         self.flags_stored = (self.skip, self.auto);
         self.skip = false;
         self.auto = false;

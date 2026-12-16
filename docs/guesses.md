@@ -37,7 +37,6 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 | The quick save button does only the quick save. | The original calls one more virtual slot of the engine with 1 before it; what that does was not read. | `crates/bsxx-runtime/src/session/plainmap.rs` |
 | The picture drawn between the base and the `frame` picture (a picture object of the map mode that no `[map phase]` key was found to load) is empty. | Its loader was not found; it is drawn each time in the original. | `crates/bsxx-runtime/src/session/plainmap.rs` |
 | A cfg without `outsource` (the map without `map.dat`, which takes the place states from variables named `plase<N> state`) is not done. | The path exists in the program, but no game on hand uses it. | [runtime.md](runtime.md#plain-map-phase) |
-| A slot saved during the phase stores UI mode 1 and does not go back into the phase. | The original stores UI mode 7 and begins the map again at load; `saves.rs` is not touched here. | [runtime.md](runtime.md#plain-map-phase) |
 
 ## Skip and the mouse
 

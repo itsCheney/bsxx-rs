@@ -10,7 +10,7 @@
 use crate::layers::{is_effect_kind, State};
 use crate::picture::{BLEND_ALPHA, BLEND_MAX};
 use crate::screens::{SlotRequest, SlotsView};
-use crate::session::{Result, Session, UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
+use crate::session::{Result, Session, UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL, UI_MODE_PLAIN_MAP};
 use bsxx_audio::SoundState;
 use bsxx_format::save::{
     choice_bytes, choice_words, ColourAdjust, CommonSave, FlagTable, LayerState, LuaText,
@@ -299,6 +299,8 @@ impl Session {
         // A slot saved in the map phase goes back into it, without a save.
         if save.ui_mode == UI_MODE_CUSTOM_MAP {
             self.begin_map_phase();
+        } else if save.ui_mode == UI_MODE_PLAIN_MAP {
+            self.plain_map_after_load();
         }
         Ok(())
     }
@@ -560,13 +562,14 @@ impl Session {
             None => self.blank_slot(),
         };
         s.hash = self.vm.script().save_hash();
-        // The mode of the loaded file stays, except that the map phase and
-        // its leftovers are mapped: 9 inside the phase, else 1 (Files: the
-        // value in normal play).
-        s.ui_mode = match (self.map_active(), s.ui_mode) {
-            (true, _) => UI_MODE_CUSTOM_MAP,
-            (false, UI_MODE_CUSTOM_MAP) => UI_MODE_NORMAL,
-            (false, m) => m,
+        // The mode of the loaded file stays, except that the map phases and
+        // their leftovers are mapped: 9 inside the custom map, 7 inside the
+        // plain map (Read), else 1 (Files: the value in normal play).
+        s.ui_mode = match (self.map_active(), self.plain_map_active(), s.ui_mode) {
+            (true, _, _) => UI_MODE_CUSTOM_MAP,
+            (false, true, _) => UI_MODE_PLAIN_MAP,
+            (false, false, UI_MODE_CUSTOM_MAP | UI_MODE_PLAIN_MAP) => UI_MODE_NORMAL,
+            (false, false, m) => m,
         };
         if self.vm.label >= 0 {
             s.info.label = self.vm.label as u32;

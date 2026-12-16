@@ -26,6 +26,7 @@ mod pointer;
 mod skip;
 pub use dress::KEY_F7;
 pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
+pub use plainmap::UI_MODE_PLAIN_MAP;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

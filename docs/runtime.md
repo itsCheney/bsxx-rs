@@ -323,7 +323,7 @@ Hover and click: the pointer id is the hit table index under the pointer, or 999
 - on a place with characters otherwise: the icon choice begins (the base is lit with `base on`, the next-time button goes to frame 3 when it has four, the place's characters can be pointed at, the hovered icon shows frame 1); a press on an icon ends the phase with that character's number. The B key leaves the choice;
 - on a button 1 to 8 (quick save, quick load, save, load, config, item, log, dress): quick save and quick load play `done` or `cancel` by whether they worked, the others open the screens of the same names (`item` opens the status screen). When the screen closes the begin is run again: the result variables take -1 and the icon choice is left, without a new fade.
 
-The script of 三射面談 reads the result after the command: it compares `#result` with 1 to 8 and 26, and counts `#time` on when it is -1. Slots saved during the phase store UI mode 1 here, not 7, and a slot does not go back into the phase ([open guesses](guesses.md), `saves.rs` was not changed).
+The script of 三射面談 reads the result after the command: it compares `#result` with 1 to 8 and 26, and counts `#time` on when it is -1. A slot saved during the phase stores UI mode 7, and loading it begins the phase again (with its fade; the characters are worked out from the variables), as the original does (Read).
 
 ## Commands of the 2014 to 2020 builds
 
