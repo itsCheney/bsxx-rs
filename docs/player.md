@@ -105,7 +105,7 @@ Build: `mobile/ios/build-ipa.sh OUT.ipa VERSION` on macOS with Xcode and the `aa
 
 ## Releases
 
-The GitHub workflow in `.github/workflows/release.yml` builds the player and the tool for four desktop targets (Linux x86_64, Windows x86_64, macOS arm64 and macOS x86_64), the Android APK and the iOS IPA. Pushing a tag named `v*` builds them all and creates a draft GitHub release with them; someone has to review and publish that draft by hand. Running the workflow by hand (workflow_dispatch) builds them as workflow artifacts only, and creates no release. The APK is signed with a stable key when the repository has the secrets `ANDROID_KEYSTORE_B64` (the keystore, base64), `ANDROID_KEYSTORE_PASS` and `ANDROID_KEY_ALIAS`, else with a key made for that build.
+The GitHub workflow in `.github/workflows/release.yml` builds the player and the tool for four desktop targets (Linux x86_64, Windows x86_64, macOS arm64 and macOS x86_64), the Android APK and the iOS IPA. Pushing a tag named `v*` builds them all and creates a draft GitHub release with them; someone has to review and publish that draft by hand. Running the workflow by hand (workflow_dispatch) builds them as workflow artifacts only; given a `tag` (such as `v0.2.0`) it also makes that tag on the commit it built and a draft release, or a published one with `publish` on. The APK is signed with a stable key when the repository has the secrets `ANDROID_KEYSTORE_B64` (the keystore, base64), `ANDROID_KEYSTORE_PASS` and `ANDROID_KEY_ALIAS`, else with a key made for that build.
 
 ## Not done
 
