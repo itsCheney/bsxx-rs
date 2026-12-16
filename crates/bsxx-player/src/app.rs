@@ -45,6 +45,14 @@ pub struct App {
     buttons: (bool, bool),
     /// The last inner size the aspect lock saw or asked for.
     locked: (u32, u32),
+    /// Inside the mobile app: the window is the whole screen and belongs to
+    /// the app, so there is no aspect lock or full-screen switch, and the
+    /// end of the game is reported in `ended` instead of closing the loop.
+    pub embedded: bool,
+    /// Set when an embedded game ends: Ok on its own quit, else the error.
+    pub ended: Option<Result<(), String>>,
+    /// In the background (mobile): the game waits.
+    paused: bool,
 }
 
 impl App {
@@ -62,7 +70,57 @@ impl App {
             mods: ModifiersState::empty(),
             buttons: (false, false),
             locked: size,
+            embedded: false,
+            ended: None,
+            paused: false,
         }
+    }
+
+    /// Runs the game in a window the caller made (the mobile app's single
+    /// window) and opens the picture output for it.
+    pub fn attach(&mut self, event_loop: &ActiveEventLoop, window: Arc<Window>) {
+        self.window = Some(window);
+        self.open_backend(event_loop);
+    }
+
+    /// Ends the game loop: the desktop closes, the mobile app goes back to
+    /// its game list.
+    fn end(&mut self, event_loop: &ActiveEventLoop, result: Result<(), String>) {
+        if self.embedded {
+            self.ended = Some(result);
+        } else {
+            if let Err(e) = result {
+                eprintln!("bsxx-player: {e}");
+            }
+            event_loop.exit();
+        }
+    }
+
+    /// Opens the GPU output (or the software one) for the window.
+    fn open_backend(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        match Gpu::new(window.clone(), self.size) {
+            Ok(g) => {
+                println!("video: GPU ({}), v-sync, at most 60 fps", g.adapter);
+                self.backend = Some(Backend::Gpu(Box::new(g)));
+            }
+            Err(e) => {
+                eprintln!("bsxx-player: no GPU output ({e}); drawing in software");
+                let surface = softbuffer::Context::new(window.clone())
+                    .and_then(|c| softbuffer::Surface::new(&c, window.clone()));
+                match surface {
+                    Ok(s) => self.backend = Some(Backend::Soft(s)),
+                    Err(e) => {
+                        self.end(event_loop, Err(format!("cannot draw into the window: {e}")));
+                        return;
+                    }
+                }
+            }
+        }
+        self.last = Some(Instant::now());
+        self.pacer = Pacer::new(Instant::now());
     }
 
     fn game_point(&self) -> (i32, i32) {
@@ -85,6 +143,9 @@ impl App {
     /// Makes the window follow the screen mode setting (the config screen
     /// changes it too).
     fn sync_fullscreen(&self) {
+        if self.embedded {
+            return;
+        }
         let Some(w) = &self.window else { return };
         let want = self.session.fullscreen();
         if want != w.fullscreen().is_some() {
@@ -95,14 +156,17 @@ impl App {
     /// Lets the real time since the last frame pass in the game, mixes the
     /// sound for it and draws.
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
+        // While the app is in the background (no surface) the game waits.
+        if self.paused || self.backend.is_none() || self.ended.is_some() {
+            return;
+        }
         let now = Instant::now();
         let dt = self
             .last
             .map_or(0, |t| now.duration_since(t).as_millis() as u64);
         self.last = Some(now);
         if let Err(e) = self.session.advance(dt.min(MAX_STEP_MS)) {
-            eprintln!("bsxx-player: {e}");
-            event_loop.exit();
+            self.end(event_loop, Err(e.to_string()));
             return;
         }
         // The events are for traces; sound is played by the mixer.
@@ -112,7 +176,7 @@ impl App {
             a.push(&audio);
         }
         if self.session.has_quit() {
-            event_loop.exit();
+            self.end(event_loop, Ok(()));
             return;
         }
         self.sync_fullscreen();
@@ -166,42 +230,40 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.paused {
+            self.paused = false;
+            self.last = Some(Instant::now());
+        }
         if self.window.is_some() {
+            // Back from the background (mobile): the surface is new.
+            if self.backend.is_none() {
+                self.open_backend(event_loop);
+            }
             return;
         }
         let attrs = Window::default_attributes()
             .with_title(self.title.clone())
             .with_inner_size(LogicalSize::new(self.size.0, self.size.1));
-        let window = match event_loop.create_window(attrs) {
-            Ok(w) => Arc::new(w),
-            Err(e) => {
-                eprintln!("bsxx-player: cannot open a window: {e}");
-                event_loop.exit();
-                return;
-            }
-        };
-        match Gpu::new(window.clone(), self.size) {
-            Ok(g) => {
-                println!("video: GPU ({}), v-sync, at most 60 fps", g.adapter);
-                self.backend = Some(Backend::Gpu(Box::new(g)));
-            }
-            Err(e) => {
-                eprintln!("bsxx-player: no GPU output ({e}); drawing in software");
-                let surface = softbuffer::Context::new(window.clone())
-                    .and_then(|c| softbuffer::Surface::new(&c, window.clone()));
-                match surface {
-                    Ok(s) => self.backend = Some(Backend::Soft(s)),
-                    Err(e) => {
-                        eprintln!("bsxx-player: cannot draw into the window: {e}");
-                        event_loop.exit();
-                        return;
-                    }
-                }
-            }
+        match event_loop.create_window(attrs) {
+            Ok(w) => self.attach(event_loop, Arc::new(w)),
+            Err(e) => self.end(event_loop, Err(format!("cannot open a window: {e}"))),
         }
-        self.window = Some(window);
-        self.last = Some(Instant::now());
-        self.pacer = Pacer::new(Instant::now());
+    }
+
+    /// Mobile apps in the background: the game waits, and the settings are
+    /// written as at the end, since the system may close a background app
+    /// without notice. Android also takes the surface away.
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.paused = true;
+        if cfg!(target_os = "android") {
+            self.backend = None;
+        }
+        self.buttons = (false, false);
+        self.session.set_buttons(false, false);
+        self.session.set_ctrl(false);
+        if let Err(e) = self.session.write_common() {
+            eprintln!("bsxx-player: common.dat not written: {e}");
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -212,7 +274,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(new) => {
                 let (new, prev) = ((new.width, new.height), self.locked);
                 self.locked = new;
-                if let Some(w) = &self.window {
+                if let Some(w) = self.window.as_ref().filter(|_| !self.embedded) {
                     // Full screen and maximized windows keep the letterbox.
                     if w.fullscreen().is_none() && !w.is_maximized() {
                         if let Some(fit) = crate::view::lock_aspect(new, prev, self.size) {
@@ -315,6 +377,10 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.paused || self.ended.is_some() {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         let Some(w) = &self.window else { return };
         // Sleep until the next frame is due; no polling. Input events wake
         // the loop at any time.

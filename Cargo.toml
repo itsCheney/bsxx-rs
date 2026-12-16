@@ -9,6 +9,7 @@ members = [
     "crates/bsxx-runtime",
     "crates/bsxx-tool",
     "crates/bsxx-player",
+    "crates/bsxx-android",
 ]
 
 [workspace.package]

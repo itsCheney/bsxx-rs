@@ -1,0 +1,17 @@
+[package]
+name = "bsxx-android"
+description = "The Android app of the BSXX player (a native activity)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "bsxx_android"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[target.'cfg(target_os = "android")'.dependencies]
+bsxx-player = { path = "../bsxx-player" }

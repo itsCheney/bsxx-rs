@@ -1,6 +1,6 @@
 [package]
 name = "bsxx-player"
-description = "Desktop player for BISHOP's BSXX games"
+description = "Player for BISHOP's BSXX games (desktop, Android, iOS)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,3 +24,7 @@ softbuffer = "0.4"
 winit = "0.30"
 wgpu = { version = "26", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "metal", "vulkan", "gles"] }
 pollster = "1.0.3"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+jni = "0.21"

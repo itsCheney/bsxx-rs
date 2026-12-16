@@ -120,6 +120,27 @@ pub fn japanese_candidates(style: Style) -> Vec<PathBuf> {
                 "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             ]
         })
+    } else if cfg!(target_os = "android") {
+        paths(if serif {
+            &[
+                "/system/fonts/NotoSerifCJK-Regular.ttc",
+                "/system/fonts/NotoSansCJK-Regular.ttc",
+            ]
+        } else {
+            &[
+                "/system/fonts/NotoSansCJK-Regular.ttc",
+                "/system/fonts/NotoSansJP-Regular.otf",
+                "/system/fonts/DroidSansJapanese.ttf",
+                "/system/fonts/DroidSansFallbackFull.ttf",
+                "/system/fonts/DroidSansFallback.ttf",
+            ]
+        })
+    } else if cfg!(target_os = "ios") {
+        ios_fonts(if serif {
+            &["mincho", "明朝"]
+        } else {
+            &["hiragino", "ヒラギノ", "gothic", "ゴシック"]
+        })
     } else {
         let mut v = Vec::new();
         if !serif {
@@ -169,6 +190,22 @@ pub fn chinese_candidates(style: Style) -> Vec<PathBuf> {
                 "/System/Library/Fonts/STHeiti Light.ttc",
             ]
         })
+    } else if cfg!(target_os = "android") {
+        paths(if serif {
+            &["/system/fonts/NotoSerifCJK-Regular.ttc"]
+        } else {
+            &[
+                "/system/fonts/NotoSansCJK-Regular.ttc",
+                "/system/fonts/NotoSansSC-Regular.otf",
+                "/system/fonts/DroidSansFallbackFull.ttf",
+            ]
+        })
+    } else if cfg!(target_os = "ios") {
+        ios_fonts(if serif {
+            &["songti", "mincho"]
+        } else {
+            &["pingfang", "heiti", "hiragino"]
+        })
     } else {
         let mut v = Vec::new();
         if !serif {
@@ -195,6 +232,34 @@ pub fn chinese_candidates(style: Style) -> Vec<PathBuf> {
         }));
         v
     }
+}
+
+/// The system fonts of iOS whose file names hold one of `words` (lower
+/// case), in that order, then every other large font file (CJK fonts are
+/// big). The folder layout differs between iOS versions, so it is searched.
+fn ios_fonts(words: &[&str]) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    collect_files(Path::new("/System/Library/Fonts"), 0, &mut files);
+    let name = |p: &PathBuf| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let mut v = Vec::new();
+    for w in words {
+        for p in &files {
+            if name(p).contains(w) && !v.contains(p) {
+                v.push(p.clone());
+            }
+        }
+    }
+    for p in files {
+        let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 4 << 20);
+        if big && !v.contains(&p) {
+            v.push(p);
+        }
+    }
+    v
 }
 
 fn windows_dir() -> PathBuf {
@@ -226,6 +291,11 @@ fn font_dirs() -> Vec<PathBuf> {
         v.push("/System/Library/Fonts".into());
         v.push("/Library/Fonts".into());
         v.extend(home.map(|h| h.join("Library/Fonts")));
+    } else if cfg!(target_os = "android") {
+        v.push("/system/fonts".into());
+        v.push("/product/fonts".into());
+    } else if cfg!(target_os = "ios") {
+        v.push("/System/Library/Fonts".into());
     } else {
         v.push("/usr/share/fonts".into());
         v.push("/usr/local/share/fonts".into());

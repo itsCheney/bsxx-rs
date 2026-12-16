@@ -1,5 +1,5 @@
 > [!WARNING]
-> Early work. The games run headless: pictures, sound, windows, screens and original save files work. There is a desktop player too (`bsxx-player`, see [docs/player.md](docs/player.md)), still early.
+> Early work. The games run headless: pictures, sound, windows, screens and original save files work. There is a player too (`bsxx-player`, for Windows, macOS, Linux, Android and iOS; see [docs/player.md](docs/player.md)), still early.
 
 # bsxx-rs
 
@@ -30,6 +30,8 @@ To play, run the desktop player on a game folder or image (see [docs/player.md](
 cargo run --release -p bsxx-player -- <game folder or .iso>
 ```
 
+Builds for Windows, macOS, Linux, Android (APK) and iOS (unsigned IPA) are on the [releases page](https://github.com/itsCheney/bsxx-rs/releases). On a phone or tablet the app opens a list of folders; copy the game folder (or its `.iso`) to the device and pick it there ([docs/player.md](docs/player.md#android-and-ios)).
+
 ## Docs
 
 - [Games](docs/games.md): how far each game gets.
@@ -43,7 +45,7 @@ cargo run --release -p bsxx-player -- <game folder or .iso>
 - [Traces](docs/trace.md): comparing runs with the original program.
 - [Engine builds](docs/builds/): address tables of the programs read.
 - [Command line](docs/cli.md): `bsxx-tool`.
-- [Player](docs/player.md): the desktop player, keys, saves, fonts, sound.
+- [Player](docs/player.md): the player on desktop, Android and iOS: keys, touch, saves, fonts, sound.
 - [Third-party references](THIRD_PARTY.md).
 
 ## Layout
@@ -56,8 +58,10 @@ cargo run --release -p bsxx-player -- <game folder or .iso>
 | `bsxx-runtime` | The engine without a window: layers, actions, transitions, windows, screens and saves; draws the screen as an RGBA picture. |
 | `bsxx-audio` | Sound: Ogg Vorbis decoding, a software mixer and the sound opcodes' behaviour. Headless, no sound device. |
 | `bsxx-tool` | Command line tool to inspect a game folder, run a script headless and compare traces. |
+| `bsxx-player` | The player: a window around the runtime, with sound output. The same crate is the iOS app. |
+| `bsxx-android` | The Android app's entry point (a native activity around `bsxx-player`). |
 
-The desktop player comes next, in its own crate.
+Packaging for the phones is in `mobile/` (`build-apk.sh`, `build-ipa.sh`).
 
 ## Rules for this project
 

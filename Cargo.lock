@@ -215,6 +215,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsxx-android"
+version = "0.1.0"
+dependencies = [
+ "bsxx-player",
+]
+
+[[package]]
 name = "bsxx-audio"
 version = "0.1.0"
 dependencies = [
@@ -247,6 +254,7 @@ dependencies = [
  "bsxx-runtime",
  "bsxx-vm",
  "cpal",
+ "jni 0.21.1",
  "pollster",
  "softbuffer",
  "ttf-parser",

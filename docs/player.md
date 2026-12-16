@@ -1,6 +1,6 @@
 # Player
 
-`bsxx-player` is a desktop window around the runtime (see [runtime.md](runtime.md)). It draws the runtime's picture, passes mouse and keyboard to it, and plays its sound. It keeps no game logic of its own.
+`bsxx-player` is a window around the runtime (see [runtime.md](runtime.md)). It draws the runtime's picture, passes mouse and keyboard to it, and plays its sound. It keeps no game logic of its own.
 
 ```sh
 cargo run --release -p bsxx-player -- <game folder or .iso>
@@ -68,12 +68,49 @@ Sound comes out through the system's default output device (`cpal`). The runtime
 
 The `audio` cargo feature (on by default) holds this. `cargo build -p bsxx-player --no-default-features` leaves it out and needs no system sound library. On Linux the build needs ALSA headers (`libasound2-dev` on Debian and Ubuntu).
 
+## Android and iOS
+
+The same player runs on phones and tablets, in landscape, full screen. The game files are not in the app: copy a game folder (or its `.iso`) to the device. The app opens a list of folders; games are green (a folder with `bsxx.dat`, an installer layout with `Files/`, or an `.iso`). Tap a folder to open it, a game to play it. The list remembers the folder and the last six games. When the game quits, the list comes back.
+
+Saves go to the game's `save` folder as on the desktop, so they move between the desktop and the phone with the game folder.
+
+Touch:
+
+| Gesture | Does |
+| --- | --- |
+| Tap | left click |
+| Drag sideways | hold the left button (sliders) |
+| Swipe down or up | wheel up or down (down opens the backlog) |
+| Long press, or tap with two fingers | right click (hides the window, goes back) |
+| Hold two fingers | skip, as Ctrl, until they lift |
+| Back button (Android) | right click; in the list, up one folder |
+
+The game waits while the app is in the background, and `common.dat` is written then, since the system may end a background app.
+
+### Android
+
+Android 8 or newer. The APK holds arm64, armv7 and x86_64 code. The list starts in the shared storage (`/storage/emulated/0`); put the games anywhere there, for example in `Download` or a `Games` folder. Reading them and writing the saves next to them needs access to all files on Android 11 and later: tap the orange row at the top of the list, allow the access in the system page that opens, and go back. Older versions ask for the storage permission.
+
+Text uses the system's Noto CJK fonts.
+
+Build: `mobile/android/build-apk.sh OUT.apk VERSION` with the Android SDK, the NDK, `cargo-ndk` and the three Rust targets (see the script's head). The APK is signed with the key in `APK_KEYSTORE` when set, else with a new key for that build; a build signed with another key replaces an installed one only after that is removed (the saves stay in the game folders).
+
+### iOS
+
+iOS 14 or newer. The release has an unsigned IPA (`-ios-unsigned.ipa`); Apple only runs apps signed for the device, so install it with a sideloading tool that signs it with your Apple ID, such as AltStore, SideStore or Sideloadly. With a free Apple ID the signature lasts seven days and the tool has to refresh it.
+
+The games go in the app's Documents folder: in the Files app it is "On My iPhone" (or iPad) › "bsxx-rs"; from a computer, Finder (or iTunes) file sharing shows the same folder. A font file put in its `fonts` folder goes before the system fonts; without one, the system's font folder is searched for Japanese and Chinese faces.
+
+Build: `mobile/ios/build-ipa.sh OUT.ipa VERSION` on macOS with Xcode and the `aarch64-apple-ios` target.
+
 ## Releases
 
-The GitHub workflow in `.github/workflows/release.yml` builds the player and the tool for four targets: Linux x86_64, Windows x86_64, macOS arm64 and macOS x86_64. Pushing a tag named `v*` builds the four archives and creates a draft GitHub release with them; someone has to review and publish that draft by hand. Running the workflow by hand (workflow_dispatch) builds the archives as workflow artifacts only, and creates no release.
+The GitHub workflow in `.github/workflows/release.yml` builds the player and the tool for four desktop targets (Linux x86_64, Windows x86_64, macOS arm64 and macOS x86_64), the Android APK and the iOS IPA. Pushing a tag named `v*` builds them all and creates a draft GitHub release with them; someone has to review and publish that draft by hand. Running the workflow by hand (workflow_dispatch) builds them as workflow artifacts only, and creates no release. The APK is signed with a stable key when the repository has the secrets `ANDROID_KEYSTORE_B64` (the keystore, base64), `ANDROID_KEYSTORE_PASS` and `ANDROID_KEY_ALIAS`, else with a key made for that build.
 
 ## Not done
 
 - Movies are decoded on the main thread; a slow machine may stutter.
-- No file dialog; the game is given on the command line.
+- No file dialog on the desktop; the game is given on the command line.
+- On iOS only the app's own Documents folder is listed (no iCloud Drive or other providers yet).
+- Opening a game scans the system fonts for the face the game names, which takes a moment on a phone.
 - The sound latency is about 80 ms plus the device's own buffer.

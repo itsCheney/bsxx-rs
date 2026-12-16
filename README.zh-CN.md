@@ -1,5 +1,5 @@
 > [!WARNING]
-> 早期阶段。游戏可无界面运行：图像、声音、窗口、各画面和原版存档都已可用。桌面播放器也已有（`bsxx-player`，见 [docs/player.md](docs/player.md)），仍在早期。
+> 早期阶段。游戏可无界面运行：图像、声音、窗口、各画面和原版存档都已可用。播放器也已有（`bsxx-player`，支持 Windows、macOS、Linux、Android 和 iOS，见 [docs/player.md](docs/player.md)），仍在早期。
 
 # bsxx-rs
 
@@ -30,6 +30,8 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 cargo run --release -p bsxx-player -- <游戏目录或 .iso>
 ```
 
+Windows、macOS、Linux、Android（APK）和 iOS（未签名 IPA）的构建在 [Releases 页面](https://github.com/itsCheney/bsxx-rs/releases)。手机和平板上，应用打开后是一个目录列表；把游戏目录（或 `.iso`）复制到设备上，再在列表里选中即可（见 [docs/player.md](docs/player.md#android-and-ios)，英文）。
+
 ## 文档
 
 文档只有英文版：
@@ -45,7 +47,7 @@ cargo run --release -p bsxx-player -- <游戏目录或 .iso>
 - [Traces](docs/trace.md)：和原程序对拍。
 - [Engine builds](docs/builds/)：已分析程序的地址表。
 - [Command line](docs/cli.md)：`bsxx-tool`。
-- [Player](docs/player.md)：桌面播放器、按键、存档位置、字体、声音。
+- [Player](docs/player.md)：桌面、Android 和 iOS 上的播放器：按键、触摸、存档位置、字体、声音。
 - [Third-party references](THIRD_PARTY.md)。
 
 ## 结构
@@ -58,8 +60,10 @@ cargo run --release -p bsxx-player -- <游戏目录或 .iso>
 | `bsxx-runtime` | 无窗口的引擎部分：图层、动作、转场、窗口、画面和存档；把画面绘制为 RGBA 图像。 |
 | `bsxx-audio` | 声音：Ogg Vorbis 解码、软件混音器和声音指令的行为。无界面，不含声音设备。 |
 | `bsxx-tool` | 查看游戏目录、无界面运行脚本、比对 trace 的命令行工具。 |
+| `bsxx-player` | 播放器：运行时外面的窗口和声音输出。iOS 应用也是这个 crate。 |
+| `bsxx-android` | Android 应用的入口（包着 `bsxx-player` 的 native activity）。 |
 
-桌面播放器之后会放在单独的 crate 里。
+手机端的打包脚本在 `mobile/`（`build-apk.sh`、`build-ipa.sh`）。
 
 ## 项目规则
 
