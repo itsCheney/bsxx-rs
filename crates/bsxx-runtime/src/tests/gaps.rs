@@ -150,7 +150,8 @@ fn reset_clears_the_screen_and_goes_to_the_title() {
     assert!(ev
         .iter()
         .any(|e| matches!(e, Event::Message { text, .. } if text == "title")));
-    assert_eq!(s.windows, [false; 4]);
+    // Only the message that was just shown has its window on again.
+    assert_eq!(s.windows, [true, false, false, false]);
     assert!(s.layers.slots.iter().all(|l| l.is_free()));
     assert!(s.vm.variables.iter().all(|&v| v == 0));
     assert!(s.unsupported.is_empty(), "{:?}", s.unsupported);

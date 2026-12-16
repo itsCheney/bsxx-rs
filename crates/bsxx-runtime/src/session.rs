@@ -2563,6 +2563,11 @@ impl Session {
                             .ok()
                     })
                     .collect();
+                // Read: a message shows the message window when it is
+                // hidden, and the windows that follow it.
+                if !self.windows[0] {
+                    self.set_window(0, true);
+                }
                 self.note_message(m.message as usize);
                 let voice_ms = self.start_voices(&voices);
                 self.auto_wait = self.auto_wait_ms(&text, voice_ms);
@@ -2592,6 +2597,23 @@ impl Session {
             Fetched::Engine { opcode, operands } => self.engine_opcode(opcode, &operands)?,
         }
         Ok(())
+    }
+
+    /// Shows or hides window `w` and the windows `[follow window view]`
+    /// lists for it (Read: one level). Hiding the message window erases
+    /// its text.
+    fn set_window(&mut self, w: usize, on: bool) {
+        let follow = self.ui.as_ref().map_or(0, |ui| ui.cfg.follow[w]);
+        for i in 0..4 {
+            if i == w || follow & (1 << i) != 0 {
+                self.windows[i] = on;
+            }
+        }
+        if !on && !self.windows[0] {
+            if let Some(ui) = &mut self.ui {
+                ui.clear_message();
+            }
+        }
     }
 
     fn engine_opcode(&mut self, opcode: u8, operands: &[u8]) -> Result<()> {
@@ -2673,15 +2695,7 @@ impl Session {
             0x26 => {
                 let (w, on) = (self.vm.arg(1)?, self.vm.arg(2)?);
                 match usize::try_from(w).ok().filter(|&w| w < 4) {
-                    Some(w) => {
-                        self.windows[w] = on != 0;
-                        // Hiding the message window erases its text.
-                        if w == 0 && on == 0 {
-                            if let Some(ui) = &mut self.ui {
-                                ui.clear_message();
-                            }
-                        }
-                    }
+                    Some(w) => self.set_window(w, on != 0),
                     None => self.report(format!("window_show({w}, {on})")),
                 }
             }

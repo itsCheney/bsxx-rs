@@ -2557,9 +2557,12 @@ fn snapshot_has_windows_and_scene_snapshot_does_not() {
     let without = s.snapshot_scene();
     assert_eq!(px(&without, 0, 2), [0; 4]);
     assert!(px(&with, 0, 2)[0] >= 250 && px(&with, 0, 2)[1] == 0);
-    // Hiding the window takes it off the picture again.
+    // Hiding the window takes it off the picture; the next message shows
+    // it again.
     s.click();
     s.run_until_blocked(10_000).unwrap();
+    assert!(s.windows[0]);
+    s.windows[0] = false;
     assert_eq!(px(&s.snapshot(), 0, 2), [0; 4]);
 }
 

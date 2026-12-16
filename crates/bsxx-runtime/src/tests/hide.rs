@@ -191,3 +191,49 @@ fn status_slots_follow_the_hash_variables() {
     s.vm.variables[0] = 2;
     assert!(px(&s.snapshot(), 1, 1)[1].abs_diff(90) <= 1);
 }
+
+fn windows_session(cfg: &str, script: impl FnOnce(&mut Asm)) -> Session {
+    let mut a = Asm::new();
+    script(&mut a);
+    a.quit();
+    let mut m = MemAssets::new();
+    m.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+    session(&a, m)
+}
+
+#[test]
+fn a_message_shows_the_hidden_message_window_and_its_followers() {
+    let cfg = "[follow window view]\nmesg = game\n";
+    let mut s = windows_session(cfg, |a| {
+        for w in 0..3 {
+            a.engine(0x26, &[I(w), I(0)]);
+        }
+        a.message("one");
+    });
+    assert_eq!(s.windows, [false; 4]);
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    // The information window is not a follower and stays hidden.
+    assert_eq!(s.windows, [true, true, false, false]);
+}
+
+#[test]
+fn window_show_carries_the_followers_along() {
+    let cfg = "[follow window view]\nmesg = game\n";
+    let mut s = windows_session(cfg, |a| {
+        a.engine(0x26, &[I(0), I(1)]);
+        a.engine(0x26, &[I(2), I(1)]);
+        a.engine(0x26, &[I(0), I(0)]);
+        a.message("one");
+    });
+    // Run to the end of the script: the message shows the pair again.
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    assert_eq!(s.windows, [true, true, true, false]);
+
+    // Without the section a message still shows its own window only.
+    let mut s = windows_session("", |a| {
+        a.engine(0x26, &[I(1), I(1)]);
+        a.message("one");
+    });
+    assert_eq!(s.run_until_blocked(10_000).unwrap(), Stop::Message);
+    assert_eq!(s.windows, [true, true, false, false]);
+}

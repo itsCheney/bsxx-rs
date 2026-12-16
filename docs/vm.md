@@ -80,7 +80,7 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 
 | Opcode | Name here | Arguments | What it does |
 | --- | --- | --- | --- |
-| 0x1D | message | inline | Shows a message: kind, message index, name index, and for kinds 2 and 3 a list of more names. Waits for the player unless messages are being skipped. |
+| 0x1D | message | inline | Shows a message: kind, message index, name index, and for kinds 2 and 3 a list of more names. Shows the message window and its followers when hidden. Waits for the player unless messages are being skipped. |
 | 0x1E | image_load | s file, i layer kind | Loads a picture into a layer. |
 | 0x1F | image_load_ex | s, i, i, i | As 0x1E with two more parameters. |
 | 0x20 | layer_swap | i, i | Swaps two layers. |
@@ -89,7 +89,7 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 | 0x23 | layer_action | i layer, i mode, ... | Mode 6: run a named action (`name,number`); mode 7: set a frame; others: a timed action. |
 | 0x24 | screen_effect | i kind, i, i | 0 reverse, 1 greyscale, 2 blur, 3 blackout, 4 afterimage. |
 | 0x25 | cg_seen | s | Marks a picture as seen in `cg.dat`. |
-| 0x26 | window_show | i window, i on | Windows 0 to 3 are `mesg`, `game`, `info`, `extr`. |
+| 0x26 | window_show | i window, i on | Windows 0 to 3 are `mesg`, `game`, `info`, `extr`. The windows `[follow window view]` lists for the one named are set too. |
 | 0x27 | commit | i transition, i time | Shows what the layer opcodes set up, with a transition over time × 100 ms. |
 | 0x28 | commit_rule | i, i, s rule | As 0x27 with a rule picture. |
 | 0x29 | action_stop | i layer | Stops a layer's actions (negative: all). |

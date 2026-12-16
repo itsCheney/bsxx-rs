@@ -189,6 +189,7 @@ How these fit together is in [../sound.md](../sound.md).
 | Begin map, map click; begin custom map, custom map click, begin custom state | 0x413440, 0x413580; 0x413740, 0x413890, 0x413B00 |
 | Per-frame state switch (hover in states 1, 3, 9); input event handler | 0x40B330, 0x40BB60 |
 | Window show/hide toggle | 0x40D770 |
+| Message routine shows the message window when hidden (virtual 0x4C tests, 0x50 sets) and sets the windows listed for key `mesg`; `window_show` (0x26) sets the window and its listed followers; `[follow window view]` reader. 屈辱3's `ktjk3.exe` (2021) has the same message code, the `mesg` key push at 0x4117CE | 0x410FB0 (call at 0x4112DC to 0x4112F5); 0x40E580; 0x416830 (window setup, reads the section) |
 | Custom map phase object: vtable; begin, hover update, click, draw | 0x5771C4; 0x45C1C0, 0x45C280, 0x45C3D0, 0x4FA300 |
 | Plain map phase begin (key list of `[map phase]`) | 0x4BE5E0 |
 | Day and time block of the info window and slot viewer: cfg loader, draw | 0x4BE1F0, 0x4BE340 |

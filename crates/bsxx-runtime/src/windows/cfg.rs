@@ -174,6 +174,24 @@ pub struct WindowsCfg {
     pub info_extra: InfoCfg,
     pub extra: PlainWindowCfg,
     pub buttons: Vec<SystemButtonCfg>,
+    /// `[follow window view]`: for each window (message, game, information,
+    /// extra) a bit set of the windows that are shown and hidden with it
+    /// (bit n is window n).
+    pub follow: [u8; 4],
+}
+
+const WINDOW_KEYS: [&str; 4] = ["mesg", "game", "info", "extr"];
+
+fn load_follow(sec: &Section) -> [u8; 4] {
+    let mut out = [0u8; 4];
+    for (i, key) in WINDOW_KEYS.iter().enumerate() {
+        for name in sec.list(key) {
+            if let Some(j) = WINDOW_KEYS.iter().position(|k| *k == name) {
+                out[i] |= 1 << j;
+            }
+        }
+    }
+    out
 }
 
 fn int(sec: &Section, key: &str) -> Option<i32> {
@@ -409,12 +427,19 @@ pub fn from_config(cfg: &Config) -> WindowsCfg {
         info_extra: load_info(sec("information window")),
         extra: load_plain(sec("extra window")),
         buttons: load_buttons(sec("system button")),
+        follow: load_follow(sec("follow window view")),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_follow_window_view() {
+        let c = load(b"[follow window view]\nmesg = game\nextr = mesg, info\n");
+        assert_eq!(c.follow, [0b0010, 0, 0, 0b0101]);
+    }
 
     #[test]
     fn reads_sections_comments_and_tabs() {
