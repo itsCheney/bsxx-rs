@@ -397,12 +397,18 @@ pub fn choose(user: Option<Chosen>, face_name: &str, lang: Lang) -> Vec<Chosen> 
     };
     // A script in Chinese is drawn in a Chinese face of the named face's
     // style; the named face only fills in after it.
+    // A Chinese text is drawn in WenQuanYi, else a 黑体 (SimHei), whatever
+    // face the cfg names; the named face only fills in after it.
     if lang == Lang::Chinese {
-        for p in chinese_candidates(style) {
-            if let Some(c) = load_candidate(&p, false) {
-                push(c, &mut v);
-                break;
-            }
+        let first = find_by_name("WenQuanYi")
+            .or_else(|| find_by_name("SimHei"))
+            .or_else(|| {
+                chinese_candidates(Style::Sans)
+                    .iter()
+                    .find_map(|p| load_candidate(p, false))
+            });
+        if let Some(c) = first {
+            push(c, &mut v);
         }
     }
     if let Some(c) = named {
@@ -419,8 +425,13 @@ pub fn choose(user: Option<Chosen>, face_name: &str, lang: Lang) -> Vec<Chosen> 
     } else {
         [jp, cn]
     };
+    let styles = if lang == Lang::Chinese {
+        [Style::Sans, Style::Serif]
+    } else {
+        [style, style.other()]
+    };
     for (japanese, max) in kinds {
-        for st in [style, style.other()] {
+        for st in styles {
             let list = if japanese {
                 japanese_candidates(st)
             } else {
