@@ -3066,22 +3066,50 @@ mod saves {
     }
 
     #[test]
-    fn the_switch_byte_tail_of_the_first_2014_build_keeps_effects_and_modes() {
+    fn the_switch_byte_tail_of_the_first_2014_build_sets_effects_and_modes() {
+        use crate::screens::config::*;
         use bsxx_format::save::SaveGeneration;
         let a = script();
         let mut s = running(&a);
-        let before = s.options.effects;
+        s.options.effects = FX_AHE | FX_JERK;
         let mut c = s.save_common();
         c.generation = SaveGeneration::G2014;
         c.text_speed = 0.25;
-        c.option_flags = 0x0101_0101;
-        c.mode_bytes = [1, 0, 1, 1];
+        // blink, parts, cut-in animation on, cut-in off | auto, x countdown
+        // off, hair on, steam off | master on, cease skip, skip unread
+        // off, voice mode 3.
+        let tail = [1u8, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 3];
+        c.option_flags = u32::from_le_bytes([1, 1, 1, 0]);
+        c.mode_bytes = [1, 0, 1, 0];
+        c.unknown_85c = u32::from_le_bytes([1, 0, 0, 3]);
         let bytes = c.write();
         s.load_common(&c).unwrap();
         assert_eq!(s.options.text_speed, 0.25);
-        assert_eq!(s.options.effects, before);
-        assert!(!s.auto && !s.options.cease_skip);
+        assert_eq!(
+            s.options.effects,
+            FX_AHE | FX_JERK | FX_BLINK | FX_PARTS_ANIME | FX_CUTIN_ANIME | FX_UNDER_HAIR | FX_ALL
+        );
+        assert!(s.auto && !s.options.cease_skip && !s.options.skip_unread);
+        assert_eq!(s.options.voice_mode, 3);
         assert_eq!(s.save_common().write(), bytes);
+        // a change shows in the right byte
+        s.options.cease_skip = true;
+        s.options.effects |= FX_STEAM;
+        s.options.effects &= !FX_BLINK;
+        s.auto = false;
+        let back = s.save_common();
+        let mut want = tail;
+        want[0] = 0;
+        want[7] = 1;
+        want[4] = 0;
+        want[9] = 1;
+        let got = [
+            back.option_flags.to_le_bytes().to_vec(),
+            back.mode_bytes.to_vec(),
+            back.unknown_85c.to_le_bytes().to_vec(),
+        ]
+        .concat();
+        assert_eq!(got, want.to_vec());
     }
 
     #[test]

@@ -123,7 +123,24 @@ Read in the writer, reader and defaults function of `kk.exe`, `mk4.exe`, `hkg3.e
 
 The classic config screen's sliders set items 8 and 9 as `1 - slider` (`hkg3.exe`), the same as the 2023 screen, and all default speeds are the float 0.5. The reveal code of every old build compares the message speed with 0 first and shows all text at once when it is 0, and otherwise waits `speed * factor` per glyph (compare in `mk4.exe`, `hkg3.exe`, `snk.exe`, `snk2.exe`). So the 0 and 0 of the 放課後3 file means both sliders at the fast end, not a different scale, and the runtime applies it as it is.
 
-`kk.exe` (黒の教室, 2014) has no effect word: after the layer mask it writes twelve single bytes (+0xD08 to +0xD13: three switches that default on, the detailed switch, and others), so items 12 to 14 mean something else there. The runtime applies items 4 to 11 and leaves the effects and the mode bytes alone when the stored word has a bit between 16 and 30 set, which the 12 bytes of that build do (`has_effect_word` in `saves.rs`). No `common.dat` of `kk.exe` was seen.
+`kk.exe` (黒の教室, 2014) has no effect word: after the layer mask it writes twelve single bytes (+0xD08 to +0xD13) instead of items 12 to 14. Read in its writer, reader, initialiser, config screen handler and the places that test them; the effect bytes match the bits of the later word by the same tests (compare `mk4.exe`):
+
+| Byte | Offset | Meaning | Default | Same as |
+| --- | --- | --- | --- | --- |
+| 0 | +0xD08 | Blink (eye animation) | 1 | effect bit 0 |
+| 1 | +0xD09 | Parts animation | 1 | bit 1 |
+| 2 | +0xD0A | Cut-in animation (needs the cut-in) | 1 | bit 2 |
+| 3 | +0xD0B | Cut-in | 1 when the cfg has `detailed effect setting`, else 0 | bit 3 |
+| 4 | +0xD0C | Auto mode on | 0 | item 13 byte 0 |
+| 5 | +0xD0D | X countdown | 1 | bit 4 |
+| 6 | +0xD0E | Hair (under hair) | 0 | bit 5 |
+| 7 | +0xD0F | Steam | 1 | bit 7 |
+| 8 | +0xD10 | Master switch of the effects (the others and the wipe and layer mask need it) | 1 | bit 31 |
+| 9 | +0xD11 | Cease skip (a choice drops skip) | 0 | item 13 byte 1 |
+| 10 | +0xD12 | Skip unread (otherwise skip passes read lines only) | 0 | item 13 byte 2 |
+| 11 | +0xD13 | Voice mode 0 to 3 (compared with 1, 2 and 3) | 0 | item 13 byte 3 |
+
+The classic config screen's control ids are 6 (cut-in), 7 (cut-in animation), 8 (parts animation), 9 (blink), 10 (x countdown), 12 (hair), 13 (steam) and one for the master switch; ids 1 to 5 toggle the layer mask bits and 0 the wipe. Id 11 switches a byte outside the block (+0x700) that is not saved; it is probably the ahe switch (see [open guesses](guesses.md)). Jerk has no switch in this build. The runtime reads the 12 bytes into the same fields as the later layout (`Options::effects` bits, `auto`, `cease_skip`, `skip_unread`, `voice_mode`), keeps the bits that have no byte, and writes them back byte for byte unless a setting changed. A file is read as this layout when generation 2014 and all 12 bytes are 0 or 1 (the last 0 to 3); a later build's effect word has 0x80 in its top byte unless the effects are off. No `common.dat` of `kk.exe` was seen; the 12 bytes were decoded from the program, so the file layout is not checked against a real file.
 
 Not in `common.dat` (nothing was found in the writer): the master volume, the BGM selector, the per character voice on/off switches (the voice manager starts with all switches on), the square mode, auto select and mouse or wheel options. The mouse chord and wheel bytes come from `bsxx.ini`, which the engine only reads. The original writes `common.dat` when the engine ends and whenever a slot is saved, not when a setting is changed; `Session::write_common` does the first and the slot save the second, and `bsxx-player` calls it when its window closes.
 

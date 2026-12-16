@@ -712,7 +712,7 @@ impl Session {
     /// The player settings stored in the common file go into the options.
     /// The per-character voice volumes and the settings block of items 4 to
     /// 14 are applied in every layout (the block has the same fields in the
-    /// same order in the 2014 to 2023 builds; see `has_effect_word` for the
+    /// same order in the 2014 to 2023 builds; see `is_switch_tail` for the
     /// one build whose tail differs).
     fn apply_settings(&mut self, c: &CommonSave) {
         for &(key, voice, bgv) in &c.voice_map {
@@ -735,7 +735,16 @@ impl Session {
             (argb >> 24) as u8,
         ];
         o.layer_actions = c.layer_actions;
-        if !has_effect_word(c) {
+        if is_switch_tail(c) {
+            let b = switch_tail(c);
+            let on = |i: usize| b[i] != 0;
+            for (i, bit) in SWITCH_FX {
+                o.effects = o.effects & !bit | if on(i) { bit } else { 0 };
+            }
+            self.auto = on(4);
+            o.cease_skip = on(9);
+            o.skip_unread = on(10);
+            o.voice_mode = b[11].min(3);
             return;
         }
         o.effects = c.option_flags;
@@ -765,7 +774,19 @@ impl Session {
         let [r, g, b, a] = o.window_color.map(u32::from);
         c.message_bg_color = a << 24 | r << 16 | g << 8 | b;
         c.layer_actions = o.layer_actions;
-        if !has_effect_word(c) {
+        if is_switch_tail(c) {
+            let mut b = switch_tail(c);
+            let keep = |old: u8, on: bool| if (old != 0) == on { old } else { u8::from(on) };
+            for (i, bit) in SWITCH_FX {
+                b[i] = keep(b[i], o.effects & bit != 0);
+            }
+            b[4] = keep(b[4], self.auto);
+            b[9] = keep(b[9], o.cease_skip);
+            b[10] = keep(b[10], o.skip_unread);
+            if b[11].min(3) != o.voice_mode {
+                b[11] = o.voice_mode;
+            }
+            set_switch_tail(c, b);
             return;
         }
         c.option_flags = o.effects;
@@ -1047,19 +1068,54 @@ impl Session {
 /// File name of the quick save.
 const QUICK_FILE: &str = "no-01";
 
+/// The first 2014 build (黒の教室) writes 12 single switch bytes after the
+/// layer mask where the later builds have the effect word, the four mode
+/// bytes and a word. In order: blink, parts animation, cut-in animation,
+/// cut-in, auto mode, x countdown, hair, steam, the master switch of the
+/// effects, cease skip, skip unread and the voice mode. A file is taken for
+/// that layout when all 12 bytes are 0 or 1 (the last one 0 to 3). A word of
+/// the later builds has its master bit (0x80 in the top byte) set unless
+/// the player turned the effects off.
+fn is_switch_tail(c: &CommonSave) -> bool {
+    let b = switch_tail(c);
+    c.generation == SaveGeneration::G2014 && b[..11].iter().all(|&v| v <= 1) && b[11] <= 3
+}
+
+/// The 12 bytes in file order.
+fn switch_tail(c: &CommonSave) -> [u8; 12] {
+    let mut b = [0u8; 12];
+    b[..4].copy_from_slice(&c.option_flags.to_le_bytes());
+    b[4..8].copy_from_slice(&c.mode_bytes);
+    b[8..].copy_from_slice(&c.unknown_85c.to_le_bytes());
+    b
+}
+
+fn set_switch_tail(c: &mut CommonSave, b: [u8; 12]) {
+    c.option_flags = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    c.mode_bytes = [b[4], b[5], b[6], b[7]];
+    c.unknown_85c = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+}
+
+/// The effect bits of `Options::effects` that the switch bytes hold, by
+/// index in `switch_tail`. The ahe and jerk bits have no byte.
+const SWITCH_FX: [(usize, u32); 8] = {
+    use crate::screens::config::*;
+    [
+        (0, FX_BLINK),
+        (1, FX_PARTS_ANIME),
+        (2, FX_CUTIN_ANIME),
+        (3, FX_CUTIN),
+        (5, FX_X_COUNTDOWN),
+        (6, FX_UNDER_HAIR),
+        (7, FX_STEAM),
+        (8, FX_ALL),
+    ]
+};
+
 /// Date and time of a save as the info record has them: `YYYY/MM/DD` and
 /// `HH:MM:SS`. Read: the original writes local time (the C library's
 /// local time of the 64-bit clock); so does the runtime, through the
 /// system's time zone unless `Options::utc_offset` fixes it.
-/// Whether the 12 bytes after the layer mask are the effect word, the four
-/// mode bytes and a log word. They are in the 2014 builds from 牝教師4 on
-/// and in the later ones; 黒の教室's build (2014) writes the same 12 bytes as
-/// single switches instead, which sets bits no effect word uses (bits 16 to
-/// 30), so such a file leaves the effects and the mode bytes alone.
-fn has_effect_word(c: &CommonSave) -> bool {
-    c.generation != SaveGeneration::G2014 || c.option_flags & 0x7FFF_0000 == 0
-}
-
 fn clock_text(unix: Option<i64>, offset: Option<i32>) -> (String, String) {
     let t = unix.unwrap_or_else(|| {
         std::time::SystemTime::now()
