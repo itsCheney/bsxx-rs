@@ -15,7 +15,15 @@ With no path, the current folder is used when it holds `bsxx.dat`; otherwise the
 
 The window opens at the game's size (`[main window]` of `bsxx.cfg`, else 800x600). It can be resized; the window keeps the game's aspect ratio while it is dragged (the side you drag is kept, the other follows), so there is no black bar. A maximized or full-screen window cannot match it, so there the picture keeps its aspect ratio and the rest is black. It is scaled bilinearly (a plain copy at scale 1), so a window of 125% or 150% on a high-DPI screen stays smooth. Mouse positions are mapped back to game pixels. Alt+Enter or F11 switches borderless full screen; so does the screen mode switch of the game's config screen, and the two stay in step. Closing the window asks the game's quit question first, as Esc does. So does the game's own quit (Esc asks first).
 
-The game advances by the real time between frames (about 60 a second); one step is at most 100 ms, so a stalled window does not make the game jump ahead.
+## Presentation and frame rate
+
+The picture goes through the GPU (`wgpu`: Vulkan or OpenGL on Linux, Direct3D 12 on Windows, Metal on macOS). Each frame the game canvas is uploaded as a texture and drawn as one quad with linear filtering into the window, which is the same scaling as before, now done on the GPU. The surface uses the FIFO present mode, so frames are shown on the display's vertical blank (v-sync). The viewport keeps the game's aspect ratio, so a window of another ratio (maximized, full screen) still gets black bars.
+
+The frame rate is capped at 60. On a display faster than 60 Hz a frame is shown only when 1/60 s has passed since the last one was due (deadlines advance by one period each, so the average is 60 and does not drift); on a 60 Hz display every vblank shows a frame, and a slower display runs at its own rate. Between frames the loop sleeps until the next one is due; it does not poll, and mouse and key events wake it at once.
+
+The game still advances by the real time between frames; one step is at most 100 ms, so a stalled window does not make the game jump ahead. The script's frame step (16 ms) is unchanged.
+
+If no GPU adapter can be opened (a VM without 3D, for example), the player says so at start and draws on the CPU through `softbuffer` as before (bilinear, same 60 fps cap, but no v-sync). The choice is made at run time; no build option is involved. A start that used the GPU prints `video: GPU (<adapter>)`.
 
 ## Keys and mouse
 

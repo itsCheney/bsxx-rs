@@ -26,6 +26,20 @@ impl Letterbox {
         }
     }
 
+    /// The rectangle as a GPU viewport (x, y, w, h) on whole pixels, kept
+    /// inside a window of `win`. None when nothing is left to draw.
+    pub fn viewport(self, win: (u32, u32)) -> Option<(f32, f32, f32, f32)> {
+        let (ww, wh) = (f64::from(win.0), f64::from(win.1));
+        let x0 = self.x.round().clamp(0.0, ww);
+        let y0 = self.y.round().clamp(0.0, wh);
+        let x1 = (self.x + self.w).round().clamp(0.0, ww);
+        let y1 = (self.y + self.h).round().clamp(0.0, wh);
+        if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+            return None;
+        }
+        Some((x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32))
+    }
+
     /// A window point as a game pixel, clamped to the picture. None when the
     /// rectangle is empty.
     pub fn to_game(self, p: (f64, f64), game: (u32, u32)) -> Option<(i32, i32)> {
@@ -154,6 +168,17 @@ mod tests {
     fn wide_window_gets_side_bars() {
         let lb = Letterbox::fit((1600, 600), (800, 600));
         assert_eq!((lb.x, lb.y, lb.w, lb.h), (400.0, 0.0, 800.0, 600.0));
+    }
+
+    #[test]
+    fn viewport_is_whole_pixels_inside_the_window() {
+        let lb = Letterbox::fit((1600, 600), (800, 600));
+        assert_eq!(lb.viewport((1600, 600)), Some((400.0, 0.0, 800.0, 600.0)));
+        // Odd sizes round, and never leave the window.
+        let lb = Letterbox::fit((1001, 751), (800, 600));
+        let (x, y, w, h) = lb.viewport((1001, 751)).unwrap();
+        assert!(x >= 0.0 && y >= 0.0 && x + w <= 1001.0 && y + h <= 751.0);
+        assert_eq!(Letterbox::fit((0, 0), (800, 600)).viewport((0, 0)), None);
     }
 
     #[test]

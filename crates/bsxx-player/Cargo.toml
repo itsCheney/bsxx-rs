@@ -22,3 +22,5 @@ ttf-parser = "0.25"
 cpal = { version = "0.15", optional = true }
 softbuffer = "0.4"
 winit = "0.30"
+wgpu = { version = "26", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "metal", "vulkan", "gles"] }
+pollster = "1.0.3"

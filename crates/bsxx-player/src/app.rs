@@ -1,12 +1,14 @@
 //! The window and the frame loop.
 
 use crate::audio::Audio;
+use crate::gpu::Gpu;
 use crate::keys;
+use crate::pace::Pacer;
 use crate::view::{blit, Letterbox};
 use bsxx_runtime::screens::{Input, KeyCode};
 use bsxx_runtime::session::Session;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -14,13 +16,18 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode as K, ModifiersState, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-/// One frame of about 60 per second.
-const FRAME: Duration = Duration::from_millis(16);
 /// The longest stretch of game time one redraw lets pass (a stalled window
 /// does not make the game jump ahead).
 const MAX_STEP_MS: u64 = 100;
 
 type Surface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
+
+/// Where the picture goes: the GPU (v-synced), or, when there is no usable
+/// GPU, the CPU path through softbuffer.
+enum Backend {
+    Gpu(Box<Gpu>),
+    Soft(Surface),
+}
 
 pub struct App {
     pub session: Session,
@@ -28,9 +35,9 @@ pub struct App {
     pub title: String,
     pub audio: Option<Audio>,
     window: Option<Arc<Window>>,
-    surface: Option<Surface>,
+    backend: Option<Backend>,
     last: Option<Instant>,
-    next: Instant,
+    pacer: Pacer,
     /// Window pixels of the pointer.
     cursor: (f64, f64),
     mods: ModifiersState,
@@ -48,9 +55,9 @@ impl App {
             title,
             audio,
             window: None,
-            surface: None,
+            backend: None,
             last: None,
-            next: Instant::now(),
+            pacer: Pacer::new(Instant::now()),
             cursor: (0.0, 0.0),
             mods: ModifiersState::empty(),
             buttons: (false, false),
@@ -113,35 +120,47 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else {
+        let (Some(window), Some(backend)) = (&self.window, &mut self.backend) else {
             return;
         };
         let s = window.inner_size();
-        let (Some(w), Some(h)) = (
-            std::num::NonZeroU32::new(s.width),
-            std::num::NonZeroU32::new(s.height),
-        ) else {
-            return;
-        };
-        if surface.resize(w, h).is_err() {
-            return;
-        }
-        let Ok(mut buf) = surface.buffer_mut() else {
-            return;
-        };
         let canvas = self.session.snapshot();
-        let lb = Letterbox::fit((s.width, s.height), (canvas.width, canvas.height));
-        blit(
-            &mut buf,
-            s.width,
-            s.height,
-            &canvas.rgba,
-            canvas.width,
-            canvas.height,
-            lb,
-        );
-        window.pre_present_notify();
-        let _ = buf.present();
+        match backend {
+            Backend::Gpu(gpu) => {
+                window.pre_present_notify();
+                gpu.draw(
+                    &canvas.rgba,
+                    (canvas.width, canvas.height),
+                    (s.width, s.height),
+                );
+            }
+            Backend::Soft(surface) => {
+                let (Some(w), Some(h)) = (
+                    std::num::NonZeroU32::new(s.width),
+                    std::num::NonZeroU32::new(s.height),
+                ) else {
+                    return;
+                };
+                if surface.resize(w, h).is_err() {
+                    return;
+                }
+                let Ok(mut buf) = surface.buffer_mut() else {
+                    return;
+                };
+                let lb = Letterbox::fit((s.width, s.height), (canvas.width, canvas.height));
+                blit(
+                    &mut buf,
+                    s.width,
+                    s.height,
+                    &canvas.rgba,
+                    canvas.width,
+                    canvas.height,
+                    lb,
+                );
+                window.pre_present_notify();
+                let _ = buf.present();
+            }
+        }
     }
 }
 
@@ -161,19 +180,28 @@ impl ApplicationHandler for App {
                 return;
             }
         };
-        let surface = softbuffer::Context::new(window.clone())
-            .and_then(|c| softbuffer::Surface::new(&c, window.clone()));
-        match surface {
-            Ok(s) => self.surface = Some(s),
+        match Gpu::new(window.clone(), self.size) {
+            Ok(g) => {
+                println!("video: GPU ({}), v-sync, at most 60 fps", g.adapter);
+                self.backend = Some(Backend::Gpu(Box::new(g)));
+            }
             Err(e) => {
-                eprintln!("bsxx-player: cannot draw into the window: {e}");
-                event_loop.exit();
-                return;
+                eprintln!("bsxx-player: no GPU output ({e}); drawing in software");
+                let surface = softbuffer::Context::new(window.clone())
+                    .and_then(|c| softbuffer::Surface::new(&c, window.clone()));
+                match surface {
+                    Ok(s) => self.backend = Some(Backend::Soft(s)),
+                    Err(e) => {
+                        eprintln!("bsxx-player: cannot draw into the window: {e}");
+                        event_loop.exit();
+                        return;
+                    }
+                }
             }
         }
         self.window = Some(window);
         self.last = Some(Instant::now());
-        self.next = Instant::now();
+        self.pacer = Pacer::new(Instant::now());
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
@@ -196,8 +224,13 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                self.frame(event_loop);
-                self.next = Instant::now() + FRAME;
+                // The cap: a redraw before the frame is due (a faster
+                // display, an expose) is dropped.
+                if self.pacer.ready(Instant::now()) {
+                    self.frame(event_loop);
+                    // After the present, which on the GPU waited for vblank.
+                    self.pacer.presented(Instant::now());
+                }
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.mods = m.state();
@@ -283,9 +316,13 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let Some(w) = &self.window else { return };
-        if Instant::now() >= self.next {
+        // Sleep until the next frame is due; no polling. Input events wake
+        // the loop at any time.
+        if self.pacer.ready(Instant::now()) {
             w.request_redraw();
+            event_loop.set_control_flow(ControlFlow::Wait);
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(self.pacer.due()));
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next));
     }
 }

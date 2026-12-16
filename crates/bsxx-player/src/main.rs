@@ -3,7 +3,9 @@
 mod app;
 mod audio;
 mod font;
+mod gpu;
 mod keys;
+mod pace;
 mod saves;
 mod view;
 
