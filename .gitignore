@@ -2,3 +2,4 @@
 /crates/*/examples/
 *.png
 !/docs/**/*.png
+!/mobile/**/*.png
