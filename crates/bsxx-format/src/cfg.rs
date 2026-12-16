@@ -135,6 +135,12 @@ impl Section {
     }
 }
 
+/// The integer a value text starts with, read as `Section::int` reads it:
+/// sums, products, parentheses and `0x` numbers.
+pub fn int_value(v: &str) -> Option<i64> {
+    int_of(v)
+}
+
 fn int_of(v: &str) -> Option<i64> {
     if let Some(Num::Int(i)) = expr::eval(v) {
         return Some(i);

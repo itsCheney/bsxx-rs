@@ -312,13 +312,17 @@ impl Session {
 }
 
 /// `value` or `value, n` of `[button object]`: the select value and the
-/// number of frames (2 when absent; 0 counts as 1).
+/// number of frames (2 when absent; 0 counts as 1). Numbers may be written
+/// as `0x` hex (Read: the value is a 32-bit number, so `0x80001001` is a
+/// negative select value); a hex value is the form 学園3 uses.
 fn parse_button_value(v: &str) -> Option<(i32, u32)> {
     let mut it = v.split(',');
-    let value = it.next()?.trim().parse::<i32>().ok()?;
+    let value = bsxx_format::cfg::int_value(it.next()?.trim())? as i32;
     let frames = match it.next() {
         None => 2,
-        Some(n) => n.trim().parse::<u32>().ok()?.max(1),
+        Some(n) => u32::try_from(bsxx_format::cfg::int_value(n.trim())?)
+            .ok()?
+            .max(1),
     };
     it.next().is_none().then_some((value, frames))
 }
@@ -354,6 +358,9 @@ mod tests {
         assert_eq!(parse("11, 3"), Some((11, 3)));
         assert_eq!(parse("-1,2"), Some((-1, 2)));
         assert_eq!(parse("4, 0"), Some((4, 1)));
+        assert_eq!(parse("0x00004001, 3"), Some((0x4001, 3)));
+        assert_eq!(parse("0x80001001, 3"), Some((0x8000_1001u32 as i32, 3)));
+        assert_eq!(parse("0x10"), Some((16, 2)));
         assert_eq!(parse("4, x"), None);
         assert_eq!(parse("4, 2, 1"), None);
     }

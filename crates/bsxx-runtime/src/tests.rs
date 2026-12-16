@@ -8,6 +8,7 @@ use crate::transition;
 use bsxx_format::script::Script;
 use bsxx_vm::Vm;
 
+mod commands;
 mod dress;
 mod gaps;
 mod hide;

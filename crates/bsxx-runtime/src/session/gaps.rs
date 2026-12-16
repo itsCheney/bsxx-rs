@@ -139,6 +139,28 @@ impl Session {
                 .clamp(0, u32::MAX as i64) as u32;
             return true;
         }
+        if lower == "random bg" {
+            self.random_bg();
+            return true;
+        }
+        if lower.starts_with("random ") {
+            self.random_command(&cmd[7..]);
+            return true;
+        }
+        if lower == "store flags" {
+            self.flags_stored = (self.skip, self.auto);
+            self.skip = false;
+            self.auto = false;
+            return true;
+        }
+        if lower == "restore flags" {
+            (self.skip, self.auto) = self.flags_stored;
+            return true;
+        }
+        if let Some(rest) = cmd.strip_prefix("実績解除") {
+            self.unlock_achievement(rest.trim_start_matches([' ', '\t']));
+            return true;
+        }
         if let Some(rest) = cmd.strip_prefix("達成率") {
             self.rate_command(rest);
             return true;
@@ -290,6 +312,112 @@ impl Session {
         }
     }
 
+    /// A number from 0 to `n` the way the engine makes one: the C library's
+    /// `rand()` over 32767, times `n`, cut down (Read).
+    fn rand_upto(&mut self, n: i64) -> i32 {
+        let unit = self.crt.draw() as f64 / 32767.0;
+        (unit * n as f64).floor() as i32
+    }
+
+    /// `random #var, N`: the variable gets a number from 0 to N.
+    fn random_command(&mut self, rest: &str) {
+        let (var, n) = rest.split_once(',').unwrap_or((rest, ""));
+        let var = var.trim();
+        let v = self.rand_upto(parse_leading_int(n));
+        if !self.set_var_named(var, v) {
+            self.report(format!("random: no variable {var:?}"));
+        }
+    }
+
+    /// The names `random bg` picks from: every picture name that the whole
+    /// of `[main window] bg signature` (a regular expression) matches, in
+    /// the order of the engine's name table (Read: the engine goes through
+    /// the table of the graphics archives once, at start-up).
+    fn bg_names(&mut self) -> &[String] {
+        if self.bg_list.is_none() {
+            let sig = self
+                .game_cfg()
+                .and_then(|c| c.get("main window", "bg signature"))
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty());
+            let re = sig.as_deref().and_then(crate::regex::Regex::new);
+            let list = match re {
+                Some(re) => self
+                    .assets
+                    .picture_names()
+                    .into_iter()
+                    .filter(|n| re.is_match(n))
+                    .collect(),
+                None => Vec::new(),
+            };
+            self.bg_list = Some(list);
+        }
+        self.bg_list.as_deref().unwrap_or(&[])
+    }
+
+    /// `random bg`: a background picture picked from the list of
+    /// `bg_names` becomes layer 0, as a picture load of kind 1 does. The
+    /// pick is `rand() / 32767 * (count - 1)`, cut down (Read), so the last
+    /// name only comes up on the largest draw. With no names the engine
+    /// logs that there is no background and does nothing.
+    fn random_bg(&mut self) {
+        let count = self.bg_names().len();
+        if count == 0 {
+            self.report("random bg: there is no background picture");
+            return;
+        }
+        let pick = self.rand_upto(count as i64 - 1).max(0) as usize;
+        let name = self.bg_names()[pick.min(count - 1)].clone();
+        self.load_layer(1, &name, 0, 0);
+    }
+
+    /// `実績解除 IDnn`: unlocks an achievement. Read: the engine looks the
+    /// id up in the achievement database (`[main window] achievement db`,
+    /// a brace file of entries with `name`); an entry that is not unlocked
+    /// yet shows its name in the notice window and gets its flag set (the
+    /// flags are the "unlock" list of `common.dat`, see docs/saves.md);
+    /// one that is unlocked, or an id that is not there, does nothing.
+    fn unlock_achievement(&mut self, id: &str) {
+        let id = id.trim();
+        let Some(name) = self.achievement_name(id) else {
+            return;
+        };
+        if self.achievements.iter().any(|a| a == id) {
+            return;
+        }
+        self.achievements.push(id.to_string());
+        self.events.push(Event::Achievement {
+            id: id.to_string(),
+            name,
+        });
+    }
+
+    /// The name of an achievement entry, `None` when there is no such
+    /// entry. A game without the database has no entries.
+    fn achievement_name(&mut self, id: &str) -> Option<String> {
+        let key = self
+            .game_cfg()?
+            .get("main window", "achievement db")?
+            .trim()
+            .to_string();
+        let data = self
+            .assets
+            .script(&key)
+            .or_else(|| self.assets.script(&format!("{key}.db")))?;
+        let root = bsxx_format::layout::parse(&bool_words_to_numbers(&data)).ok()?;
+        let entry = root.get(id)?;
+        entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .or(Some(String::new()))
+    }
+
+    /// The ids of the achievements unlocked so far, in order.
+    pub fn achievements(&self) -> &[String] {
+        &self.achievements
+    }
+
     pub(super) fn cg_percent(&mut self) -> Option<u32> {
         let d = bsxx_format::cgdat::CgDat::parse(&self.assets.file("cg.dat")?).ok()?;
         let seen =
@@ -372,6 +500,56 @@ fn parse_leading_int(s: &str) -> i64 {
     } else {
         v
     }
+}
+
+/// The databases write truth values as the bare words `TRUE` and `FALSE`,
+/// which the brace reader does not know: outside of quotes they become 1
+/// and 0.
+fn bool_words_to_numbers(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut quote = None;
+    let mut i = 0;
+    while i < data.len() {
+        let c = data[i];
+        match quote {
+            Some(q) => {
+                out.push(c);
+                if c == b'\\' && i + 1 < data.len() {
+                    i += 1;
+                    out.push(data[i]);
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None if c == b'"' || c == b'\'' => {
+                quote = Some(c);
+                out.push(c);
+            }
+            None => {
+                let word = |w: &[u8]| {
+                    data[i..].len() >= w.len()
+                        && data[i..i + w.len()].eq_ignore_ascii_case(w)
+                        && !data
+                            .get(i + w.len())
+                            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                        && (i == 0 || !(data[i - 1].is_ascii_alphanumeric() || data[i - 1] == b'_'))
+                };
+                if word(b"true") {
+                    out.push(b'1');
+                    i += 4;
+                    continue;
+                }
+                if word(b"false") {
+                    out.push(b'0');
+                    i += 5;
+                    continue;
+                }
+                out.push(c);
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 /// The entries of a camera table (see `load_camera_db`).

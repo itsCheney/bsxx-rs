@@ -134,6 +134,13 @@ pub trait Assets {
         let _ = name;
         None
     }
+
+    /// The names of all pictures, in the order of the original's name table
+    /// (sorted by code unit, exact spelling). Empty when the source cannot
+    /// list them.
+    fn picture_names(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Which pixels of a button count as under the pointer.
@@ -195,6 +202,12 @@ impl Assets for MemAssets {
 
     fn hit_mask(&mut self, name: &str) -> Option<HitMask> {
         self.masks.get(name).cloned()
+    }
+
+    fn picture_names(&mut self) -> Vec<String> {
+        let mut v: Vec<String> = self.pictures.keys().cloned().collect();
+        v.sort();
+        v
     }
 }
 
@@ -267,6 +280,13 @@ impl StemIndex {
         }
         // What is left points at nothing.
         self.links = pending;
+    }
+
+    /// Every registered stem, sorted.
+    pub fn names(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.exact.keys().cloned().collect();
+        v.sort();
+        v
     }
 
     /// Looks a stem up exactly. The flag is true when only the
@@ -416,6 +436,16 @@ impl Assets for GameAssets {
 
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.game.read(name).ok()
+    }
+
+    fn picture_names(&mut self) -> Vec<String> {
+        if self.index.is_none() {
+            self.index = Some(self.build_index());
+        }
+        self.index
+            .as_ref()
+            .map(StemIndex::names)
+            .unwrap_or_default()
     }
 
     fn hit_mask(&mut self, name: &str) -> Option<HitMask> {

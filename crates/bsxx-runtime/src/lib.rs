@@ -24,6 +24,7 @@ pub mod layers;
 pub mod movie;
 pub mod names;
 pub mod picture;
+mod regex;
 pub mod saves;
 pub mod screens;
 pub mod session;

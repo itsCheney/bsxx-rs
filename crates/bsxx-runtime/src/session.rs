@@ -238,6 +238,12 @@ pub enum Event {
         args: Vec<Arg>,
     },
     System(String),
+    /// An achievement was unlocked for the first time (`実績解除 IDnn`): its
+    /// id and the name its database gives it (empty without one).
+    Achievement {
+        id: String,
+        name: String,
+    },
     System2(String),
     Lua(String),
     CgSeen(String),
@@ -387,6 +393,13 @@ pub struct Session {
     ui: Option<Windows>,
     choices: Vec<Choice>,
     crt: CrtRand,
+    /// The picture names `random bg` picks from (see `session/gaps.rs`);
+    /// made on first use.
+    bg_list: Option<Vec<String>>,
+    /// Skip and auto as `store flags` left them.
+    flags_stored: (bool, bool),
+    /// The achievements unlocked by `実績解除`, in order.
+    achievements: Vec<String>,
     auto_deadline: Option<u64>,
     /// How long the current message waits in auto mode, in ms.
     auto_wait: u64,
@@ -505,6 +518,9 @@ impl Session {
             ui,
             choices: Vec::new(),
             crt: CrtRand::default(),
+            bg_list: None,
+            flags_stored: (false, false),
+            achievements: Vec::new(),
             auto_deadline: None,
             auto_wait: 0,
             calls: Vec::new(),
