@@ -80,7 +80,7 @@ impl Session {
         }
     }
 
-    fn var_mut(&mut self, v: Var) -> Option<&mut i32> {
+    pub(super) fn var_mut(&mut self, v: Var) -> Option<&mut i32> {
         match v {
             Var::Global(i) => self.vm.globals.get_mut(i),
             Var::Hash(i) => self.vm.variables.get_mut(i),
@@ -220,6 +220,10 @@ impl Session {
     /// Input outside a screen. In the phase a move updates the hover, and a
     /// left press on a button ends it.
     pub(super) fn map_input(&mut self, ev: Input) {
+        if self.pmap.is_some() {
+            self.pmap_input(ev);
+            return;
+        }
         if self.map.is_none() || self.wait != Wait::Map {
             return;
         }
@@ -329,7 +333,7 @@ fn parse_button_value(v: &str) -> Option<(i32, u32)> {
 
 /// A picture of one part cut into `frames` cells of equal height, as parts
 /// of the same place; a picture of several parts is kept.
-fn split_strip(p: &Picture, frames: u32) -> Picture {
+pub(super) fn split_strip(p: &Picture, frames: u32) -> Picture {
     let [one] = p.parts.as_slice() else {
         return p.clone();
     };

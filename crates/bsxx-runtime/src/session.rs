@@ -21,6 +21,7 @@ mod gaps;
 mod hide;
 mod map;
 mod menu;
+mod plainmap;
 mod pointer;
 mod skip;
 pub use dress::KEY_F7;
@@ -421,6 +422,8 @@ pub struct Session {
     pub(crate) saves: crate::saves::SaveRest,
     /// The custom map phase, while it runs.
     map: Option<map::MapPhase>,
+    /// The plain map phase, while it runs.
+    pmap: Option<plainmap::PlainMap>,
     /// Button objects (layer kind 0xA0) by slot id.
     buttons: BTreeMap<u64, map::Button>,
     /// The pointer in screen pixels, -1 when unknown.
@@ -537,6 +540,7 @@ impl Session {
             replay: None,
             saves: Default::default(),
             map: None,
+            pmap: None,
             buttons: BTreeMap::new(),
             pointer: (-1, -1),
             menu: Default::default(),
@@ -603,6 +607,7 @@ impl Session {
         self.auto_deadline = None;
         self.choices.clear();
         self.map = None;
+        self.pmap = None;
         self.buttons.clear();
         if let Some(ui) = &mut self.ui {
             ui.clear_message();
@@ -876,7 +881,10 @@ impl Session {
         // alone (Read), so none is drawn under any screen. The data screen
         // keeps the picture it captured before the windows went (it draws
         // that over everything).
-        let windows_hidden = self.ui_hidden || !self.screens.is_empty();
+        let windows_hidden = self.ui_hidden || !self.screens.is_empty() || self.pmap.is_some();
+        if self.pmap.is_some() {
+            c = self.pmap_canvas(c);
+        }
         if let Some(ui) = self.ui.as_ref().filter(|_| !windows_hidden) {
             let revealing = self.ui_revealing();
             let frames = self.menu_frames();
@@ -2418,6 +2426,7 @@ impl Session {
         self.step_afterimage();
         if self.wait == Wait::Map {
             self.map_hover();
+            self.pmap_frame();
         }
         if self
             .flash
@@ -2839,6 +2848,10 @@ impl Session {
                 Some(cmd) => {
                     if cmd.trim().eq_ignore_ascii_case("custom map") {
                         self.custom_map();
+                        return Ok(());
+                    }
+                    if cmd.trim().eq_ignore_ascii_case("map") {
+                        self.plain_map();
                         return Ok(());
                     }
                     if self.old_command(&cmd) {

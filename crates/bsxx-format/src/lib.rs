@@ -5,6 +5,7 @@
 //! - [`budata`]: `buex_ds%02d.dat`, a stored arrangement of the museum's bu mode.
 //! - [`cgdat`]: `cg.dat`, the CG list of the gallery.
 //! - [`chart`]: `chart.db`, the scene chart of 館.
+//! - [`mapdat`]: `map.dat`, the places and characters of the plain map phase.
 //! - [`scenedat`]: `scene.dat`, the scene list of the museum.
 //! - [`script`]: compiled `BSXScript 3.x` scripts.
 //! - [`ini`]: `bsxx.ini`, the game id, title and the hero's names.
@@ -30,6 +31,7 @@ pub mod ini;
 pub mod iso;
 pub mod layout;
 pub mod link;
+pub mod mapdat;
 pub mod save;
 pub mod scenedat;
 pub mod script;

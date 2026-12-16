@@ -74,6 +74,22 @@ Opcodes are described in [vm.md](vm.md).
 
 Order of preference: Joliet, then UDF, then the primary volume. Package discs carry an ISO 9660 tree with 8.3 names next to a UDF tree with the long names the engine looks up, so UDF has to win over the primary volume. Some discs are UDF only. The whole tree is read when the image opens; file data is read on demand, in place. `game.rs` puts a folder and an image behind one interface and finds the game folder, the one holding `bsxx.dat`.
 
+## map.dat (`mapdat.rs`)
+
+The data of the plain map phase of the 2015 and 2016 programs (`smie.exe` names it `[map phase] outsource`). Read from the program's reader; no file of it was on hand, so the reader is tested on files built in code. All numbers are little endian. A count is one byte read as signed, so a count over 127 is refused. A string is zero ended Shift-JIS, 255 bytes at most.
+
+| Part | Content |
+|---|---|
+| Signature | 16 bytes: `BSX MAP INFO r3` and a zero |
+| Time variable | string, the script variable that holds the time of day (`#time`) |
+| Time zones | count, then `i32` each: the values the time variable may have; a value not in the list stops the phase |
+| Picture names | count, then a string each; the name `null` is a blank picture; numbers that point here are 1 based |
+| Places | count, then per place: `u8` (not read by the engine), `i16` x, `i16` y, count, then two `i32` per entry. The entries are rows: the row for `n` characters has `n` offsets, so icon `k` of `n` uses entry `n(n-1)/2 + k` |
+| Characters | count, then per character: string (progress variable), string (gone variable), count of stages, then per stage `i32` threshold, count `k`, and `k` pairs of bytes (place number, picture number; both 1 based, 0 for none), one pair per time zone |
+| Result variables | count, then a string each; they are set to -1 when the phase begins and the first gets the number of the chosen character |
+
+Where a character stands: skipped when a variable is unknown or the gone variable is not 0; else the first stage whose threshold is above the progress value is found (none: the character is not on the map, so the last stage only ends the story) and the stage before it is used, or the first stage when the first one is found. The pair at the index of the current time zone gives the place and the icon.
+
 ## Other files
 
 Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads the bytes straight from the file at the entry's offset) or loose in a folder, and is looked up by name before the first dot. See [sound.md](sound.md). The text files below are not read yet; this is what all eleven games in [games.md](games.md) hold. The per-user `bsxx.ini` the engine writes is a binary settings file, covered with the saves.

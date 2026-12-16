@@ -24,6 +24,21 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 | The place of the three slot-menu commands inside the menu frame, and the margin at the screen edge. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu_store.rs` |
 | Which menu picture frame a chosen menu entry shows (the last of rest, pointer over and chosen). | no reason recorded | `crates/bsxx-runtime/src/screens/bu.rs` |
 
+## Plain map phase
+
+| What | Why it is open | Where |
+|---|---|---|
+| A map that cannot be set up (no `map.dat`, a picture that is missing, a time of day that `map.dat` does not list) is reported and the script goes on. | The original gives up its begin there and leaves the engine in the map mode with nothing drawn; the way out of that was not followed. | [runtime.md](runtime.md#plain-map-phase), `crates/bsxx-runtime/src/session/plainmap.rs` |
+| A character icon picture that is not found, or a picture number of 0, is a blank 1 by 1 icon (a click rectangle of 1 by 1). | The original aborts its begin for a picture that is not found, and leaves a picture number of 0 as an empty picture object whose size was not read. | `crates/bsxx-runtime/src/session/plainmap.rs` |
+| Icons drawn for the lit place always show frame 0. | The original sets the frame only in the icon choice and keeps what was last set. | `crates/bsxx-runtime/src/session/plainmap.rs` |
+| Only the B key leaves the icon choice; the right button and Escape do not. | The key handler has the B key for this, but the mouse handler of the map mode was not found, so a right click may do it too. | [runtime.md](runtime.md#plain-map-phase) |
+| The windows are put away at the begin (the four window states go to off) and not shown again by the end. | The window manager call of the begin takes 0 and was not identified; the next message shows the message window again. | `crates/bsxx-runtime/src/session/plainmap.rs` |
+| No fade when a screen of a button closes. | The original runs the same begin and the 500 ms fade again, from the picture the closed screen left, which the runtime does not keep. | [runtime.md](runtime.md#plain-map-phase) |
+| The quick save button does only the quick save. | The original calls one more virtual slot of the engine with 1 before it; what that does was not read. | `crates/bsxx-runtime/src/session/plainmap.rs` |
+| The picture drawn between the base and the `frame` picture (a picture object of the map mode that no `[map phase]` key was found to load) is empty. | Its loader was not found; it is drawn each time in the original. | `crates/bsxx-runtime/src/session/plainmap.rs` |
+| A cfg without `outsource` (the map without `map.dat`, which takes the place states from variables named `plase<N> state`) is not done. | The path exists in the program, but no game on hand uses it. | [runtime.md](runtime.md#plain-map-phase) |
+| A slot saved during the phase stores UI mode 1 and does not go back into the phase. | The original stores UI mode 7 and begins the map again at load; `saves.rs` is not touched here. | [runtime.md](runtime.md#plain-map-phase) |
+
 ## Skip and the mouse
 
 | What | Why it is open | Where |

@@ -135,11 +135,39 @@ pub trait Assets {
         None
     }
 
+    /// The palette indices of an 8-bit picture by name. `None` when there
+    /// is no such picture or it is not 8-bit.
+    fn index_map(&mut self, name: &str) -> Option<IndexMap> {
+        let _ = name;
+        None
+    }
+
     /// The names of all pictures, in the order of the original's name table
     /// (sorted by code unit, exact spelling). Empty when the source cannot
     /// list them.
     fn picture_names(&mut self) -> Vec<String> {
         Vec::new()
+    }
+}
+
+/// The palette indices of an 8-bit picture (the plain map's hit table: the
+/// index of a pixel is the number of the place there).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexMap {
+    pub width: u32,
+    pub height: u32,
+    /// Rows top-down.
+    pub idx: Vec<u8>,
+}
+
+impl IndexMap {
+    /// The index at a point as a signed byte (the engine reads it so), or
+    /// -1 outside the picture.
+    pub fn at(&self, x: i32, y: i32) -> i32 {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return -1;
+        }
+        self.idx[y as usize * self.width as usize + x as usize] as i8 as i32
     }
 }
 
@@ -169,6 +197,7 @@ pub struct MemAssets {
     pub scripts: HashMap<String, Vec<u8>>,
     pub files: HashMap<String, Vec<u8>>,
     pub masks: HashMap<String, HitMask>,
+    pub index_maps: HashMap<String, IndexMap>,
 }
 
 impl MemAssets {
@@ -202,6 +231,10 @@ impl Assets for MemAssets {
 
     fn hit_mask(&mut self, name: &str) -> Option<HitMask> {
         self.masks.get(name).cloned()
+    }
+
+    fn index_map(&mut self, name: &str) -> Option<IndexMap> {
+        self.index_maps.get(name).cloned()
     }
 
     fn picture_names(&mut self) -> Vec<String> {
@@ -461,6 +494,17 @@ impl Assets for GameAssets {
             height,
             hit: idx.iter().map(|&i| i != 0).collect(),
         })
+    }
+
+    fn index_map(&mut self, name: &str) -> Option<IndexMap> {
+        if self.index.is_none() {
+            self.index = Some(self.build_index());
+        }
+        let ((arc, path), _guess) = self.index.as_ref()?.find(name)?;
+        let mut archive = self.game.archive(arc).ok()?;
+        let data = archive.read_path(path).ok()??;
+        let (width, height, idx) = bsg::decode_indices(&data).ok()??;
+        Some(IndexMap { width, height, idx })
     }
 }
 

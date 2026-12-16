@@ -24,6 +24,7 @@ impl Session {
     /// layer action runs (Read).
     fn hide_allowed(&self) -> bool {
         self.screens.is_empty()
+            && self.pmap.is_none()
             && self.replay.is_none()
             && !self.tasks.running()
             && matches!(self.wait, Wait::Message | Wait::Select | Wait::Map)

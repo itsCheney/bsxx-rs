@@ -60,6 +60,7 @@ impl Session {
             return false;
         };
         if self.map.is_some()
+            || self.pmap.is_some()
             || self.wait == Wait::Select
             || self.options.dress.is_empty()
             || self.options.dress.global == d

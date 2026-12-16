@@ -15,6 +15,7 @@ mod gaps;
 mod hide;
 mod map_phase;
 mod menu;
+mod plain_map;
 mod runtime_gaps;
 mod skip;
 
