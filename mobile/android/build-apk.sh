@@ -48,19 +48,23 @@ sed -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$CODE\"/" \
 (cd "$WORK/apk" && zip -qr "$WORK/base.apk" lib)
 "$BT/zipalign" -f -p 4 "$WORK/base.apk" "$WORK/aligned.apk"
 
+# The password goes to the tools through the environment, never on a
+# command line.
 if [ -n "${APK_KEYSTORE:-}" ]; then
     KS=$APK_KEYSTORE
-    PASS=${APK_KEYSTORE_PASS:?set APK_KEYSTORE_PASS}
+    : "${APK_KEYSTORE_PASS:?set APK_KEYSTORE_PASS}"
     ALIAS=${APK_KEY_ALIAS:-bsxx}
 else
     KS="$WORK/build.jks"
-    PASS=$(head -c 18 /dev/urandom | base64)
+    APK_KEYSTORE_PASS=$(head -c 18 /dev/urandom | base64)
     ALIAS=bsxx
-    keytool -genkeypair -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
-        -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=bsxx-rs" >/dev/null 2>&1
+    export APK_KEYSTORE_PASS
+    keytool -genkeypair -keystore "$KS" -storepass:env APK_KEYSTORE_PASS \
+        -keypass:env APK_KEYSTORE_PASS -alias "$ALIAS" -keyalg RSA -keysize 2048 \
+        -validity 10000 -dname "CN=bsxx-rs" >/dev/null 2>&1
 fi
-"$BT/apksigner" sign --ks "$KS" --ks-pass "pass:$PASS" --ks-key-alias "$ALIAS" \
+export APK_KEYSTORE_PASS
+"$BT/apksigner" sign --ks "$KS" --ks-pass env:APK_KEYSTORE_PASS --ks-key-alias "$ALIAS" \
     --out "$OUT" "$WORK/aligned.apk"
 "$BT/apksigner" verify "$OUT"
 echo "built $OUT"
