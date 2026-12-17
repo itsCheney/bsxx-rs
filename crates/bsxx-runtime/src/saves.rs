@@ -740,7 +740,16 @@ impl Session {
         o.bgs_volume = common.bgs_volume;
         o.voice_volume = common.voice_volume;
         o.bgv_volume = common.bgv_volume;
+        // Read: the float after the settings block is the master volume,
+        // clamped to 0..1 by its setter.
+        if common.master_volume.is_finite() {
+            o.master_volume = common.master_volume.clamp(0.0, 1.0);
+        }
         self.apply_settings(common);
+        let o = self.options.clone();
+        if let Some(sound) = self.sound_mut() {
+            crate::screens::config::push_volumes(&o, sound);
+        }
         // Read: every entry starts locked, the saved entries with value 1
         // unlock theirs; unknown ids are skipped and the last duplicate wins.
         if let Some(list) = &common.unlock {
@@ -814,6 +823,9 @@ impl Session {
         o.cease_skip = cease != 0;
         o.skip_unread = unread != 0;
         o.voice_mode = voice.min(3);
+        // Read: the word after the mode bytes is the BGM selector (0 normal,
+        // 1 the alternative set).
+        o.bgm_selector = u8::from(c.bgm_selector != 0);
     }
 
     /// The live settings written into a common file (the inverse of
@@ -856,6 +868,7 @@ impl Session {
         *cease = u8::from(o.cease_skip);
         *unread = u8::from(o.skip_unread);
         *voice = o.voice_mode;
+        c.bgm_selector = keep(c.bgm_selector, o.bgm_selector != 0);
     }
 
     /// Writes `common.dat` into the save folder. The original does it when
@@ -888,7 +901,7 @@ impl Session {
             layer_actions: 0xFFFF_FFFF,
             option_flags: 0,
             mode_bytes: [0; 4],
-            unknown_85c: 0,
+            bgm_selector: 0,
             option_types: vec![0; 2],
             costume_seen: Vec::new(),
             tree: None,
@@ -899,7 +912,7 @@ impl Session {
             cg_seen: Vec::new(),
             scene_seen: Vec::new(),
             lua: Some(LuaText::from_text("{}")),
-            movie_volume: 1.0,
+            master_volume: 1.0,
             bgm_volume: 1.0,
             bgm_attenuated_volume: 1.0,
             se_volume: 1.0,
@@ -945,6 +958,7 @@ impl Session {
         c.bgs_volume = o.bgs_volume;
         c.voice_volume = o.voice_volume;
         c.bgv_volume = o.bgv_volume;
+        c.master_volume = o.master_volume;
         self.store_settings(&mut c);
         // Read: every entry of the achievement database is written, in
         // file order, 1 for an unlocked one and 0 for a locked one.
@@ -1185,14 +1199,14 @@ fn switch_tail(c: &CommonSave) -> [u8; 12] {
     let mut b = [0u8; 12];
     b[..4].copy_from_slice(&c.option_flags.to_le_bytes());
     b[4..8].copy_from_slice(&c.mode_bytes);
-    b[8..].copy_from_slice(&c.unknown_85c.to_le_bytes());
+    b[8..].copy_from_slice(&c.bgm_selector.to_le_bytes());
     b
 }
 
 fn set_switch_tail(c: &mut CommonSave, b: [u8; 12]) {
     c.option_flags = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
     c.mode_bytes = [b[4], b[5], b[6], b[7]];
-    c.unknown_85c = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+    c.bgm_selector = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
 }
 
 /// The effect bits of `Options::effects` that the switch bytes hold, by

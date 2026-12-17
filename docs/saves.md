@@ -58,7 +58,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 11 | u32 | Layer action mask, one bit per action kind, 0xFFFFFFFF = all on |
 | 12 | u32 | Effect switches (blink, parts animation, cut-in, steam, hair, ahe, jerk, bits of the config screen); bit 31 is the master switch that gates the others. 0x80001DFF in the 2022 files |
 | 13 | 4 x u8 | Auto mode on, cease skip (stop skip at choices), skip unread, voice mode (0 to 3). One 侵蝕 file has skip unread on |
-| 14 | u32 | A log switch of the engine, 0 |
+| 14 | u32 | BGM selector of the config screen: 0 normal, 1 the alternative set (Read) |
 | 15 | N x u8 | One byte per select-window type. No length; N = 2 in the files |
 | 16 | u32 | Number of costume tables (one per character), 5 in the files |
 | 17 | per table: u32 n, n x u8 | Per costume table, the "costume seen ever" byte of each element (one element per costume number, element 0 is the all-costumes entry) |
@@ -70,7 +70,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 23 | u32 + bytes | One byte per `cg.dat` entry, first byte of each entry = seen |
 | 24 | u32 + bytes | One byte per `scene.dat` entry, same idea |
 | 25 | u32 + bytes | Lua table text from the game's `StoreCommonData`; 2022 engine only. `{}` in the files |
-| 26 | f32 | Movie volume factor (kept, not applied) |
+| 26 | f32 | Master volume, 0 to 1 (Read: the reader passes it to the master setter, which clamps it) |
 | 27 | 2 x f32 | BGM volume, attenuated BGM volume |
 | 28 | 2 x f32 | SE volume, BGS volume |
 | 29 | 2 x f32 | Voice volume, BGV volume |
@@ -83,7 +83,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 
 The file ends after item 35.
 
-The volume items (27 to 29) are copied to and from the voice manager's fields as plain floats by the writer and reader (Read, in all builds that have them); the files hold the `[default volume]` values until the player changes them, so the scale is the config screen's 0 to 1. There is no master volume item. See [open guesses](guesses.md).
+The volume items (27 to 29) are copied to and from the voice manager's fields as plain floats by the writer and reader (Read, in all builds that have them); the files hold the `[default volume]` values until the player changes them, so the scale is the config screen's 0 to 1. The master volume is item 26, read and written right after the settings block (Read, in all builds); the engine's own start value is 1.0. See [open guesses](guesses.md).
 
 ### What the runtime does with the settings
 
@@ -100,6 +100,8 @@ The volume items (27 to 29) are copied to and from the voice manager's fields as
 | Auto mode | item 13, byte 0 | `Session::auto` |
 | Cease skip, skip unread | item 13, bytes 1, 2 | `Options::cease_skip`, `Options::skip_unread` |
 | Voice mode | item 13, byte 3 | `Options::voice_mode` |
+| BGM selector | item 14 | `Options::bgm_selector` |
+| Master volume | item 26 | `Options::master_volume` |
 | Six group volumes | items 27 to 29 | `Options` volumes |
 | Per character voice and background voice volume | item 31 | `Options::actor_voice`, `Options::actor_bgv`; the entry belongs to the actor whose `voiceNN` key holds the entry's two characters |
 
@@ -119,7 +121,7 @@ Read in the writer, reader and defaults function of `kk.exe`, `mk4.exe`, `hkg3.e
 | 11 | Layer action mask | +0xD24 | +0xD44 | +0x854 | yes, default all ones |
 | 12 | Effect word | +0xD28 | +0xD48 | +0x858 | yes; default 0x80000097 plus 8 when the cfg has `detailed effect setting` (`snk.exe`: 0x80000E97, `snk2.exe`: the 2023 value 0x80001D97 and the cfg additions) |
 | 13 | Auto, cease skip, skip unread, voice mode | +0xD2C to +0xD2F | +0xD4C to +0xD4F | +0x85C to +0x85F | yes (voice mode compared with 1, 2, 3) |
-| 14 | Word | +0xD30 | +0xD50 | +0x860 | not known |
+| 14 | BGM selector | +0xD30 | +0xD50 | +0x860 | yes (`kk.exe` has no such item) |
 
 The classic config screen's sliders set items 8 and 9 as `1 - slider` (`hkg3.exe`), the same as the 2023 screen, and all default speeds are the float 0.5. The reveal code of every old build compares the message speed with 0 first and shows all text at once when it is 0, and otherwise waits `speed * factor` per glyph (compare in `mk4.exe`, `hkg3.exe`, `snk.exe`, `snk2.exe`). So the 0 and 0 of the 放課後3 file means both sliders at the fast end, not a different scale, and the runtime applies it as it is.
 
@@ -142,7 +144,7 @@ The classic config screen's sliders set items 8 and 9 as `1 - slider` (`hkg3.exe
 
 The classic config screen's control ids are 6 (cut-in), 7 (cut-in animation), 8 (parts animation), 9 (blink), 10 (x countdown), 12 (hair), 13 (steam) and one for the master switch; ids 1 to 5 toggle the layer mask bits and 0 the wipe. Id 11 switches a byte outside the block (+0x700) that is not saved; it is probably the ahe switch (see [open guesses](guesses.md)). Jerk has no switch in this build. The runtime reads the 12 bytes into the same fields as the later layout (`Options::effects` bits, `auto`, `cease_skip`, `skip_unread`, `voice_mode`), keeps the bits that have no byte, and writes them back byte for byte unless a setting changed. A file is read as this layout when generation 2014 and all 12 bytes are 0 or 1 (the last 0 to 3); a later build's effect word has 0x80 in its top byte unless the effects are off. No `common.dat` of `kk.exe` was seen; the 12 bytes were decoded from the program, so the file layout is not checked against a real file.
 
-Not in `common.dat` (nothing was found in the writer): the master volume, the BGM selector, the per character voice on/off switches (the voice manager starts with all switches on), the square mode, auto select and mouse or wheel options. The mouse chord and wheel bytes come from `bsxx.ini`, which the engine only reads. The original writes `common.dat` when the engine ends and whenever a slot is saved, not when a setting is changed; `Session::write_common` does the first and the slot save the second, and `bsxx-player` calls it when its window closes.
+Not in `common.dat` (nothing was found in the writer): the per character voice on/off switches (the voice manager starts with all switches on), the square mode, auto select and mouse or wheel options. The mouse chord and wheel bytes come from `bsxx.ini`, which the engine only reads. The original writes `common.dat` when the engine ends and whenever a slot is saved, not when a setting is changed; `Session::write_common` does the first and the slot save the second, and `bsxx-player` calls it when its window closes.
 
 Item 15 and 31 and 33 have game-data lengths (the number of `type%d pos0` keys in the select window config, the `ch%d default volume` keys, the registered windows). `CommonLayout::guess` tries 0 to 16, 0 to 32 and 0 to 8, with the two optional blocks off, a zero flag table and printable ASCII voice keys, and takes the one layout that ends exactly at the end of the file. It finds `2, 5, 3` for the three files. If several layouts fit, it takes the one with the fewest windows when that is unique, otherwise it fails.
 

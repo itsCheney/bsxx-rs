@@ -3087,7 +3087,7 @@ mod saves {
         let tail = [1u8, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 3];
         c.option_flags = u32::from_le_bytes([1, 1, 1, 0]);
         c.mode_bytes = [1, 0, 1, 0];
-        c.unknown_85c = u32::from_le_bytes([1, 0, 0, 3]);
+        c.bgm_selector = u32::from_le_bytes([1, 0, 0, 3]);
         let bytes = c.write();
         s.load_common(&c).unwrap();
         assert_eq!(s.options.text_speed, 0.25);
@@ -3112,10 +3112,25 @@ mod saves {
         let got = [
             back.option_flags.to_le_bytes().to_vec(),
             back.mode_bytes.to_vec(),
-            back.unknown_85c.to_le_bytes().to_vec(),
+            back.bgm_selector.to_le_bytes().to_vec(),
         ]
         .concat();
         assert_eq!(got, want.to_vec());
+    }
+
+    #[test]
+    fn the_master_volume_and_the_bgm_selector_go_through_common_dat() {
+        let a = script();
+        let mut s = running(&a);
+        let mut c = s.save_common();
+        c.master_volume = 0.4;
+        c.bgm_selector = 1;
+        s.load_common(&c).unwrap();
+        assert_eq!((s.options.master_volume, s.options.bgm_selector), (0.4, 1));
+        s.options.master_volume = 0.7;
+        s.options.bgm_selector = 0;
+        let back = s.save_common();
+        assert_eq!((back.master_volume, back.bgm_selector), (0.7, 0));
     }
 
     #[test]

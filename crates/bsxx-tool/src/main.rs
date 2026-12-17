@@ -718,7 +718,7 @@ fn save_command(a: &[&str]) -> Res {
             c.option_flags
         );
         out!(
-            "settings: full screen {}, 838 {}, wipe {}, text speed {}, auto speed {}, layer mask {:#x}, modes (auto, cease, unread, voice) {:?}, 85c {}",
+            "settings: full screen {}, 838 {}, wipe {}, text speed {}, auto speed {}, layer mask {:#x}, modes (auto, cease, unread, voice) {:?}, bgm selector {}",
             c.full_screen,
             c.unknown_838,
             c.wipe,
@@ -726,7 +726,7 @@ fn save_command(a: &[&str]) -> Res {
             c.auto_speed,
             c.layer_actions,
             c.mode_bytes,
-            c.unknown_85c
+            c.bgm_selector
         );
         out!("option types {:?}", c.option_types);
         let groups: Vec<String> = c
@@ -752,8 +752,8 @@ fn save_command(a: &[&str]) -> Res {
             out!("Lua common data {:?}", l.text());
         }
         out!(
-            "volumes: movie {}, bgm {}/{}, se {}, bgs {}, voice {}, bgv {}",
-            c.movie_volume,
+            "volumes: master {}, bgm {}/{}, se {}, bgs {}, voice {}, bgv {}",
+            c.master_volume,
             c.bgm_volume,
             c.bgm_attenuated_volume,
             c.se_volume,

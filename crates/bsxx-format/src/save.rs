@@ -441,7 +441,9 @@ pub struct CommonSave {
     pub option_flags: u32,
     /// 13: auto mode on, cease skip, skip unread, voice mode (0 to 3).
     pub mode_bytes: [u8; 4],
-    pub unknown_85c: u32,
+    /// 14: the config screen's BGM selector (0 normal, 1 the alternative
+    /// set).
+    pub bgm_selector: u32,
     /// 15: one byte per select-window type.
     pub option_types: Vec<u8>,
     /// 16, 17: per character costume table, byte 0 ("costume seen ever") of
@@ -463,7 +465,8 @@ pub struct CommonSave {
     pub scene_seen: Vec<u8>,
     /// 25: Lua `StoreCommonData` text, `G2022` only.
     pub lua: Option<LuaText>,
-    pub movie_volume: f32,
+    /// 26: the master volume (0 to 1).
+    pub master_volume: f32,
     pub bgm_volume: f32,
     pub bgm_attenuated_volume: f32,
     pub se_volume: f32,
@@ -534,7 +537,7 @@ impl CommonSave {
         let layer_actions = r.u32("common 0x850")?;
         let option_flags = r.u32("option flags")?;
         let mode_bytes = r.array::<4>("common 0x858")?;
-        let unknown_85c = r.u32("common 0x85c")?;
+        let bgm_selector = r.u32("bgm selector")?;
         let option_types = r.take(layout.option_types, "option types")?.to_vec();
         let ng = r.count(4, "costume tables")?;
         let costume_seen = (0..ng)
@@ -571,7 +574,7 @@ impl CommonSave {
         } else {
             None
         };
-        let movie_volume = r.f32("movie volume")?;
+        let master_volume = r.f32("master volume")?;
         let bgm_volume = r.f32("bgm volume")?;
         let bgm_attenuated_volume = r.f32("bgm volume")?;
         let se_volume = r.f32("se volume")?;
@@ -623,7 +626,7 @@ impl CommonSave {
             layer_actions,
             option_flags,
             mode_bytes,
-            unknown_85c,
+            bgm_selector,
             option_types,
             costume_seen,
             tree,
@@ -634,7 +637,7 @@ impl CommonSave {
             cg_seen,
             scene_seen,
             lua,
-            movie_volume,
+            master_volume,
             bgm_volume,
             bgm_attenuated_volume,
             se_volume,
@@ -678,7 +681,7 @@ impl CommonSave {
         w.u32(self.layer_actions);
         w.u32(self.option_flags);
         w.raw(&self.mode_bytes);
-        w.u32(self.unknown_85c);
+        w.u32(self.bgm_selector);
         w.raw(&self.option_types);
         w.u32(self.costume_seen.len() as u32);
         for g in &self.costume_seen {
@@ -702,7 +705,7 @@ impl CommonSave {
         if let Some(l) = &self.lua {
             w.bytes_vec(&l.raw);
         }
-        w.f32(self.movie_volume);
+        w.f32(self.master_volume);
         w.f32(self.bgm_volume);
         w.f32(self.bgm_attenuated_volume);
         w.f32(self.se_volume);

@@ -85,7 +85,7 @@ Volumes are floats from 0 to 1. The config file `bsxx.cfg` has a `default volume
 | voice (kind 4) | message voices | `voice` times the speaker's own volume |
 | bgv (kind 5) | 0x30 | `bgv` times the speaker's own volume |
 
-There is a global master multiplier that starts at 1.0 and multiplies every track when a volume is applied. What sets it later is not known. Each voice also carries a per-speaker volume from the config screen's `voiceNN` entries. (Read)
+There is a global master multiplier that starts at 1.0 and multiplies every track when a volume is applied. The config screen's master slider sets it, and `common.dat` keeps it (item 26, see [saves.md](saves.md)). Each voice also carries a per-speaker volume from the config screen's `voiceNN` entries. (Read)
 
 The engine turns a track's gain (master times factor) into DirectSound attenuation in hundredths of a decibel: 0 gives -10000 (silence), anything else `2000 * log10(gain)` cut toward zero and kept within -10000 and 0. So the setting is a linear amplitude and the output is quantized to whole hundredths of a dB. `bsxx-audio::volume` does the same and the mixer applies it to every track. (Read)
 
@@ -124,7 +124,6 @@ Fade steps count from the fade's own start, not from a global clock. `Sound::ren
 - The meaning of the second value in the looping-voice map, and exactly which voices duck the BGM.
 - What 0x3E does with its `NN_99999_999` names.
 - What the `bgs` index is used for, and how the BGM selector table is built.
-- What sets the master volume after start-up.
 - Whether Lua code (0x41) touches sound.
 - When finished one-shot tracks are freed.
 

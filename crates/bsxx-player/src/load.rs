@@ -137,7 +137,6 @@ pub fn open(path: &Path, user_font: Option<&Path>) -> Result<Loaded, String> {
         ..Config::default()
     };
     let mut session = Session::new(vm, Box::new(GameAssets::new(files)), config);
-    session.set_sound(bsxx_audio::Sound::new(Box::new(sounds), crate::audio::RATE));
 
     // The owner's choice, not the original's: without a saved setting the
     // master starts at 30% and every other volume at 50%.
@@ -168,6 +167,8 @@ pub fn open(path: &Path, user_font: Option<&Path>) -> Result<Loaded, String> {
         }
         Err(e) => eprintln!("bsxx-player: saves are off: {e}"),
     }
+    // After the settings, so the mixer starts at the saved volumes.
+    session.set_sound(bsxx_audio::Sound::new(Box::new(sounds), crate::audio::RATE));
 
     Ok(Loaded {
         session,
