@@ -154,3 +154,53 @@ fn achievements_go_through_common_dat() {
     t.load_common(&back).unwrap();
     assert_eq!(t.achievements(), ["ID01".to_string()]);
 }
+
+#[test]
+fn the_bgm_selector_swaps_the_name_and_restarts_the_track() {
+    use bsxx_audio::{Class, MemoryFiles, Sound};
+    const TONE: &[u8] = include_bytes!("../../../bsxx-audio/tests/data/tone-mono.ogg");
+    let mut m = assets();
+    m.files.insert(
+        "bsxx.cfg".into(),
+        format!("{CFG}bgmselect db = bgm_select\n").into_bytes(),
+    );
+    m.add_script(
+        "bgm_select",
+        "{ set: [ ;\tmode0, mode1\n [\"bgm07\", \"bgm13\"] [\"bgm08\"] [\"bgm09\", 5] ] }",
+    );
+    let mut a = Asm::new();
+    a.engine(0x2C, &[I(0), S("bgm07")]);
+    a.message("x");
+    let mut s = session(&a, m);
+    let mut f = MemoryFiles::new();
+    for n in ["bgm07", "bgm13"] {
+        f.insert(Class::Bgm, n, TONE);
+    }
+    s.set_sound(Sound::new(Box::new(f), 8000));
+    s.run_until_blocked(1000).unwrap();
+    let playing = |s: &Session| {
+        s.sound()
+            .unwrap()
+            .mixer()
+            .tracks()
+            .iter()
+            .filter(|t| !t.fading_out)
+            .map(|t| t.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(playing(&s), ["bgm07"]);
+    // The config screen stores the selector and pushes it: the same
+    // request now plays the mapped name, the requested one stays saved.
+    s.options.bgm_selector = 1;
+    let o = s.options.clone();
+    crate::screens::config::push_volumes(&o, s.sound_mut().unwrap());
+    assert_eq!(playing(&s), ["bgm13"]);
+    assert_eq!(s.sound().unwrap().bgm_name(), Some("bgm07"));
+    // A name without a usable entry plays unchanged.
+    s.sound_mut().unwrap().bgm_play(0, "bgm08");
+    assert_eq!(s.sound().unwrap().bgm_name(), Some("bgm08"));
+    s.options.bgm_selector = 0;
+    let o = s.options.clone();
+    crate::screens::config::push_volumes(&o, s.sound_mut().unwrap());
+    assert_eq!(playing(&s), ["bgm13"]);
+}

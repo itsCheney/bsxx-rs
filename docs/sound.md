@@ -29,7 +29,9 @@ Arguments are stack slots as in [vm.md](vm.md). Strings are string-table indices
 
 **0x2C.** `fade` is in tenths of a second; 0 and 1 mean no fade (the engine compares the seconds against 0.1 strictly). A leading `*` in the name is dropped and means play once; otherwise the BGM loops forever. The script uses `*eyecatch` with fade 0 and bgm02 to bgm12 with fade 5. The string index is stored as the current BGM before anything else, even if the file is missing. If the same BGM is already playing, nothing happens. If the name is not indexed, a log line is written and the old BGM goes on. Otherwise the old track fades out while the new one fades in over the same time (a crossfade; the BGM manager alternates between two tracks), or with no fade the old one stops and the new one starts at full volume. (Read, Scripts)
 
-A user-set BGM selector can replace the name before the lookup, if its flag is on. How its table is built is not known; `bsxx-audio` does not model it. (Read)
+**BGM selector.** The config screen's selector (0 normal, 1 alternative; saved in `common.dat`) is read by the 0x2C wrapper. With it nonzero, the requested name (after the `*`) is looked up in a name-to-name map, case sensitive; a hit plays the mapped name, a miss plays the name unchanged. The log line is `BGMSelector : old -> new`. The map comes from the db named by `[main window] bgmselect db` in the cfg (Read). In 屈辱3 it is a brace file whose `set` list holds `["bgm07", "bgm13"]` pairs: first name is the normal one, second the alternative (Files). A short or non-text pair is skipped with a log line. (Read)
+
+The script state keeps the requested name, so the slot save stores the unmapped index, and a load plays it through the selector again. The title screen's `bgm name` and the BGM room's tracks go straight to the player and skip the map. When the config screen (or its reset button) stores a new selector value, the engine replays the current BGM by its requested name through the wrapper with no fade, so the change is heard at once; the same name already playing does nothing. (Read) `bsxx-audio` models it (`set_bgm_map`, `set_bgm_selector`, `bgm_play_direct`); the session loads the map when sound is attached.
 
 **0x2D.** Clears the current BGM and fades the track out; with a fade of 0.1 s or less it stops at once. The script always passes 5. (Read, Scripts)
 
@@ -123,7 +125,7 @@ Fade steps count from the fade's own start, not from a global clock. `Sound::ren
 
 - The meaning of the second value in the looping-voice map, and exactly which voices duck the BGM.
 - What 0x3E does with its `NN_99999_999` names.
-- What the `bgs` index is used for, and how the BGM selector table is built.
+- What the `bgs` index is used for.
 - Whether Lua code (0x41) touches sound.
 - When finished one-shot tracks are freed.
 

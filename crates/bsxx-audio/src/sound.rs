@@ -6,6 +6,8 @@
 //! Every method adds one short line to a log (`take_log` drains it), so a
 //! trace can show what the sound side did.
 
+use std::collections::HashMap;
+
 use crate::files::{Class, SoundFiles};
 use crate::mixer::{Group, Mixer, TrackInfo};
 use crate::volume::Volumes;
@@ -31,6 +33,9 @@ pub struct Sound {
     bgm: [Option<u64>; 2],
     bgm_active: usize,
     bgm_name: Option<String>,
+    /// The BGM selector's name table (mode 0 name to mode 1 name).
+    bgm_map: HashMap<String, String>,
+    bgm_alt: bool,
     loop_se: Vec<String>,
     loop_voices: Vec<(String, i32)>,
     log: Vec<String>,
@@ -46,6 +51,8 @@ impl Sound {
             bgm: [None, None],
             bgm_active: 0,
             bgm_name: None,
+            bgm_map: HashMap::new(),
+            bgm_alt: false,
             loop_se: Vec::new(),
             loop_voices: Vec::new(),
             log: Vec::new(),
@@ -128,10 +135,59 @@ impl Sound {
     /// fade, the old track fades out while the new one fades in; without,
     /// the old one stops at once.
     ///
-    /// The BGM selector (a configurable name replacement) is not read yet
-    /// and is not modelled.
+    /// With the BGM selector on, the name (after a leading `*`) is looked up
+    /// in the selector table first and the mapped name plays instead; a
+    /// name without an entry plays unchanged. The requested name is what
+    /// is remembered. (Read)
     pub fn bgm_play(&mut self, fade: i32, name: &str) {
         self.bgm_name = Some(name.to_string());
+        let mapped = self.selected(name);
+        self.play_bgm_file(fade, &mapped);
+    }
+
+    /// Plays a BGM by its real name, past the selector: the title screen's
+    /// and the BGM room's own plays do not go through it. (Read)
+    pub fn bgm_play_direct(&mut self, fade: i32, name: &str) {
+        self.bgm_name = Some(name.to_string());
+        self.play_bgm_file(fade, name);
+    }
+
+    /// The name the selector plays for a requested one (with its `*`).
+    fn selected(&mut self, name: &str) -> String {
+        if !self.bgm_alt {
+            return name.to_string();
+        }
+        let (star, bare) = match name.strip_prefix('*') {
+            Some(rest) => ("*", rest),
+            None => ("", name),
+        };
+        match self.bgm_map.get(bare).cloned() {
+            Some(to) => {
+                self.note(format!("BGMSelector : {bare} -> {to}"));
+                format!("{star}{to}")
+            }
+            None => name.to_string(),
+        }
+    }
+
+    /// Replaces the selector table.
+    pub fn set_bgm_map(&mut self, map: HashMap<String, String>) {
+        self.bgm_map = map;
+    }
+
+    /// Turns the selector on or off. A change plays the current BGM again
+    /// at once, by its requested name through the selector. (Read)
+    pub fn set_bgm_selector(&mut self, on: bool) {
+        if self.bgm_alt == on {
+            return;
+        }
+        self.bgm_alt = on;
+        if let Some(n) = self.bgm_name.clone() {
+            self.bgm_play(0, &n);
+        }
+    }
+
+    fn play_bgm_file(&mut self, fade: i32, name: &str) {
         self.note(format!("bgm_play {name} fade {fade}"));
         let (file, loops) = match name.strip_prefix('*') {
             Some(rest) => (rest, 0),

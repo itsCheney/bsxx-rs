@@ -571,7 +571,7 @@ impl ClassicConfig {
         if let Some(m) = mark {
             button::play(ctx, SysSound::Done);
             m.click(ctx.options, actor);
-            if m == Mark::VoicePlay {
+            if matches!(m, Mark::VoicePlay | Mark::Bgm(_)) {
                 if let Some(s) = ctx.sound.as_mut() {
                     push_volumes(ctx.options, s);
                 }

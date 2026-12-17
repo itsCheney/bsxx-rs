@@ -636,6 +636,7 @@ impl Session {
         // The clock of the sound side starts at the session's own.
         self.sound_catch_up(&mut side);
         crate::screens::config::push_volumes(&self.options, &mut side.sound);
+        side.sound.set_bgm_map(self.bgm_select_map());
         self.sound = Some(side);
     }
 

@@ -83,7 +83,7 @@ impl TitleScreen {
         }
         let bgm = sec.get("bgm name").map(str::to_string);
         if let (Some(name), Some(sound)) = (bgm, ctx.sound.as_mut()) {
-            sound.bgm_play(BGM_FADE, &name);
+            sound.bgm_play_direct(BGM_FADE, &name);
         }
         Some(TitleScreen {
             base,

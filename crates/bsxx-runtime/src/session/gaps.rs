@@ -451,6 +451,44 @@ impl Session {
         bsxx_format::layout::parse(&bool_words_to_numbers(&data)).ok()
     }
 
+    /// The BGM selector table: mode 0 name to mode 1 name, from the db
+    /// named by `[main window] bgmselect db` (Read). It is a brace file
+    /// with a `set` list of two-name pairs; a pair that is short or not
+    /// text is skipped. Empty without the key or the file.
+    pub(crate) fn bgm_select_map(&mut self) -> std::collections::HashMap<String, String> {
+        let mut map = std::collections::HashMap::new();
+        let Some(key) = self
+            .game_cfg()
+            .and_then(|c| c.get("main window", "bgmselect db"))
+            .map(|k| k.trim().to_string())
+        else {
+            return map;
+        };
+        let Some(data) = self
+            .assets
+            .script(&key)
+            .or_else(|| self.assets.script(&format!("{key}.db")))
+        else {
+            return map;
+        };
+        let Ok(root) = bsxx_format::layout::parse(&data) else {
+            return map;
+        };
+        if let Some(bsxx_format::layout::Value::List(pairs)) = root.get("set") {
+            for p in pairs {
+                if let bsxx_format::layout::Value::List(p) = p {
+                    if let (Some(a), Some(b)) = (
+                        p.first().and_then(|v| v.as_str()),
+                        p.get(1).and_then(|v| v.as_str()),
+                    ) {
+                        map.entry(a.to_string()).or_insert_with(|| b.to_string());
+                    }
+                }
+            }
+        }
+        map
+    }
+
     /// The name of an achievement entry, `None` when there is no such
     /// entry. A game without the database has no entries.
     fn achievement_name(&mut self, id: &str) -> Option<String> {

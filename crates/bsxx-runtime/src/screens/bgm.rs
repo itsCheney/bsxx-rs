@@ -80,7 +80,7 @@ impl BgmRoom {
         };
         ctx.options.museum.playing = true;
         if let Some(s) = ctx.sound.as_mut() {
-            s.bgm_play(fade, &self.tracks[n].1);
+            s.bgm_play_direct(fade, &self.tracks[n].1);
         }
     }
 

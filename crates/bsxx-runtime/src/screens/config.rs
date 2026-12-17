@@ -182,6 +182,8 @@ pub fn push_volumes(o: &Options, sound: &mut bsxx_audio::Sound) {
     if &v != sound.volumes() {
         sound.set_volumes(v);
     }
+    // A change of the BGM selector plays the current BGM again.
+    sound.set_bgm_selector(o.bgm_selector != 0);
 }
 
 /// A slider's value: the cursor `x` in a region from `left` of width `w`
@@ -821,7 +823,12 @@ impl ConfigScreen {
             ))),
             Kind::Common(n) => ctx.report(format!("config: button {n}")),
             Kind::Switch(s, on) => s.press(ctx.options, on),
-            Kind::Pick(Pick::BgmSelector, n) => ctx.options.bgm_selector = n,
+            Kind::Pick(Pick::BgmSelector, n) => {
+                ctx.options.bgm_selector = n;
+                if let Some(s) = ctx.sound.as_mut() {
+                    push_volumes(ctx.options, s);
+                }
+            }
             Kind::Pick(Pick::VoiceMode, n) => ctx.options.voice_mode = n,
             Kind::Min(p) => self.apply(ctx, p, 0.0),
             Kind::Max(p) => self.apply(ctx, p, 1.0),

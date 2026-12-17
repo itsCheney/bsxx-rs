@@ -289,3 +289,4 @@ How these fit together is in [../sound.md](../sound.md).
 | Config reset button (control 124, case 0x7C): defaults, BGM controller, voice manager re-apply; no per-actor value is set | 0x4129F0 (calls 0x44E2F0, 0x45ABB0, 0x468790) |
 | Mouse chords: the third `bsxx.ini` byte (+0x76, default 1) gates left-with-right (skip) and left-with-middle (hide) in the left-down case | 0x447860 (case 0x201), reader 0x43C510 |
 | Choice and map phase: skip and auto saved, cleared, restored (`cease skip` drops skip from the saved copy) | 0x412DD0 |
+| BGM selector: map load from `bgmselect db` (list items of two names, key first), play wrapper that maps the name when the option field is nonzero (the 0x2C and load paths call it; title and BGM room do not), replay of the stored BGM after the selector changes (config pick, load, reset 0x7C) | 0x45A710; 0x45AA50; 0x45ABB0 (map singleton 0x45AC20) |
