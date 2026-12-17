@@ -216,14 +216,14 @@ dependencies = [
 
 [[package]]
 name = "bsxx-android"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bsxx-player",
 ]
 
 [[package]]
 name = "bsxx-audio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bsxx-format",
  "lewton",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "bsxx-format"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "md-5",
@@ -239,14 +239,14 @@ dependencies = [
 
 [[package]]
 name = "bsxx-movie"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "bsxx-player"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "bsxx-audio",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "bsxx-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "bsxx-audio",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "bsxx-tool"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bsxx-audio",
  "bsxx-format",
@@ -291,14 +291,14 @@ dependencies = [
 
 [[package]]
 name = "bsxx-trace"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "bsxx-vm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bsxx-format",
 ]
