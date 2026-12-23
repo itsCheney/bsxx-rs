@@ -13,7 +13,7 @@ The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composi
 
 ## Getting started
 
-Rust 1.85 or newer.
+Rust 1.88 or newer.
 
 ```sh
 cargo build --release
