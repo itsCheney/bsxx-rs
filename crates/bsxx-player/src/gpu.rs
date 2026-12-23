@@ -52,12 +52,13 @@ impl Gpu {
     /// is no adapter or the surface cannot be made.
     pub fn new(window: Arc<Window>, game: (u32, u32)) -> Result<Gpu, String> {
         let size = window.inner_size();
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window).map_err(|e| e.to_string())?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             force_fallback_adapter: false,
             compatible_surface: Some(&surface),
+            ..Default::default()
         }))
         .map_err(|e| e.to_string())?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -81,6 +82,7 @@ impl Gpu {
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
+            color_space: Default::default(),
             width: size.width.max(1),
             height: size.height.max(1),
             // FIFO is the v-synced mode every surface has.
@@ -122,8 +124,8 @@ impl Gpu {
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
-            bind_group_layouts: &[&layout],
-            push_constant_ranges: &[],
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
@@ -143,7 +145,7 @@ impl Gpu {
                 compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
-            multiview: None,
+            multiview_mask: None,
             cache: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -184,13 +186,14 @@ impl Gpu {
             self.canvas = Canvas::new(&self.device, &self.layout, &self.sampler, size);
         }
         let frame = match self.surface.get_current_texture() {
-            Ok(f) => f,
-            Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(&self.device, &self.config);
                 return;
             }
-            // Timeout, out of memory: try again at the next frame.
-            Err(_) => return,
+            // Timeout, hidden window: try again at the next frame.
+            _ => return,
         };
         self.queue.write_texture(
             self.canvas.texture.as_image_copy(),
@@ -227,6 +230,7 @@ impl Gpu {
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
+                multiview_mask: None,
             });
             if let Some((x, y, w, h)) = Letterbox::fit(win, size).viewport(win) {
                 pass.set_viewport(x, y, w, h, 0.0, 1.0);
@@ -236,7 +240,7 @@ impl Gpu {
             }
         }
         self.queue.submit(Some(enc.finish()));
-        frame.present();
+        self.queue.present(frame);
     }
 }
 

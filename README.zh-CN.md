@@ -13,7 +13,7 @@
 
 ## 开始使用
 
-需要 Rust 1.85 或更新版本。
+需要 Rust 1.88 或更新版本。
 
 ```sh
 cargo build --release
