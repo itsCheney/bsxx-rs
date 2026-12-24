@@ -30,6 +30,10 @@ pub const MODE_BGV: usize = 1;
 pub const MODE_CG: usize = 2;
 pub const MODE_SCENE: usize = 3;
 pub const MODE_BU: usize = 4;
+
+/// The mode of each button: the 2012 engine has no bgv mode (Read).
+const KINDS: [usize; MODES] = [MODE_BGM, MODE_BGV, MODE_CG, MODE_SCENE, MODE_BU];
+const KINDS_2012: [usize; 4] = [MODE_BGM, MODE_CG, MODE_SCENE, MODE_BU];
 /// Hit ids of the original's tables: mode buttons from here, and the way
 /// back to the title.
 pub const HIT_MODE0: u8 = 0x6b;
@@ -171,6 +175,9 @@ pub struct Museum {
     buttons: Vec<Option<ModeButton>>,
     back: Option<Placed<Strip>>,
     state: u32,
+    /// The mode of each button.
+    kinds: &'static [usize],
+    /// The button chosen.
     mode: usize,
     looks: Vec<Option<ModeLook>>,
     gallery: Option<Gallery>,
@@ -198,7 +205,11 @@ impl Museum {
             .get("mode state")
             .map(|n| global_value(ctx.vm.script(), &ctx.vm.globals, n))
             .unwrap_or(0) as u32;
-        let buttons = (0..MODES)
+        let kinds: &[usize] = match ctx.vm.script().version.0 {
+            2 => &KINDS_2012,
+            _ => &KINDS,
+        };
+        let buttons = (0..kinds.len())
             .map(|k| {
                 let p = strip_entry(ctx, sec, &format!("mode{k}"))?;
                 let bit = sec.int(&format!("mode{k} state")).unwrap_or(0) as u32;
@@ -216,6 +227,7 @@ impl Museum {
             buttons,
             back,
             state,
+            kinds,
             mode: 0,
             looks: (0..MODES).map(|_| None).collect(),
             gallery: None,
@@ -226,14 +238,14 @@ impl Museum {
             pointer: (0, 0),
             opened_ms: ctx.now_ms,
         };
-        let last = ctx.options.museum.mode.min(MODES - 1);
+        let last = ctx.options.museum.mode.min(kinds.len() - 1);
         let first = if m.unlocked(last) { last } else { 0 };
         m.enter_mode(ctx, first);
         Some(m)
     }
 
     pub fn mode(&self) -> usize {
-        self.mode
+        self.kinds[self.mode]
     }
 
     fn unlocked(&self, k: usize) -> bool {
@@ -264,12 +276,12 @@ impl Museum {
             let (w, h) = ctx.size;
             let base = ctx
                 .cfg
-                .and_then(|c| c.section(MODE_SECTIONS[k]))
+                .and_then(|c| c.section(MODE_SECTIONS[self.kinds[k]]))
                 .and_then(|s| s.get("base"))
                 .and_then(|n| load_picture(ctx.assets, n, w, h));
             self.looks[k] = Some(ModeLook { base });
         }
-        match k {
+        match self.mode() {
             MODE_CG => {
                 if self.gallery.is_none() {
                     self.gallery = Gallery::open(ctx);
@@ -302,7 +314,7 @@ impl Museum {
                 return Some(Hit::Back);
             }
         }
-        if self.mode == MODE_CG {
+        if self.mode() == MODE_CG {
             return self.gallery.as_ref()?.hit(x, y).map(Hit::Gallery);
         }
         self.room.as_ref()?.hit(x, y).map(Hit::Room)
@@ -382,7 +394,7 @@ impl Museum {
             Some(Hit::Room(id)) => Some(id),
             _ => None,
         };
-        if self.mode == MODE_CG {
+        if self.mode() == MODE_CG {
             if let Some(g) = &self.gallery {
                 g.draw(
                     canvas,
@@ -394,7 +406,7 @@ impl Museum {
             }
         } else if let (false, Some(Some(look))) = (
             // The scene page draws its base itself, frame by frame.
-            self.mode == MODE_SCENE && self.room.is_some(),
+            self.mode() == MODE_SCENE && self.room.is_some(),
             self.looks.get(self.mode),
         ) {
             if let Some(b) = &look.base {
@@ -591,6 +603,22 @@ mod tests {
         assert_eq!(m.mode(), MODE_CG);
         assert_eq!(m.button_frame(2, false), SELECTED);
         assert!(ctx.take_request().is_none());
+    }
+
+    #[test]
+    fn the_2012_engine_has_no_bgv_mode() {
+        let mut r = rig(-1);
+        let mut script = r.vm.script().clone();
+        script.version = (2, 0);
+        let globals = r.vm.globals.clone();
+        r.vm = bsxx_vm::Vm::new(script).unwrap();
+        r.vm.globals = globals;
+        let mut ctx = r.ctx();
+        let mut m = Museum::open(&mut ctx).unwrap();
+        click(&mut m, &mut ctx, 12, 2);
+        assert_eq!(m.mode(), MODE_CG);
+        click(&mut m, &mut ctx, 22, 2);
+        assert_eq!(m.mode(), MODE_SCENE);
     }
 
     #[test]

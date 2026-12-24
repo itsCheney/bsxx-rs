@@ -103,6 +103,8 @@ pub struct BuRoom {
     store_ui: StoreUi,
     /// Size of a slot thumbnail.
     thumb: (u32, u32),
+    /// Size of a thumbnail of the background select.
+    museum_thumb: (u32, u32),
     slots: Vec<Option<Slot>>,
     /// Slots set for the image output, in order.
     output: Vec<usize>,
@@ -219,6 +221,7 @@ impl BuRoom {
             tint: (0, 0),
             store_ui,
             thumb: super::saveload::thumbnail_size(ctx.cfg, (w, h)),
+            museum_thumb: super::cg::thumb_size(ctx),
             slots: Vec::new(),
             output: Vec::new(),
             popup: None,
@@ -287,7 +290,7 @@ impl BuRoom {
         for s in self.page_sources(self.page) {
             if let Some(c) = self.compose(ctx, &s) {
                 self.entries
-                    .push((scale_box(&c, super::cg::THUMB.0, super::cg::THUMB.1), s));
+                    .push((scale_box(&c, self.museum_thumb.0, self.museum_thumb.1), s));
             }
         }
     }
@@ -673,7 +676,7 @@ impl Room for BuRoom {
                     .iter()
                     .take(self.entries.len())
                     .position(|&(px, py)| {
-                        inside(x, y, px, py, super::cg::THUMB.0, super::cg::THUMB.1)
+                        inside(x, y, px, py, self.museum_thumb.0, self.museum_thumb.1)
                     })
                     .map(|i| ID_THUMB0 + i as u32)
             }
@@ -802,7 +805,7 @@ impl Room for BuRoom {
                     if hover != Some(ID_THUMB0 + i as u32) {
                         fill(
                             canvas,
-                            (x, y, super::cg::THUMB.0 as i32, super::cg::THUMB.1 as i32),
+                            (x, y, self.museum_thumb.0 as i32, self.museum_thumb.1 as i32),
                             [0, 0, 0, 128],
                         );
                     }

@@ -23,6 +23,8 @@
 //! Some games ship a composition that is only the 0x20-byte header (with
 //! a frame count of 1); it is read as having no frames. A frame may itself
 //! be a composition; its frames then count as frames of the outer one.
+//!
+//! The engine also reads plain Windows bitmaps (TJSLG has one).
 
 use crate::bytes::{i16_at, i32_at, slice, u16_at, u32_at, u8_at};
 use crate::{Error, Result};
@@ -132,6 +134,72 @@ pub fn is_bsg(data: &[u8]) -> bool {
     data.starts_with(GRAPHICS) || data.starts_with(COMPOSITION)
 }
 
+/// Whether `data` is a picture the engine reads: a graphics file, a
+/// composition or a Windows bitmap.
+pub fn is_picture(data: &[u8]) -> bool {
+    is_bsg(data) || data.starts_with(b"BM")
+}
+
+/// Decodes a Windows bitmap of 8, 24 or 32 bits a pixel. The engine looks at
+/// nothing else of its header (Read: no compression and no top-down rows).
+/// The indices are those of an 8-bit one, rows top-down.
+fn decode_bitmap(data: &[u8]) -> Result<(Image, Option<Vec<u8>>)> {
+    let u32_of = |at| {
+        Ok::<_, Error>(u32::from_le_bytes(
+            slice(data, at, 4, "bitmap header")?.try_into().unwrap(),
+        ))
+    };
+    let (at, w, h) = (u32_of(10)? as usize, u32_of(0x12)?, u32_of(0x16)?);
+    let bits = u16_at(data, 0x1c, "bitmap depth")?;
+    let bytes = match bits {
+        8 | 24 | 32 => bits as usize / 8,
+        _ => {
+            return Err(Error::Unsupported {
+                what: "bitmap depth",
+                value: bits as u32,
+            })
+        }
+    };
+    if w > u16::MAX as u32 || h > u16::MAX as u32 {
+        return Err(Error::Invalid(format!("bitmap of {w}x{h}")));
+    }
+    let (wide, high) = (w as usize, h as usize);
+    let pitch = (wide * bytes + 3) & !3;
+    let pixels = slice(data, at, pitch * high, "bitmap pixels")?;
+    let palette = match bytes {
+        1 => slice(data, 0x36, 0x400, "bitmap palette")?,
+        _ => &[],
+    };
+    let mut rgba = Vec::with_capacity(wide * high * 4);
+    let mut indices = Vec::new();
+    for y in (0..high).rev() {
+        let row = &pixels[y * pitch..][..wide * bytes];
+        for px in row.chunks_exact(bytes) {
+            match *px {
+                [i] => {
+                    let c = &palette[i as usize * 4..][..4];
+                    rgba.extend([c[2], c[1], c[0], 255]);
+                    indices.push(i);
+                }
+                [b, g, r] => rgba.extend([r, g, b, 255]),
+                // Read: the alpha is stored the other way round.
+                _ => rgba.extend([px[2], px[1], px[0], !px[3]]),
+            }
+        }
+    }
+    let image = Image {
+        width: w,
+        height: h,
+        offset_x: 0,
+        offset_y: 0,
+        rgba,
+        // Read: below 32 bits it is copied, else blended by its alpha.
+        blend_mode: if bytes == 4 { 2 } else { 0 },
+        opacity: 255,
+    };
+    Ok((image, (bytes == 1).then_some(indices)))
+}
+
 /// Where the first graphics header is: past the header of a composition,
 /// and of any composition nested as its first frame.
 fn first_frame(data: &[u8]) -> usize {
@@ -193,10 +261,18 @@ pub struct Frames {
     pub images: Vec<Image>,
 }
 
-/// Decodes every frame of a graphics file or composition. The canvas size of
+/// Decodes every frame of a graphics file or composition, or a bitmap. The canvas size of
 /// a composition is the size in its own header; a plain file is its own
 /// canvas.
 pub fn decode_all(data: &[u8]) -> Result<Frames> {
+    if data.starts_with(b"BM") {
+        let (image, _) = decode_bitmap(data)?;
+        return Ok(Frames {
+            width: image.width,
+            height: image.height,
+            images: vec![image],
+        });
+    }
     let mut images = Vec::new();
     for at in frames(data)? {
         images.push(decode_at(data, at)?);
@@ -220,6 +296,10 @@ pub fn decode_all(data: &[u8]) -> Result<Frames> {
 /// composition), rows top-down, with its size. `None` when the picture is
 /// not indexed.
 pub fn decode_indices(data: &[u8]) -> Result<Option<(u32, u32, Vec<u8>)>> {
+    if data.starts_with(b"BM") {
+        let (image, indices) = decode_bitmap(data)?;
+        return Ok(indices.map(|i| (image.width, image.height, i)));
+    }
     let base = first_frame(data);
     let h = Header::parse_at(data, base)?;
     if h.color != ColorMode::Indexed {
@@ -440,6 +520,39 @@ mod tests {
         out[0x36..0x3A].copy_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(data);
         out
+    }
+
+    #[test]
+    fn windows_bitmaps() {
+        let bitmap = |bits: u16, body: &[u8]| {
+            let mut d = vec![0u8; 0x36];
+            d[..2].copy_from_slice(b"BM");
+            d[10] = 0x36;
+            d[0x12] = 1;
+            d[0x16] = 2;
+            d[0x1c..0x1e].copy_from_slice(&bits.to_le_bytes());
+            d.extend_from_slice(body);
+            d
+        };
+        // Rows go bottom-up and are padded to four bytes.
+        let d = bitmap(24, &[1, 2, 3, 0, 4, 5, 6, 0]);
+        assert!(is_picture(&d) && !is_bsg(&d));
+        let f = decode_all(&d).unwrap();
+        assert_eq!((f.width, f.height), (1, 2));
+        assert_eq!(f.images[0].rgba, [6, 5, 4, 255, 3, 2, 1, 255]);
+        assert_eq!(f.images[0].blend_mode, 0);
+        assert_eq!(decode_indices(&d).unwrap(), None);
+        let f = decode_all(&bitmap(32, &[1, 2, 3, 0, 4, 5, 6, 255])).unwrap();
+        assert_eq!(f.images[0].rgba, [6, 5, 4, 0, 3, 2, 1, 255]);
+        let mut body = vec![0u8; 0x400];
+        body[4..7].copy_from_slice(&[7, 8, 9]);
+        body.extend([1, 0, 0, 0, 0, 0, 0, 0]);
+        let mut d = bitmap(8, &body);
+        d[10..12].copy_from_slice(&0x436u16.to_le_bytes());
+        assert_eq!(decode_all(&d).unwrap().images[0].rgba[4..], [9, 8, 7, 255]);
+        assert_eq!(decode_indices(&d).unwrap(), Some((1, 2, vec![0, 1])));
+        assert!(decode_all(&bitmap(24, &[1, 2])).is_err());
+        assert!(decode_all(&bitmap(4, &[0; 8])).is_err());
     }
 
     #[test]

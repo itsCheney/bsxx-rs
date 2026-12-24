@@ -10,6 +10,9 @@
 //! | per variant | u8 flag, u8 n and n u16 picture indices, u8 m and m groups of (u8 k, k u16 indices) |
 //! | names | u16 count, then that many zero-terminated UTF-16LE names |
 //!
+//! The file of the 2012 engine has no mode and no reserved u16, and its
+//! picture indices are u32.
+//!
 //! A variant is one finished picture of a CG: the pictures it lists are
 //! drawn on top of each other in order. The indices point into the name
 //! list. The seen flags of `common.dat` have one byte per name; a variant is
@@ -47,14 +50,9 @@ pub struct CgDat {
 impl CgDat {
     /// Parses the file; all of it must be used.
     pub fn parse(data: &[u8]) -> Result<CgDat> {
-        let mode = u32_at(data, 0, "cg.dat mode")?;
-        if mode != 0 {
-            return Err(Error::Unsupported {
-                what: "cg.dat mode",
-                value: mode,
-            });
-        }
-        let mut at = 4;
+        // A file of 2012 starts with its page count.
+        let old = u32_at(data, 0, "cg.dat mode")? != 0;
+        let mut at = if old { 0 } else { 4 };
         let page_count = u8_at(data, at, "cg.dat page count")? as usize;
         at += 1;
         let list = |at: &mut usize| -> Result<Vec<u16>> {
@@ -62,8 +60,16 @@ impl CgDat {
             *at += 1;
             let mut v = Vec::with_capacity(n);
             for _ in 0..n {
-                v.push(u16_at(data, *at, "cg.dat index")?);
-                *at += 2;
+                if old {
+                    let i = u32_at(data, *at, "cg.dat index")?;
+                    v.push(u16::try_from(i).map_err(|_| {
+                        Error::Invalid(format!("cg.dat: picture index {i} is too large"))
+                    })?);
+                    *at += 4;
+                } else {
+                    v.push(u16_at(data, *at, "cg.dat index")?);
+                    *at += 2;
+                }
             }
             Ok(v)
         };
@@ -73,9 +79,11 @@ impl CgDat {
             at += 1;
             let mut cgs = Vec::with_capacity(n);
             for _ in 0..n {
-                // Reserved u16.
-                u16_at(data, at, "cg.dat CG")?;
-                at += 2;
+                if !old {
+                    // Reserved u16.
+                    u16_at(data, at, "cg.dat CG")?;
+                    at += 2;
+                }
                 let nv = u8_at(data, at, "cg.dat variant count")? as usize;
                 at += 1;
                 let mut variants = Vec::with_capacity(nv);
@@ -219,6 +227,26 @@ mod tests {
             d.extend([0, 0]);
         }
         d
+    }
+
+    #[test]
+    fn parses_the_form_of_2012() {
+        // One page, one CG, two variants of two pictures.
+        let mut d = vec![1, 1, 2];
+        for v in [[0u32, 1], [0, 2]] {
+            d.extend([0, 2]);
+            v.iter().for_each(|i| d.extend(i.to_le_bytes()));
+            d.push(0);
+        }
+        d.extend([3, 0]);
+        for n in ["a", "b", "c"] {
+            d.extend([n.as_bytes()[0], 0, 0, 0]);
+        }
+        let cg = CgDat::parse(&d).unwrap();
+        assert_eq!(cg.pages[0][0].variants[1].images, vec![0, 2]);
+        assert_eq!(cg.names, ["a", "b", "c"]);
+        d.push(0);
+        assert!(CgDat::parse(&d).is_err());
     }
 
     #[test]

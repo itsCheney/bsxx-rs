@@ -21,6 +21,7 @@ pub mod draw;
 pub mod dress;
 pub mod freesight;
 pub mod museum;
+mod rootselect;
 pub mod saveload;
 pub mod scene;
 pub mod stage;

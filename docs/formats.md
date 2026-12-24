@@ -31,7 +31,7 @@ The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at
 | Composition as a frame of a composition: a child at the origin, its frames drawn in place | Exe (2023) and game (三射面談) |
 | Composition header fields 0x12 to 0x1F | Not known |
 
-Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed pictures pack each channel on its own: run-length (signed count bytes), or LZ with a control byte followed by a delta pass. The x and y offsets place the picture on its canvas.
+Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed pictures pack each channel on its own: run-length (signed count bytes), or LZ with a control byte followed by a delta pass. The x and y offsets place the picture on its canvas. The engine also reads plain Windows bitmaps of 8, 24 or 32 bits a pixel (Read in the 2012 program; TJSLG has one).
 
 ## BSXScript 2.0 and 3.x (`script.rs`)
 

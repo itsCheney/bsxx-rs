@@ -20,10 +20,28 @@ use std::rc::Rc;
 /// Slots of a page and the grid they sit in (the keys `thumb0 pos` to
 /// `thumb35 pos` of the game).
 pub const SLOTS: usize = 36;
-/// Size of a thumbnail picture; the cell around it is 130 x 98 (Read).
-pub const THUMB: (u32, u32) = (128, 96);
-/// The pages of the gallery tabs.
-pub const PAGE_ICONS: usize = 6;
+/// Size of a thumbnail when the cfg gives no `thumbnail ratio`: that of a
+/// screen of 1024 x 768 at the usual .125.
+const THUMB: (u32, u32) = (128, 96);
+
+/// Size of a museum thumbnail: that of the save thumbnails, in the 2012
+/// engine a fixed part of the screen (Read).
+pub fn thumb_size(ctx: &ScreenCtx) -> (u32, u32) {
+    let (cfg, size) = (ctx.cfg, ctx.size);
+    if ctx.vm.script().version.0 == 2 {
+        return (size.0 * 15 / 100, size.1 * 15 / 100);
+    }
+    match cfg
+        .and_then(|c| c.section("main window"))
+        .and_then(|s| s.float("thumbnail ratio"))
+    {
+        Some(_) => super::saveload::thumbnail_size(cfg, size),
+        None => THUMB,
+    }
+}
+/// The most page tabs a cfg can have (`page icon%d`): the hit tables have
+/// room for them between their ids 0x40 and 0x60.
+pub const PAGE_ICONS: usize = 0x20;
 
 /// A picture with a place.
 pub struct Placed<T> {
@@ -34,15 +52,18 @@ pub struct Placed<T> {
 
 /// Draws the `base` picture of a museum page. Read: a base with at least as
 /// many parts as the page has slots is a set of slot frames, and only the
-/// frames of the slots that have an entry (locked or not) are shown. Any
-/// other base is drawn whole.
+/// frames of the slots that have an entry (locked or not) are shown, with
+/// the parts after the frames (TJSLG has the page's panel there). Any other
+/// base is drawn whole.
 pub fn draw_base(canvas: &mut Canvas, base: &Picture, slots: usize, entries: usize) {
     if base.parts.len() < slots {
         blit(canvas, base, 0, 0, 255);
         return;
     }
-    for part in base.parts.iter().take(entries) {
-        blit_part(canvas, part, part.x, part.y, 255);
+    for (i, part) in base.parts.iter().enumerate() {
+        if i < entries || i >= slots {
+            blit_part(canvas, part, part.x, part.y, 255);
+        }
     }
 }
 
@@ -76,6 +97,48 @@ pub fn thumb_name(pattern: &str, page: usize, index: usize) -> String {
     out
 }
 
+/// The thumbnails of a page from the one picture that holds them all: the
+/// 2012 engine names it with the page alone and stacks the slots in it. It
+/// is looked up as a picture first, then in the cache folder (Read).
+pub fn page_strip(
+    ctx: &mut ScreenCtx,
+    pattern: &str,
+    page: usize,
+    slots: usize,
+) -> Option<Vec<Part>> {
+    if pattern.matches("%d").count() != 1 {
+        return None;
+    }
+    let name = thumb_name(pattern, page, 0);
+    let pic = ctx.assets.picture(&name).or_else(|| {
+        let bytes = ctx.assets.file(&format!("cache/{name}"))?;
+        bsxx_format::bsg::decode_all(&bytes)
+            .ok()
+            .map(Picture::from_frames)
+    })?;
+    let strip = Strip::split(&pic, slots)?;
+    (0..slots).map(|i| strip.frame(i).cloned()).collect()
+}
+
+/// Draws the numbers of a thumbnail (Read: the total comes first, its ones
+/// digit at the place and higher digits `space` further, the space being
+/// negative; then the slash, then the unlocked ones; so it reads
+/// `unlocked / total`).
+pub fn draw_count(
+    canvas: &mut Canvas,
+    (digits, nx, ny, space): &(Strip, i32, i32, i32),
+    (x, y): (i32, i32),
+    unlocked: u32,
+    total: u32,
+) {
+    let (ox, oy) = (x + nx, y + ny);
+    let width = total.to_string().len() as i32;
+    draw_number(canvas, digits, total, 1, ox, oy, *space);
+    digits.draw(canvas, ox + space * width, oy, 10, 255);
+    let ox = ox + space * (width + 1);
+    draw_number(canvas, digits, unlocked, 1, ox, oy, *space);
+}
+
 /// The gallery's state and look. The museum screen owns it and calls it.
 pub struct Gallery {
     pub dat: Rc<CgDat>,
@@ -89,6 +152,7 @@ pub struct Gallery {
     thumb_pattern: String,
     pos: Vec<(i32, i32)>,
     numbers: Option<(Strip, i32, i32, i32)>,
+    thumb: (u32, u32),
     /// The thumbnails of the page by slot.
     thumbs: Vec<Option<Part>>,
 }
@@ -153,6 +217,7 @@ impl Gallery {
             thumb_pattern: sec.get("thumbnail name").unwrap_or("").to_string(),
             pos,
             numbers,
+            thumb: thumb_size(ctx),
             thumbs: Vec::new(),
         };
         g.build_thumbs(ctx);
@@ -199,9 +264,14 @@ impl Gallery {
     /// variant get a thumbnail at all).
     fn build_thumbs(&mut self, ctx: &mut ScreenCtx) {
         self.thumbs.clear();
+        let strip = page_strip(ctx, &self.thumb_pattern, self.page, self.slots());
         for slot in 0..self.slots() {
             if !self.slot_seen(slot) {
                 self.thumbs.push(None);
+                continue;
+            }
+            if let Some(strip) = &strip {
+                self.thumbs.push(strip.get(slot).cloned());
                 continue;
             }
             let cached = (!self.thumb_pattern.is_empty())
@@ -216,7 +286,7 @@ impl Gallery {
                 let images = cg.variants.first()?.images.clone();
                 let dat = self.dat.clone();
                 let full = variant_stage(ctx, &dat, &images).compose(ctx.size, ctx.options.effects);
-                Some(scale_box(&full, THUMB.0, THUMB.1))
+                Some(scale_box(&full, self.thumb.0, self.thumb.1))
             });
             self.thumbs.push(part);
         }
@@ -231,7 +301,7 @@ impl Gallery {
         }
         for slot in 0..self.slots() {
             let (px, py) = *self.pos.get(slot)?;
-            if inside(x, y, px, py, THUMB.0, THUMB.1) {
+            if inside(x, y, px, py, self.thumb.0, self.thumb.1) {
                 return Some(GalleryHit::Thumb(slot));
             }
         }
@@ -278,30 +348,13 @@ impl Gallery {
             if hover != Some(GalleryHit::Thumb(slot)) {
                 fill(
                     canvas,
-                    (x, y, THUMB.0 as i32, THUMB.1 as i32),
+                    (x, y, self.thumb.0 as i32, self.thumb.1 as i32),
                     [0, 0, 0, 128],
                 );
             }
-            if let (Some((digits, nx, ny, space)), Some(cg)) = (&self.numbers, self.cg(slot)) {
-                // Read: the number of variants of the CG is drawn first (its
-                // ones digit at the place, higher digits `space` further, the
-                // space being negative), then the slash, then the number of
-                // unlocked variants; so it reads `unlocked / total`.
+            if let (Some(n), Some(cg)) = (&self.numbers, self.cg(slot)) {
                 let unlocked = self.dat.unlocked_variants(cg, &self.seen).len() as u32;
-                let total = cg.variants.len() as u32;
-                let (ox, oy) = (x + nx, y + ny);
-                let width = total.to_string().len() as i32;
-                draw_number(canvas, digits, total, 1, ox, oy, *space);
-                digits.draw(canvas, ox + space * width, oy, 10, 255);
-                draw_number(
-                    canvas,
-                    digits,
-                    unlocked,
-                    1,
-                    ox + space * (width + 1),
-                    oy,
-                    *space,
-                );
+                draw_count(canvas, n, (x, y), unlocked, cg.variants.len() as u32);
             }
         }
     }
@@ -898,6 +951,11 @@ mod tests {
         assert!(px(&c, 10) > 200);
         assert!(px(&c, 140) > 200);
         assert_eq!(px(&c, 270), 0);
+        // Parts after the frames always show.
+        let mut c = Canvas::new(400, 100);
+        draw_base(&mut c, &base, 2, 1);
+        assert_eq!(px(&c, 140), 0);
+        assert!(px(&c, 270) > 200);
         // A base that is one big picture is drawn whole.
         let whole = Picture::solid(400, 100, [1, 2, 3, 255]);
         let mut c = Canvas::new(400, 100);
@@ -908,6 +966,19 @@ mod tests {
     #[test]
     fn thumb_names_fill_page_then_index() {
         assert_eq!(thumb_name("cg_thumb%d_%d", 2, 17), "cg_thumb2_17");
+    }
+
+    #[test]
+    fn a_page_of_thumbnails_can_be_one_picture() {
+        use crate::screens::testkit::{msg, strip_pic, vm_after, Rig};
+        let mut r = Rig::new(vm_after(&[msg("x")], &[]), "", (300, 100));
+        r.assets.add("cg_thumb3", strip_pic(10, 5, 4));
+        let mut ctx = r.ctx();
+        let parts = page_strip(&mut ctx, "cg_thumb%d", 3, 4).unwrap();
+        assert_eq!((parts.len(), parts[3].width, parts[3].height), (4, 10, 5));
+        assert_ne!(parts[0].rgba, parts[3].rgba);
+        assert!(page_strip(&mut ctx, "cg_thumb%d", 2, 4).is_none());
+        assert!(page_strip(&mut ctx, "cg_thumb%d_%d", 3, 4).is_none());
     }
 
     #[test]

@@ -521,7 +521,7 @@ impl Assets for GameAssets {
         let ((arc, path), _guess) = self.index.as_ref()?.find(name)?;
         let mut archive = self.game.archive(arc).ok()?;
         let data = archive.read_path(path).ok()??;
-        if !bsg::is_bsg(&data) {
+        if !bsg::is_picture(&data) {
             return None;
         }
         bsg::decode_all(&data).ok().map(Picture::from_frames)

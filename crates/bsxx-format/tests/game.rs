@@ -20,7 +20,7 @@ fn archives_and_images() {
         let mut arc = game.archive(&f.path).unwrap();
         for e in arc.entries().to_vec() {
             let data = arc.read(&e).unwrap();
-            if bsg::is_bsg(&data) {
+            if bsg::is_picture(&data) {
                 for at in bsg::frames(&data).unwrap() {
                     bsg::decode_at(&data, at)
                         .unwrap_or_else(|err| panic!("{}:{}: {err}", f.path, e.path));

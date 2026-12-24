@@ -10,15 +10,19 @@
 //! [`ScreenResult::Replay`]).
 
 use super::button::Strip;
-use super::cg::{draw_base, inside, strip_entry, Placed, PAGE_ICONS, SLOTS, THUMB};
+use super::cg::{
+    draw_base, draw_count, inside, page_strip, strip_entry, thumb_size, Placed, PAGE_ICONS, SLOTS,
+};
 use super::draw::{draw_number, fill, scale_box};
 use super::museum::Room;
+use super::rootselect::{Look, Routes, CLOSE};
 use super::stage::Stage;
 use super::{DrawCtx, ScreenCtx, ScreenResult};
 use crate::compose::{blit, blit_part, Canvas};
-use crate::picture::{load_picture, Part, Picture};
+use crate::picture::{load_picture, IndexMap, Part, Picture};
 use bsxx_format::scenedat::SceneDat;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Pages of the scene gallery (Read: twelve tabs).
@@ -46,7 +50,8 @@ fn make_thumb(ctx: &mut ScreenCtx, images: &[String]) -> Option<Part> {
         return None;
     }
     let canvas = stage.compose(ctx.size, ctx.options.effects);
-    Some(scale_box(&canvas, THUMB.0, THUMB.1))
+    let (w, h) = thumb_size(ctx);
+    Some(scale_box(&canvas, w, h))
 }
 
 /// The overlay's look.
@@ -76,6 +81,19 @@ pub struct SceneGallery {
     overlay: Option<Overlay>,
     /// Whether the overlay is open.
     open: bool,
+    /// The list that asks for a route, and how it looks.
+    routes: Option<Routes>,
+    route_look: Option<Look>,
+    size: (u32, u32),
+    thumb: (u32, u32),
+    thumb_pattern: String,
+    /// The pages whose picture of thumbnails was looked for.
+    strips: HashMap<usize, Option<Vec<Part>>>,
+    /// The counts of a scene with several routes.
+    numbers: Option<(Strip, i32, i32, i32)>,
+    /// The 2012 look of the two click modes: a mark at the place of the
+    /// chosen one, and the hit table that says where a click changes it.
+    mark: Option<(Picture, [(i32, i32); 2], Option<IndexMap>)>,
     /// Thumbnails by scene (position in the list).
     thumbs: HashMap<usize, Part>,
 }
@@ -102,17 +120,25 @@ impl SceneGallery {
             sec.get(key).and_then(|n| load_picture(ctx.assets, n, w, h))
         };
         let (under, base) = (pic(ctx, "under base"), pic(ctx, "base"));
-        let tabs = (0..PAGE_ICONS * 2)
+        let tabs = (0..PAGE_ICONS)
             .map_while(|i| strip_entry(ctx, sec, &format!("page icon{i}")))
             .collect();
-        let percent = strip_entry(ctx, sec, "percent number").map(|f| {
-            let space = sec
-                .int_list("percent number space")
-                .first()
-                .copied()
-                .flatten()
-                .unwrap_or(0) as i32;
-            (f.item, f.x, f.y, space)
+        let digits = |ctx: &mut ScreenCtx, key: &str| {
+            let f = strip_entry(ctx, sec, key)?;
+            let space = sec.int_list(&format!("{key} space"));
+            let space = space.first().copied().flatten().unwrap_or(0) as i32;
+            Some((f.item, f.x, f.y, space))
+        };
+        let percent = digits(ctx, "percent number");
+        let numbers = digits(ctx, "thumb number");
+        let mark = pic(ctx, "click mode").map(|p| {
+            let at = [0, 1].map(|i| {
+                let v = sec.int_list(&format!("click mode{i}"));
+                let n = |i: usize| v.get(i).copied().flatten().unwrap_or(0) as i32;
+                (n(0), n(1))
+            });
+            let table = sec.get("hit table").and_then(|n| ctx.assets.index_map(n));
+            (p, at, table)
         });
         let pos = (0..SLOTS)
             .map_while(|i| {
@@ -138,7 +164,15 @@ impl SceneGallery {
                 bar: strip_entry(ctx, s, "scroll bar"),
                 cell: (n(0), n(1), n(2).max(1), n(3).max(1)),
                 per_row: s.int("thumb x count").unwrap_or(7).max(1) as usize,
-                slots: s.int("slot max").unwrap_or(42).max(1) as usize,
+                slots: match s.int("slot max") {
+                    Some(n) => n.max(1) as usize,
+                    // As many as the hit table has.
+                    None => s
+                        .get("hit table")
+                        .and_then(|n| ctx.assets.index_map(n))
+                        .and_then(|m| m.idx.iter().filter(|&&i| i < 0x40).max().copied())
+                        .map_or(42, |i| i as usize + 1),
+                },
             }
         });
         let mut g = SceneGallery {
@@ -154,6 +188,14 @@ impl SceneGallery {
             list: strip_entry(ctx, sec, "playlist button"),
             overlay,
             open: false,
+            routes: None,
+            route_look: Look::load(ctx),
+            size: ctx.size,
+            thumb: thumb_size(ctx),
+            thumb_pattern: sec.get("thumbnail name").unwrap_or("").to_string(),
+            strips: HashMap::new(),
+            numbers,
+            mark,
             thumbs: HashMap::new(),
         };
         g.resolve_playlist(ctx);
@@ -187,7 +229,15 @@ impl SceneGallery {
                     .dat
                     .scenes
                     .iter()
-                    .position(|s| s.page as u32 == k[0] && s.index as u32 == k[1]);
+                    .position(|s| s.page as u32 == k[0] && s.index as u32 == k[1])
+                    // The third word counts the routes on (Read).
+                    .map(|i| {
+                        let at = i.saturating_add(k[2] as usize);
+                        match self.dat.scenes.get(at) {
+                            Some(s) if s.page as u32 == k[0] && s.index as u32 == k[1] => at,
+                            _ => i,
+                        }
+                    });
                 if let Some(i) = found {
                     mem.playlist[n].push(i);
                     mem.playlist_keys[n].push(k);
@@ -201,7 +251,8 @@ impl SceneGallery {
         self.dat.page_count().min(self.tabs.len().max(1)).min(PAGES)
     }
 
-    fn page(&self, ctx_page: usize) -> Vec<usize> {
+    /// The scenes of a page, each as the lines of its routes.
+    fn page(&self, ctx_page: usize) -> Vec<Range<usize>> {
         self.dat.page(ctx_page)
     }
 
@@ -210,14 +261,41 @@ impl SceneGallery {
         self.seen.get(scene).is_some_and(|&b| b != 0)
     }
 
-    fn ensure_thumb(&mut self, ctx: &mut ScreenCtx, scene: usize) {
-        if self.thumbs.contains_key(&scene) || !self.seen(scene) {
+    /// The first line of the scene a line belongs to: its thumbnail is that
+    /// of the scene.
+    fn first_line(&self, line: usize) -> usize {
+        let Some(s) = self.dat.scenes.get(line) else {
+            return line;
+        };
+        let same = |i: &usize| {
+            let o = &self.dat.scenes[*i];
+            (o.page, o.index) == (s.page, s.index)
+        };
+        (0..=line).rev().take_while(same).last().unwrap_or(line)
+    }
+
+    fn ensure_thumb(&mut self, ctx: &mut ScreenCtx, line: usize) {
+        let seen = self.seen(line);
+        let scene = self.first_line(line);
+        if self.thumbs.contains_key(&scene) || !seen {
             return;
         }
         let Some(s) = self.dat.scenes.get(scene) else {
             return;
         };
-        let images = s.images.clone();
+        let (images, page) = (s.images.clone(), s.page);
+        if !self.strips.contains_key(&page) {
+            let slots = self.page(page).len();
+            let strip = page_strip(ctx, &self.thumb_pattern, page, slots);
+            self.strips.insert(page, strip);
+        }
+        if let Some(Some(strip)) = self.strips.get(&page) {
+            let slot = self.page(page).iter().position(|r| r.start == scene);
+            if let Some(p) = slot.and_then(|i| strip.get(i)) {
+                self.thumbs.insert(scene, p.clone());
+            }
+            return;
+        }
         if let Some(p) = make_thumb(ctx, &images) {
             self.thumbs.insert(scene, p);
         }
@@ -225,13 +303,36 @@ impl SceneGallery {
 
     fn build_page(&mut self, ctx: &mut ScreenCtx) {
         for scene in self.page(ctx.options.museum.scene_page) {
-            self.ensure_thumb(ctx, scene);
+            // A scene is unlocked once one of its routes is (Read).
+            for line in scene {
+                self.ensure_thumb(ctx, line);
+            }
         }
     }
 
     /// The scene in a slot of the page.
-    fn slot_scene(&self, page: usize, slot: usize) -> Option<usize> {
-        self.page(page).get(slot).copied().filter(|_| slot < SLOTS)
+    fn slot_scene(&self, page: usize, slot: usize) -> Option<Range<usize>> {
+        self.page(page).get(slot).cloned().filter(|_| slot < SLOTS)
+    }
+
+    /// Plays a line of the list, or queues it, as the switches say.
+    fn choose(&mut self, ctx: &mut ScreenCtx, line: usize) {
+        let first = self.first_line(line);
+        let Some(s) = self.dat.scenes.get(line).filter(|_| self.seen(line)) else {
+            return;
+        };
+        if !ctx.options.museum.scene_add {
+            self.routes = None;
+            ctx.close(ScreenResult::Replay(vec![s.name.clone()]));
+            return;
+        }
+        let mem = &mut ctx.options.museum;
+        mem.playlist.resize(PLAYLISTS, Vec::new());
+        mem.playlist_keys.resize(PLAYLISTS, Vec::new());
+        let list = mem.playlist_list.min(PLAYLISTS - 1);
+        mem.playlist[list].push(line);
+        mem.playlist_keys[list].push([s.page as u32, s.index as u32, (line - first) as u32]);
+        self.ensure_thumb(ctx, line);
     }
 
     fn overlay_slot_at(&self, x: i32, y: i32) -> Option<usize> {
@@ -291,12 +392,12 @@ impl SceneGallery {
                 ox + (slot % o.per_row) as i32 * cw,
                 oy + (slot / o.per_row) as i32 * ch,
             );
-            if let Some(t) = self.thumbs.get(&scene) {
+            if let Some(t) = self.thumbs.get(&self.first_line(scene)) {
                 blit_part(canvas, t, x, y, 255);
                 if hover != Some(OV_SLOT0 + slot as u32) {
                     fill(
                         canvas,
-                        (x, y, THUMB.0 as i32, THUMB.1 as i32),
+                        (x, y, self.thumb.0 as i32, self.thumb.1 as i32),
                         [0, 0, 0, 128],
                     );
                 }
@@ -307,7 +408,7 @@ impl SceneGallery {
 
 impl Room for SceneGallery {
     fn modal(&self) -> bool {
-        self.open
+        self.open || self.routes.is_some()
     }
 
     fn wheel(&mut self, ctx: &mut ScreenCtx, _x: i32, _y: i32, delta: i32) {
@@ -342,6 +443,9 @@ impl Room for SceneGallery {
             }
             return self.overlay_slot_at(x, y).map(|s| OV_SLOT0 + s as u32);
         }
+        if let (Some(r), Some(l)) = (&self.routes, &self.route_look) {
+            return l.hit(self.size, r, x, y);
+        }
         for (i, t) in self.tabs.iter().enumerate().take(self.page_count()) {
             if inside(x, y, t.x, t.y, t.item.width, t.item.height) {
                 return Some(HIT_PAGE0 + i as u32);
@@ -358,8 +462,16 @@ impl Room for SceneGallery {
                 return Some(id);
             }
         }
+        if let Some((_, _, Some(table))) = &self.mark {
+            if let Some(id) = [HIT_NOW, HIT_ADD]
+                .into_iter()
+                .find(|&i| table.at(x, y) == i as i32)
+            {
+                return Some(id);
+            }
+        }
         for (slot, &(px, py)) in self.pos.iter().enumerate() {
-            if inside(x, y, px, py, THUMB.0, THUMB.1) {
+            if inside(x, y, px, py, self.thumb.0, self.thumb.1) {
                 return Some(slot as u32);
             }
         }
@@ -408,6 +520,15 @@ impl Room for SceneGallery {
             }
             return;
         }
+        if let Some(r) = &self.routes {
+            let line = r.lines.start + id as usize;
+            match id {
+                CLOSE => self.routes = None,
+                _ if r.lines.contains(&line) => self.choose(ctx, line),
+                _ => {}
+            }
+            return;
+        }
         match id {
             HIT_NOW => ctx.options.museum.scene_add = false,
             HIT_ADD => ctx.options.museum.scene_add = true,
@@ -424,20 +545,23 @@ impl Room for SceneGallery {
                 let Some(scene) = self.slot_scene(mem_page, slot as usize) else {
                     return;
                 };
-                if !self.seen(scene) {
+                let seen: Vec<bool> = scene.clone().map(|i| self.seen(i)).collect();
+                if !seen.contains(&true) {
                     return;
                 }
-                if ctx.options.museum.scene_add {
-                    let mem = &mut ctx.options.museum;
-                    mem.playlist.resize(PLAYLISTS, Vec::new());
-                    mem.playlist_keys.resize(PLAYLISTS, Vec::new());
-                    let list = mem.playlist_list.min(PLAYLISTS - 1);
-                    let s = &self.dat.scenes[scene];
-                    mem.playlist[list].push(scene);
-                    mem.playlist_keys[list].push([s.page as u32, s.index as u32, 0]);
-                    self.ensure_thumb(ctx, scene);
-                } else if let Some(s) = self.dat.scenes.get(scene) {
-                    ctx.close(ScreenResult::Replay(vec![s.name.clone()]));
+                // Read: a scene with more than one route asks for it.
+                if scene.len() > 1 && self.route_look.is_some() {
+                    let rows = self.dat.scenes[scene.clone()]
+                        .iter()
+                        .map(|s| match s.title.as_str() {
+                            "" => s.name.clone(),
+                            t => t.to_string(),
+                        })
+                        .zip(seen)
+                        .collect();
+                    self.routes = Some(Routes::new(scene, rows));
+                } else {
+                    self.choose(ctx, scene.start);
                 }
             }
             _ => {}
@@ -445,8 +569,8 @@ impl Room for SceneGallery {
     }
 
     fn back(&mut self, _ctx: &mut ScreenCtx) -> bool {
-        // The way back closes the overlay first.
-        std::mem::take(&mut self.open)
+        // The way back closes the overlay or the route list first.
+        std::mem::take(&mut self.open) || self.routes.take().is_some()
     }
 
     fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas, hover: Option<u32>) {
@@ -503,18 +627,32 @@ impl Room for SceneGallery {
             let Some(scene) = self.slot_scene(mem.scene_page, slot) else {
                 break;
             };
-            let (Some(part), Some(&(x, y))) = (self.thumbs.get(&scene), self.pos.get(slot)) else {
+            let (Some(part), Some(&(x, y))) = (self.thumbs.get(&scene.start), self.pos.get(slot))
+            else {
                 // A locked slot draws nothing.
                 continue;
             };
             blit_part(canvas, part, x, y, 255);
-            if hover != Some(slot as u32) {
+            if self.routes.is_some() || hover != Some(slot as u32) {
                 fill(
                     canvas,
-                    (x, y, THUMB.0 as i32, THUMB.1 as i32),
+                    (x, y, self.thumb.0 as i32, self.thumb.1 as i32),
                     [0, 0, 0, 128],
                 );
             }
+            // Read: not for a scene with one route.
+            if let (Some(n), 2..) = (&self.numbers, scene.len()) {
+                let total = scene.len() as u32;
+                let seen = scene.filter(|&i| self.seen(i)).count() as u32;
+                draw_count(canvas, n, (x, y), seen, total);
+            }
+        }
+        if let Some((p, at, _)) = &self.mark {
+            let (x, y) = at[usize::from(mem.scene_add)];
+            blit(canvas, p, x, y, 255);
+        }
+        if let (Some(r), Some(l)) = (&self.routes, &self.route_look) {
+            l.draw(ctx, canvas, r, hover);
         }
     }
 }
@@ -528,6 +666,10 @@ mod tests {
     const DAT: &str = "0,0,S1,,pa,pb,label_a\n0,1,S2,,pb,label_b\n1,0,S3,,pa,label_c\n";
 
     fn rig() -> Rig {
+        rig_with("")
+    }
+
+    fn rig_with(more: &str) -> Rig {
         let cfg =
             "[museum phase - scene]\npage icon0 = tab, 3, 0, 30\npage icon1 = tab, 3, 0, 36\n\
                    thumb0 pos = 0, 0\nthumb1 pos = 130, 0\n\
@@ -536,7 +678,11 @@ mod tests {
                    [scene playlist]\nplay button = play, 2, 0, 0\nclose button = close, 2, 90, 0\n\
                    thumb = 0, 10, 135, 103\nthumb x count = 2\nslot max = 4\n\
                    page button0 = pg, 3, 0, 80\npage button1 = pg, 3, 0, 90\n";
-        let mut r = Rig::new(vm_after(&[msg("x")], &[]), cfg, (300, 100));
+        let mut r = Rig::new(
+            vm_after(&[msg("x")], &[]),
+            &format!("{cfg}{more}"),
+            (300, 100),
+        );
         r.assets.files.insert("scene.dat".into(), DAT.into());
         r.assets.add("pa", pic_solid(300, 100, [200, 0, 0, 255]));
         r.assets.add("pb", pic_solid(300, 100, [0, 200, 0, 255]));
@@ -620,6 +766,50 @@ mod tests {
         // The way back closes the overlay and only then the museum.
         assert!(g.back(&mut ctx));
         assert!(!g.back(&mut ctx));
+    }
+
+    #[test]
+    fn a_scene_with_routes_asks_for_one() {
+        let mut cfg = String::from("[scene rootselect]\nheader = rh\nfooter = rh\nbody = rb\n");
+        cfg.push_str("close = close, 2, 50, 0\nfont = 13, 16, 16\ndraw pos = 6, 6\n");
+        let mut r = rig_with(&cfg);
+        let dat = "0,0,S1,one,pa\n0,0,S2,\n0,0,S3,three\n0,1,S4,,pb\n";
+        r.assets.files.insert("scene.dat".into(), dat.into());
+        r.assets.add("rh", pic_solid(60, 10, [9, 9, 9, 255]));
+        r.assets.add("rb", pic_solid(60, 20, [9, 9, 9, 255]));
+        r.options.scene_seen = vec![0, 1, 1, 1];
+        let mut ctx = r.ctx();
+        let mut g = SceneGallery::open(&mut ctx).unwrap();
+        // One route seen is enough for the thumbnail.
+        assert!(g.thumbs.contains_key(&0));
+        g.click(&mut ctx, 0);
+        assert!(g.modal() && ctx.take_request().is_none());
+        // Three rows of 20 in the middle of 300x100; the first is locked.
+        assert_eq!(g.hit(125, 25), None);
+        assert_eq!(g.hit(125, 45), Some(1));
+        assert_eq!(g.hit(125, 65), Some(2));
+        assert_eq!(g.hit(172, 12), Some(CLOSE));
+        g.click(&mut ctx, 0);
+        assert!(ctx.take_request().is_none());
+        // Adding keeps the list open and notes which route it was.
+        ctx.options.museum.scene_add = true;
+        g.click(&mut ctx, 2);
+        assert!(g.modal());
+        assert_eq!(ctx.options.museum.playlist[0], [2]);
+        assert_eq!(ctx.options.museum.playlist_keys[0], [[0, 0, 2]]);
+        // A list from a save finds the route again.
+        ctx.options.museum.playlist.clear();
+        ctx.options.museum.playlist_ready = false;
+        g.resolve_playlist(&mut ctx);
+        assert_eq!(ctx.options.museum.playlist[0], [2]);
+        ctx.options.museum.scene_add = false;
+        assert!(g.back(&mut ctx) && !g.modal());
+        g.click(&mut ctx, 0);
+        g.click(&mut ctx, 1);
+        match ctx.take_request() {
+            Some(ScreenStep::Close(ScreenResult::Replay(l))) => assert_eq!(l, ["S2"]),
+            _ => panic!("no replay"),
+        }
     }
 
     #[test]

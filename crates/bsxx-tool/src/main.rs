@@ -411,6 +411,12 @@ fn check_data(t: &mut Tally, name: &str, data: &[u8]) {
         if let Err(e) = res {
             t.errors.push(format!("{name}: {e}"));
         }
+    } else if bsg::is_picture(data) {
+        t.images += 1;
+        *t.image_kinds.entry("bitmap".into()).or_default() += 1;
+        if let Err(e) = bsg::decode_all(data) {
+            t.errors.push(format!("{name}: {e}"));
+        }
     } else if let Some(version) = script::version(data) {
         t.scripts += 1;
         *t.script_versions.entry(version).or_default() += 1;

@@ -24,6 +24,16 @@ The header has no float variables, so fields after 0x20 sit earlier than in 3.x;
 
 (Read)
 
+## Museum
+
+Four modes instead of five: BGM, CG, scene and bu (no bgv). The other differences are in the data: (Read)
+
+- `cg.dat` has no mode word and no reserved field per CG, and its picture indices are u32.
+- `scene.dat` is UTF-8. Several lines can share one place; they are the routes of a scene (see [../runtime.md](../runtime.md#museum)).
+- The thumbnails of a page are one picture, `cg_thumb<page>` or `scene_thumb<page>`, with the slots stacked in it. Without it they are made at .15 of the screen size.
+- The two click modes of the scene page are areas of the hit table (0x3C and 0x3D), and the `click mode` picture marks the chosen one.
+- `museum_base` is a Windows bitmap. The engine takes these next to its own picture format, with 8, 24 or 32 bits a pixel.
+
 ## Data tables
 
 `db name` names a brace file with two groups, `common` and `private`. Each entry gives an id and the name of a CSV file: the first line has the table's name and the column names, every other line a row name and its numbers. Common tables belong to `common.dat`, private ones to a save slot; a reset sets the private tables back to the values of the files. (Read)
