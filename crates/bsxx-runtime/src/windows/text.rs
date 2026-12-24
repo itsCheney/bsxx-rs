@@ -262,12 +262,53 @@ pub struct FontFile {
     pub index: u32,
 }
 
+/// Weights above this one ask for a bold face.
+const BOLD_FROM: i32 = 550;
+
+/// Whether the font file says that the face is a bold one (the style bits of
+/// its `head` table).
+fn is_bold(f: &FontFile) -> bool {
+    let d = &f.data;
+    let u16_at = |o: usize| Some(u16::from_be_bytes(d.get(o..o + 2)?.try_into().ok()?));
+    let u32_at = |o: usize| Some(u32::from_be_bytes(d.get(o..o + 4)?.try_into().ok()?) as usize);
+    let find = || {
+        let at = if d.get(..4)? == b"ttcf" {
+            u32_at(12 + f.index as usize * 4)?
+        } else {
+            0
+        };
+        let head = (0..u16_at(at + 4)? as usize)
+            .map(|i| at + 12 + i * 16)
+            .find(|&r| d.get(r..r + 4) == Some(b"head"))?;
+        Some(u16_at(u32_at(head + 8)? + 44)? & 1 != 0)
+    };
+    find().unwrap_or(false)
+}
+
+/// Thickens a one-bit picture the way a bold weight is made up for a face
+/// that has none: every set bit also sets the `right` bits after it and the
+/// `up` bits above. The picture grows by as much.
+pub fn embolden(mask: &[bool], w: usize, h: usize, right: usize, up: usize) -> Vec<bool> {
+    let (nw, nh) = (w + right, h + up);
+    let mut out = vec![false; nw * nh];
+    for y in 0..h {
+        for x in (0..w).filter(|x| mask[y * w + x]) {
+            for row in y..=y + up {
+                out[row * nw + x..=row * nw + x + right].fill(true);
+            }
+        }
+    }
+    out
+}
+
 /// The fonts: the faces for the main text, first choice first (each
 /// character comes from the first that has it), and the game's own font
 /// file with the private-use characters.
 #[derive(Default)]
 pub struct Fonts {
     main: Vec<FontVec>,
+    /// Which of `main` are bold faces by themselves.
+    bold: Vec<bool>,
     eudc: Option<FontVec>,
 }
 
@@ -286,15 +327,26 @@ fn has(f: &FontVec, ch: char) -> bool {
     f.glyph_id(ch).0 != 0
 }
 
+/// Ascent of the font at its normal size, in whole pixels.
+fn ascent(font: &FontVec, px: i32) -> f32 {
+    let upem = font.units_per_em().unwrap_or(1000.0);
+    (font.ascent_unscaled() * px as f32 / upem).round()
+}
+
 impl Fonts {
     /// `main` holds the faces for the text, first choice first; faces that
     /// do not load are left out.
     pub fn new(main: Vec<FontFile>, eudc: Option<Vec<u8>>) -> Fonts {
+        let (main, bold) = main
+            .into_iter()
+            .filter_map(|f| {
+                let bold = is_bold(&f);
+                Some((FontVec::try_from_vec_and_index(f.data, f.index).ok()?, bold))
+            })
+            .unzip();
         Fonts {
-            main: main
-                .into_iter()
-                .filter_map(|f| FontVec::try_from_vec_and_index(f.data, f.index).ok())
-                .collect(),
+            main,
+            bold,
             eudc: eudc.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok()),
         }
     }
@@ -317,9 +369,10 @@ impl Fonts {
             .position(|f| need.iter().all(|&c| has(f, c)))
     }
 
-    /// The font and character to draw for `ch`; none when it is not drawn.
+    /// The font and character to draw for `ch`, and whether a bold weight has
+    /// to be made up for it; none when it is not drawn.
     /// `face` is a face chosen by [`Fonts::face_for`], used when it has `ch`.
-    fn pick(&self, ch: char, face: Option<usize>) -> Option<(&FontVec, char)> {
+    fn pick(&self, ch: char, face: Option<usize>) -> Option<(&FontVec, char, bool)> {
         let c = ch as u32;
         let eudc = self.eudc.as_ref();
         // The private-use codes are drawn with the font file the cfg names
@@ -330,13 +383,13 @@ impl Fonts {
         if (0xE040..=0xE0FF).contains(&c) {
             let shifted = char::from_u32(c + 0x5000)?;
             let f = eudc?;
-            return has(f, shifted).then_some((f, shifted));
+            return has(f, shifted).then_some((f, shifted, false));
         }
         if (0xE000..=0xE004).contains(&c) {
             const TABLE: [u32; 5] = [0x3042, 0x3044, 0x3046, 0x3048, 0];
             let mapped = char::from_u32(TABLE[(c - 0xE000) as usize]).filter(|m| *m != '\0')?;
             let f = eudc?;
-            return has(f, mapped).then_some((f, mapped));
+            return has(f, mapped).then_some((f, mapped, false));
         }
         if (0xE000..=0xF8FF).contains(&c) {
             return None;
@@ -345,10 +398,10 @@ impl Fonts {
         // engine only calls GetGlyphOutline on it, with no font linking and
         // no try of the eudc font). The faces after the first stand in for
         // what a Windows system would hold in that one face.
-        let chosen = face.and_then(|i| self.main.get(i)).filter(|f| has(f, ch));
-        chosen
-            .or_else(|| self.main.iter().find(|f| has(f, ch)))
-            .map(|f| (f, ch))
+        let i = face
+            .filter(|&i| self.main.get(i).is_some_and(|f| has(f, ch)))
+            .or_else(|| self.main.iter().position(|f| has(f, ch)))?;
+        Some((&self.main[i], ch, !self.bold[i]))
     }
 
     /// Rasterises one character for a font of `px` pixels at `scale`.
@@ -368,17 +421,64 @@ impl Fonts {
         px: i32,
         scale: f32,
     ) -> Option<GlyphAlpha> {
-        let (font, ch) = self.pick(ch, face)?;
-        let upem = font.units_per_em().unwrap_or(1000.0);
+        self.glyph_weight(face, ch, px, scale, 0)
+    }
+
+    /// Like [`Fonts::glyph_in`] in the weight `weight` (400 is normal, 700
+    /// bold; 0 leaves it to the face). The game's own font file is always
+    /// drawn as it is (Read).
+    pub fn glyph_weight(
+        &self,
+        face: Option<usize>,
+        ch: char,
+        px: i32,
+        scale: f32,
+        weight: i32,
+    ) -> Option<GlyphAlpha> {
         let em = px as f32 * 4.0 * scale;
+        let (font, r) = self.raster(face, ch, em, weight)?;
+        let (w, h, a) = box_filter(&r.bits, r.w, r.bits.len() / r.w);
+        // The grid is anchored at the top-left of the glyph's own bitmap.
+        let dx = 2 + r.dx.div_euclid(4);
+        let dy = 2 + (ascent(font, px) * scale + r.dy as f32 / 4.0).floor() as i32;
+        Some(GlyphAlpha { dx, dy, w, h, a })
+    }
+
+    /// One character as a one-bit picture at its real size, placed relative
+    /// to the pen at the top of the line.
+    pub fn bits(&self, face: Option<usize>, ch: char, px: i32, weight: i32) -> Option<GlyphBits> {
+        let (font, r) = self.raster(face, ch, px as f32, weight)?;
+        let dy = r.dy + ascent(font, px) as i32;
+        Some(GlyphBits { dy, ..r })
+    }
+
+    /// How far the pen moves for a character of a font of `px` pixels.
+    pub fn advance(&self, face: Option<usize>, ch: char, px: i32) -> i32 {
+        self.pick(ch, face).map_or(0, |(f, ch, _)| {
+            let upem = f.units_per_em().unwrap_or(1000.0);
+            (f.h_advance_unscaled(f.glyph_id(ch)) * px as f32 / upem).round() as i32
+        })
+    }
+
+    /// A one-bit picture of a character whose em square is `em` pixels, with
+    /// its top left relative to the pen on the base line.
+    fn raster(
+        &self,
+        face: Option<usize>,
+        ch: char,
+        em: f32,
+        weight: i32,
+    ) -> Option<(&FontVec, GlyphBits)> {
+        let (font, ch, thin) = self.pick(ch, face)?;
+        let upem = font.units_per_em().unwrap_or(1000.0);
         let s = PxScale::from(em * font.height_unscaled() / upem);
         let g = font
             .glyph_id(ch)
             .with_scale_and_position(s, point(0.0, 0.0));
         let og = font.outline_glyph(g)?;
         let b = og.px_bounds();
-        let (bx, top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
-        let (mw, mh) = (
+        let (bx, mut top) = (b.min.x.floor() as i32, b.min.y.floor() as i32);
+        let (mut mw, mh) = (
             (b.max.x - b.min.x).ceil() as usize,
             (b.max.y - b.min.y).ceil() as usize,
         );
@@ -391,14 +491,31 @@ impl Fonts {
                 mask[y as usize * mw + x as usize] = true;
             }
         });
-        let (w, h, a) = box_filter(&mask, mw, mh);
-        // Ascent of the font at its normal size; the grid is anchored at the
-        // top-left of the glyph's own bitmap.
-        let ascent = (font.ascent_unscaled() * px as f32 / upem).round();
-        let dx = 2 + bx.div_euclid(4);
-        let dy = 2 + (ascent * scale + top as f32 / 4.0).floor() as i32;
-        Some(GlyphAlpha { dx, dy, w, h, a })
+        if thin && weight > BOLD_FROM {
+            let up = (em as usize).saturating_sub(1) / 50;
+            mask = embolden(&mask, mw, mh, up + 1, up);
+            mw += up + 1;
+            top -= up as i32;
+        }
+        Some((
+            font,
+            GlyphBits {
+                dx: bx,
+                dy: top,
+                w: mw,
+                bits: mask,
+            },
+        ))
     }
+}
+
+/// One glyph as a one-bit picture at its real size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GlyphBits {
+    pub dx: i32,
+    pub dy: i32,
+    pub w: usize,
+    pub bits: Vec<bool>,
 }
 
 /// Puts one glyph's alpha picture into the bitmap with its top-left at
@@ -468,11 +585,12 @@ pub fn draw_glyphs(
     shadow: i32,
 ) {
     let face = fonts.face_for(glyphs.iter().map(|p| p.ch));
-    draw_glyphs_in(bmp, fonts, face, glyphs, origin, px, edge, shadow);
+    draw_glyphs_in(bmp, fonts, face, glyphs, origin, (px, 0), edge, shadow);
 }
 
 /// [`draw_glyphs`] with the face given, for text shown a part at a time:
 /// choose it from the whole text so it does not change while it grows.
+/// `font` is the size in pixels and the weight.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_glyphs_in(
     bmp: &mut Bitmap,
@@ -480,12 +598,12 @@ pub fn draw_glyphs_in(
     face: Option<usize>,
     glyphs: &[Placed],
     origin: (i32, i32),
-    px: i32,
+    font: (i32, i32),
     edge: bool,
     shadow: i32,
 ) {
     for p in glyphs {
-        if let Some(g) = fonts.glyph_in(face, p.ch, px, p.scale) {
+        if let Some(g) = fonts.glyph_weight(face, p.ch, font.0, p.scale, font.1) {
             put_glyph(
                 bmp,
                 &g,
@@ -636,6 +754,27 @@ mod tests {
         let (bw, _, a) = box_filter(&[true; 5], 5, 1);
         assert_eq!(bw, 2);
         assert_eq!(a, [63, 15]);
+    }
+
+    #[test]
+    fn a_made_up_bold_grows_right_and_up() {
+        // One bit at the bottom left of 2 x 2.
+        let m = embolden(&[false, false, true, false], 2, 2, 2, 1);
+        #[rustfmt::skip]
+        assert_eq!(m, [
+            false, false, false, false,
+            true, true, true, false,
+            true, true, true, false,
+        ]);
+        let Some(f) = load(GOTHIC) else { return };
+        assert!(!is_bold(&f));
+        let fonts = Fonts::new(vec![f], None);
+        let sum = |w| {
+            let g = fonts.glyph_weight(None, 'あ', 23, 1.0, w).unwrap();
+            g.a.iter().map(|&a| a as u32).sum::<u32>()
+        };
+        assert_eq!(sum(400), sum(0));
+        assert!(sum(1000) > sum(400) * 5 / 4);
     }
 
     #[test]

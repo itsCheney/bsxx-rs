@@ -732,7 +732,7 @@ impl Windows {
                 face,
                 &l.glyphs[..n],
                 origin,
-                self.px(),
+                (self.px(), f.weight),
                 f.edge,
                 f.shadow,
             );

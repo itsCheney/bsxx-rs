@@ -7,6 +7,7 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 | What | Why it is open | Where |
 |---|---|---|
 | An animation on a slot of the last commit redraws the whole screen from the slots that commit drew. | The original redraws the live layer list over the rectangle the changed objects marked (Read), which also shows layers not yet committed and cuts the screen effects at the rectangle's edge; whether a script can wait between a layer command and its commit with the layer showing, and how the effects look at the edge, was not tested. | [runtime.md](runtime.md#layer-actions) |
+| A made-up bold is `(n - 1) / 50 + 1` pixels wider and `(n - 1) / 50` higher, for a font of n pixels per em. For message text n is that of the four times larger picture. | Windows thickens the glyph itself, outside the engine. The rule is the one FreeType uses to imitate it; whether Windows counts n before or after the fourfold scaling was not checked on a real system. Under Wine the text comes out heavier. | `crates/bsxx-runtime/src/windows/text.rs` |
 
 ## Screens
 

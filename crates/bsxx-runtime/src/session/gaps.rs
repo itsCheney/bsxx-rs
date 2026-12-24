@@ -437,10 +437,24 @@ impl Session {
             return;
         }
         self.achievements.push(id.to_string());
+        // Read: only with the master effect switch on.
+        if self.options.effects & crate::screens::config::FX_ALL != 0 {
+            if let Some(n) = &mut self.notices {
+                n.add(self.ui.as_ref().map(|u| u.fonts()), &name, self.now_ms);
+            }
+        }
         self.events.push(Event::Achievement {
             id: id.to_string(),
             name,
         });
+    }
+
+    /// Moves the notice windows on; each plays a sound when it has faded in.
+    pub(super) fn notice_step(&mut self) {
+        let Some(n) = &mut self.notices else { return };
+        for _ in 0..n.step(self.ui.as_ref().map(|u| u.fonts()), self.now_ms) {
+            self.play_sys("achievement");
+        }
     }
 
     /// The achievement database as a tree, `None` when the game has none

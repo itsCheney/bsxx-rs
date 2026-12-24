@@ -428,6 +428,8 @@ pub struct Session {
     sound: Option<SoundSide>,
     /// The game's `bsxx.cfg`, when it has one.
     game_cfg: Option<bsxx_format::cfg::Config>,
+    /// The notice windows, when the game has them.
+    notices: Option<crate::notice::Notices>,
     /// Open screens, the top one last.
     screens: Vec<Box<dyn Screen>>,
     /// A scene replay of the museum that is running.
@@ -546,6 +548,7 @@ impl Session {
             seen_lists: None,
             flags_stored: (false, false),
             achievements: Vec::new(),
+            notices: None,
             achievement_order: None,
             auto_deadline: None,
             auto_wait: 0,
@@ -591,6 +594,10 @@ impl Session {
             s.report(n);
         }
         s.load_achievement_ids();
+        s.notices = s
+            .game_cfg
+            .as_ref()
+            .and_then(|c| crate::notice::Notices::load(c, s.assets.as_mut(), s.config.width));
         s
     }
 
@@ -846,6 +853,16 @@ impl Session {
         if let Some(c) = self.movie_canvas() {
             return c;
         }
+        let mut c = self.shown();
+        // The notice windows go on last, over a flash too (Read).
+        if let Some(n) = &self.notices {
+            n.draw(&mut c);
+        }
+        c
+    }
+
+    /// The scene, the windows and the screens, or the colour of a flash.
+    fn shown(&self) -> Canvas {
         if let Some(f) = &self.flash {
             if (self.now_ms.saturating_sub(f.start_ms)) % 100 < 50 {
                 let mut c = Canvas::new(self.config.width, self.config.height);
@@ -936,7 +953,7 @@ impl Session {
         let scene = if screen.name() == "backlog" {
             self.snapshot_scene()
         } else {
-            self.snapshot()
+            self.movie_canvas().unwrap_or_else(|| self.shown())
         };
         screen.opened(&scene);
         self.screens.push(screen);
@@ -2442,6 +2459,7 @@ impl Session {
         self.sound_sync();
         self.skip_poll();
         self.movie_step();
+        self.notice_step();
         if self.screen_open() {
             // The scene and the script stand still under a screen.
             if let Some(step) = self.with_top(|sc, ctx| sc.frame(ctx)) {
@@ -2509,6 +2527,12 @@ impl Session {
         if moving {
             return;
         }
+        // Not past the next change of a notice window.
+        let notice = self.notices.as_ref();
+        let limit = match notice.and_then(|n| n.next_change(self.now_ms)) {
+            Some(t) => t.min(limit),
+            None => limit,
+        };
         if let Some(f) = &self.flash {
             // Nothing else happens during a flash, but the "on" and "off"
             // halves are visible; stop at the half boundaries.

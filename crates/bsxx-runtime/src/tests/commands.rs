@@ -119,6 +119,43 @@ fn an_achievement_unlocks_once() {
 }
 
 #[test]
+fn an_achievement_shows_a_notice() {
+    let run = |effects: bool| {
+        let mut m = assets();
+        let cfg =
+            format!("{CFG}[notice]\nbase = note\nbase pos = 1, 0\ndisplay time = 1000\nmax = 1\n");
+        m.files.insert("bsxx.cfg".into(), cfg.into_bytes());
+        m.add("note", solid(1, 1, [255, 255, 255, 255]));
+        let mut a = Asm::new();
+        a.engine(0x37, &[S("実績解除 ID01")]);
+        a.message("m");
+        let mut s = session(&a, m);
+        if !effects {
+            s.options.effects &= !crate::screens::config::FX_ALL;
+        }
+        use bsxx_audio::{Class, MemoryFiles, Sound};
+        const TONE: &[u8] = include_bytes!("../../../bsxx-audio/tests/data/tone-mono.ogg");
+        let mut f = MemoryFiles::new();
+        f.insert(Class::Se, "achievement", TONE);
+        s.set_sound(Sound::new(Box::new(f), 8000));
+        let at = |s: &mut Session, ms: u64| {
+            s.advance(ms).unwrap();
+            let c = s.snapshot();
+            (c.rgba[4], c.rgba[0])
+        };
+        let a = at(&mut s, 128);
+        let b = at(&mut s, 400);
+        let c = at(&mut s, 1000);
+        (a, b, c)
+    };
+    let (a, b, c) = run(true);
+    assert!((60..200).contains(&a.0), "{a:?}");
+    assert!(b.0 >= 253 && b.1 == 0, "{b:?}");
+    assert_eq!(c, (0, 0));
+    assert_eq!(run(false).1, (0, 0));
+}
+
+#[test]
 fn achievements_go_through_common_dat() {
     let mut a = Asm::new();
     a.engine(0x37, &[S("実績解除 ID01")]);

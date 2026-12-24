@@ -23,6 +23,7 @@ pub mod keyframes;
 pub mod layers;
 pub mod movie;
 pub mod names;
+pub mod notice;
 pub mod picture;
 mod regex;
 pub mod saves;
