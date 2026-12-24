@@ -17,12 +17,14 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 | The sample window of the sound settings shows the chosen background colour under its picture. | The extended config screen's draw (page base, then its controls in list order) has no fill; the classic screen's sample control, which the runtime copies, was not found among the control classes. | `crates/bsxx-runtime/src/screens/config.rs` |
 | A log line's speaker name sits on a line of its own above the text, top-aligned. | The placement inside the text object's own draw was not followed. | [runtime.md](runtime.md#backlog), `crates/bsxx-runtime/src/screens/backlog.rs` |
 | Scene thumbnails are the composed layers of a line, scaled. | no reason recorded | [runtime.md](runtime.md#museum) |
-| The background pictures for the scene list come from a game-state list. | Where that list is filled was not found. | `crates/bsxx-runtime/src/screens/bu.rs` |
-| The standing picture of each character is its first outfit, pose and face. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu.rs` |
-| Shown characters stand side by side along the bottom edge in the character placement. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu.rs` |
-| The overlay's close button takes the place of the menu bar, and voices keep playing until the mode is left. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu.rs` |
-| The place of the three slot-menu commands inside the menu frame, and the margin at the screen edge. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu_store.rs` |
-| Which menu picture frame a chosen menu entry shows (the last of rest, pointer over and chosen). | no reason recorded | `crates/bsxx-runtime/src/screens/bu.rs` |
+| bu mode: the voice overlay's close button takes the place of the menu bar and goes back to the screen before, and voices keep playing until the mode is left. | no reason recorded | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/mod.rs` |
+| bu mode: the typed message window stays in the scene on the other bu mode screens once a name or text was typed; a thumbnail and the image output show it then. | Only the editing screen and an empty window were seen. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/message.rs` |
+| bu mode: the rest of a window text line that is too long becomes a line of its own (it is not joined with the next one). | The wrap code was read only as far as the carry to a new line. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/text.rs` |
+| bu mode: free messages: the balloon corner radius is 8 without smoothing, the edge is one pixel without shadow, and vertical writing keeps every glyph upright (punctuation is not turned). | The corner radius and the glyph edge were not read; the original draws vertical text with a Windows `@` face. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/message.rs` |
+| bu mode: a change of the characters or their switches fades over 1000 ms from the picture before. | The kind of the transition was not read. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/place.rs` |
+| bu mode: a switch is off when the body picture of exactly that view, stage, outfit, underwear and pose is missing; an outfit that was not seen is drawn with the off frame. | The original draws an unseen outfit with another blend mode; how that looks was not read. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/place.rs` |
+| bu mode: a second right click (or Tab) also brings the hidden buttons back. | Only the return by a left click was read. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/mod.rs` |
+| bu mode: a notice that no button brought up (the first one) takes the first button the pointer comes to as its own and stays while the pointer is on it. | Fits the captures of the original; the code path was not followed. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/bu/mod.rs` |
 
 ## Plain map phase
 
@@ -48,7 +50,6 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 |---|---|---|
 | The volumes, the per character voice map and the settings of items 4 to 14 are applied at load. In the voice map the second float is taken as the background voice volume. | The voice map order (voice, then background voice) follows the entry loader, not a traced setter. The values in the files match `[default volume]`, which supports the scale. The 12 switch bytes after the layer mask of `kk.exe` (黒の教室) were decoded from the program only; no file of it was seen, so the runtime's way of telling that layout from the later one (all bytes 0 or 1) is unchecked. | [saves.md](saves.md), `crates/bsxx-runtime/src/saves.rs` |
 | In `kk.exe` the unsaved switch at +0x700 (config screen id 11, drawn between the x countdown and hair lamps) is the ahe switch. | The hair byte (+0xD0E) is tied to bit 5 by the frame it moves in the screen draw (same member as the bit 5 code of `mk4.exe`); the other lamp has no counterpart read. | [saves.md](saves.md) |
-| The head words of each character entry in the data store file: the character number, the show flag and a reserved word. | no reason recorded | [saves.md](saves.md#data-store-files), `crates/bsxx-runtime/src/screens/bu.rs` |
 
 ## Older builds (2014–20)
 
@@ -66,7 +67,6 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 
 | What | Why it is open | Where |
 |---|---|---|
-| The six switch words of each character entry in the BU data file, read as pose, view, undress level, outfit, underwear and face. | What the words stand for is mostly not known. | `crates/bsxx-format/src/budata.rs` |
 | The movie picture is fitted into the game size with its shape kept, centred on black. | The engine presents the video frame to the whole window (`0x490630`, not through the display buffer, so without windows; Read), and the fit is done by `Canvas.dll` (`Render` with the client rectangle) or `StretchDIBits`; whether `Canvas.dll` keeps the shape was not read. | [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds), `crates/bsxx-runtime/src/session/gaps.rs` |
 | Pressing the game menu skip button while skip runs stops skip. | Read: the skip handler does nothing when the skip bit is set, and the same left press always reaches the core as the click event, whose running-state branch clears skip first. So the answer depends on whether the button's own press (event sent by the window button object) runs before or after the click event: before, skip stays on and the stop comes from the click; after, skip was just cleared and the handler starts it again. The caller of the button event inside the window code was not found. | [runtime.md](runtime.md#skip-and-the-mouse) |
 | A name listed twice in the BGM selector db: the first pair wins. | The exe inserts into an ordered map, which usually keeps the first, but the duplicate case was not traced. | [sound.md](sound.md), `crates/bsxx-runtime/src/session/gaps.rs` |

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::screens::KeyCode;
+use bsxx_format::cfg::Config as GameConfig;
 use std::collections::HashMap;
 
 /// Windows virtual key code of F7.
@@ -128,7 +129,77 @@ impl Session {
     /// on, the three default top positions (face, bust, hip) and the ones
     /// of single characters.
     pub(super) fn tall_cfg(&self) -> Option<TallCfg> {
-        let sec = self.game_cfg()?.section("free-sight screen")?;
+        TallCfg::from_cfg(self.game_cfg())
+    }
+
+    /// See [`TallCfg::shift`].
+    pub(super) fn tall_shift(
+        &self,
+        fixed: Option<&TallCfg>,
+        kind: u32,
+        name: &str,
+        first: (u32, i32),
+    ) -> i32 {
+        fixed.map_or(0, |f| {
+            let screen_h = self.config.height as i32;
+            f.shift(kind, name, first, screen_h, self.options.dress.view)
+        })
+    }
+
+    /// Sets the view shift of the tall character pictures of the layers
+    /// and of the last commit, and draws the scene again when one moved.
+    pub(crate) fn apply_tall_view(&mut self) {
+        let fixed = self.tall_cfg();
+        let mut changed = false;
+        for i in 0..self.layers.slots.len() {
+            let s = &self.layers.slots[i];
+            let h = first_part(s.picture.as_deref());
+            let v = self.tall_shift(fixed.as_ref(), s.kind, &s.name, h);
+            if self.layers.slots[i].view_y != v {
+                self.layers.slots[i].view_y = v;
+                changed |= self.layers.slots[i].is_drawn();
+            }
+        }
+        for i in 0..self.committed.len() {
+            let s = &self.committed[i];
+            let h = first_part(s.picture.as_deref());
+            let v = self.tall_shift(fixed.as_ref(), s.kind, &s.name, h);
+            if self.committed[i].view_y != v {
+                self.committed[i].view_y = v;
+                changed |= self.committed[i].is_drawn();
+            }
+        }
+        if changed {
+            self.recompose();
+        }
+    }
+
+    /// The key a screen-less session reacts to; true when it was used.
+    pub(super) fn plain_key(&mut self, key: KeyCode) -> bool {
+        match key {
+            KeyCode::Other(code) => self.dress_key(code),
+            _ => false,
+        }
+    }
+}
+
+/// The `[free-sight screen]` positions the tall pictures use.
+#[derive(Clone, Debug)]
+pub(crate) struct TallCfg {
+    default: [i32; 3],
+    per: HashMap<(u32, char), [i32; 3]>,
+}
+
+/// Height and y offset of the first part of a picture, which is what the
+/// original's tall picture shift looks at.
+pub(crate) fn first_part(p: Option<&crate::picture::Picture>) -> (u32, i32) {
+    p.and_then(|p| p.first())
+        .map_or((0, 0), |p| (p.height, p.y))
+}
+
+impl TallCfg {
+    pub(crate) fn from_cfg(cfg: Option<&GameConfig>) -> Option<TallCfg> {
+        let sec = cfg?.section("free-sight screen")?;
         if sec.int("mode").unwrap_or(0) == 0 {
             return None;
         }
@@ -171,14 +242,14 @@ impl Session {
     /// (Read: the original negates the product before it takes the offset
     /// off, so it goes the same way as the presets; the height and the
     /// offset are the first part's).
-    pub(super) fn tall_shift(
+    pub(crate) fn shift(
         &self,
-        fixed: Option<&TallCfg>,
         kind: u32,
         name: &str,
         first: (u32, i32),
+        screen_h: i32,
+        view: [u32; 2],
     ) -> i32 {
-        let Some(fixed) = fixed else { return 0 };
         if kind != 3 || name.chars().nth(4) != Some('u') {
             return 0;
         }
@@ -189,10 +260,9 @@ impl Session {
             .get(2..4)
             .and_then(|n| n.parse::<u32>().ok())
             .zip(name.chars().nth(9))
-            .and_then(|k| fixed.per.get(&k));
-        let fixed = *own.unwrap_or(&fixed.default);
-        let screen_h = self.config.height as i32;
-        let [pos, preset] = self.options.dress.view;
+            .and_then(|k| self.per.get(&k));
+        let fixed = *own.unwrap_or(&self.default);
+        let [pos, preset] = view;
         match preset {
             0..=2 => screen_h - fixed[preset as usize],
             _ => {
@@ -205,54 +275,4 @@ impl Session {
             }
         }
     }
-
-    /// Sets the view shift of the tall character pictures of the layers
-    /// and of the last commit, and draws the scene again when one moved.
-    pub(crate) fn apply_tall_view(&mut self) {
-        let fixed = self.tall_cfg();
-        let mut changed = false;
-        for i in 0..self.layers.slots.len() {
-            let s = &self.layers.slots[i];
-            let h = first_part(s.picture.as_deref());
-            let v = self.tall_shift(fixed.as_ref(), s.kind, &s.name, h);
-            if self.layers.slots[i].view_y != v {
-                self.layers.slots[i].view_y = v;
-                changed |= self.layers.slots[i].is_drawn();
-            }
-        }
-        for i in 0..self.committed.len() {
-            let s = &self.committed[i];
-            let h = first_part(s.picture.as_deref());
-            let v = self.tall_shift(fixed.as_ref(), s.kind, &s.name, h);
-            if self.committed[i].view_y != v {
-                self.committed[i].view_y = v;
-                changed |= self.committed[i].is_drawn();
-            }
-        }
-        if changed {
-            self.recompose();
-        }
-    }
-
-    /// The key a screen-less session reacts to; true when it was used.
-    pub(super) fn plain_key(&mut self, key: KeyCode) -> bool {
-        match key {
-            KeyCode::Other(code) => self.dress_key(code),
-            _ => false,
-        }
-    }
-}
-
-/// The `[free-sight screen]` positions the tall pictures use.
-#[derive(Clone, Debug)]
-pub(super) struct TallCfg {
-    default: [i32; 3],
-    per: HashMap<(u32, char), [i32; 3]>,
-}
-
-/// Height and y offset of the first part of a picture, which is what the
-/// original's tall picture shift looks at.
-pub(super) fn first_part(p: Option<&crate::picture::Picture>) -> (u32, i32) {
-    p.and_then(|p| p.first())
-        .map_or((0, 0), |p| (p.height, p.y))
 }

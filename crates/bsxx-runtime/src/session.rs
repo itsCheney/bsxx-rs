@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 mod dress;
+pub(crate) use dress::{first_part, TallCfg};
 mod gaps;
 mod hide;
 mod lua;
@@ -31,6 +32,7 @@ mod menu;
 mod plainmap;
 mod pointer;
 mod skip;
+mod textinput;
 pub use dress::KEY_F7;
 pub use map::{UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL};
 pub use plainmap::{UI_MODE_PLAIN_MAP, UI_MODE_STATE};

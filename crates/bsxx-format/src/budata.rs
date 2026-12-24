@@ -17,12 +17,10 @@
 //! A text record is seven words, then `u32 n` and n strings (each `u32`
 //! length in UTF-16 units and the units).
 //!
-//! What the words stand for is mostly not known. The editor reads the first
-//! one of each character entry as the kind of character and takes six words
-//! per character as its switches (pose, view, undress level, outfit,
-//! underwear, face; taken from the six switch rows of the layout, open:
-//! docs/guesses.md), so the
-//! types here keep the words as they are.
+//! The words of a character entry are its number, its flags and its position
+//! (a float), then the selected entry of each of the six switch rows; a text
+//! record's words are cell width, line height, x, y, cursor column, cursor
+//! row and vertical writing (docs/saves.md). The types keep them as words.
 
 use crate::{Error, Result};
 
@@ -34,7 +32,7 @@ const INFO: &[u8] = b"--buinfo--";
 /// A character of the editor's order list.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BuCharacter {
-    /// The words at offsets 0, 4 and 0xc of the character object.
+    /// Character number, flags and position (the bits of a float).
     pub head: [u32; 3],
     /// One word per switch.
     pub switches: Vec<u32>,

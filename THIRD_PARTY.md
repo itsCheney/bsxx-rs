@@ -41,3 +41,5 @@ Copyright (C) 1994-2015 Lua.org, PUC-Rio.
 Copyright (c) 2019-2021 A. Orlenko
 Copyright (c) 2017 rlua
 ```
+
+- [jpeg-encoder](https://github.com/vstroebel/jpeg-encoder) by Volker Ströbel ((MIT OR Apache-2.0) AND IJG): writes the picture output of the museum's standing picture editor. This software is based in part on the work of the Independent JPEG Group.

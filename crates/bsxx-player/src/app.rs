@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode as K, ModifiersState, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -45,6 +45,8 @@ pub struct App {
     mods: ModifiersState,
     /// Left and right mouse buttons held.
     buttons: (bool, bool),
+    /// Where the input method was told the caret is; `None` while it is off.
+    ime: Option<(i32, i32, i32, i32)>,
     /// The last inner size the aspect lock saw or asked for.
     locked: (u32, u32),
     /// Inside the mobile app: the window is the whole screen and belongs to
@@ -74,6 +76,7 @@ impl App {
             cursor: (0.0, 0.0),
             mods: ModifiersState::empty(),
             buttons: (false, false),
+            ime: None,
             locked: size,
             embedded: false,
             ended: None,
@@ -195,7 +198,37 @@ impl App {
             return;
         }
         self.sync_fullscreen();
+        self.sync_ime();
         self.draw();
+    }
+
+    /// Lets the input method work while the game takes typed text, with its
+    /// candidates at the caret.
+    fn sync_ime(&mut self) {
+        let area = self.session.text_area();
+        if area == self.ime {
+            return;
+        }
+        let Some(w) = &self.window else { return };
+        if area.is_some() != self.ime.is_some() {
+            w.set_ime_allowed(area.is_some());
+        }
+        if let Some((x, y, cw, ch)) = area {
+            let lb = self
+                .overlay
+                .as_ref()
+                .and_then(|(o, _)| o.letterbox(w.scale_factor()))
+                .unwrap_or_else(|| Letterbox::fit(window_size(w), self.size));
+            let (sx, sy) = (lb.w / f64::from(self.size.0), lb.h / f64::from(self.size.1));
+            w.set_ime_cursor_area(
+                winit::dpi::PhysicalPosition::new(
+                    lb.x + f64::from(x) * sx,
+                    lb.y + f64::from(y) * sy,
+                ),
+                winit::dpi::PhysicalSize::new(f64::from(cw) * sx, f64::from(ch) * sy),
+            );
+        }
+        self.ime = area;
     }
 
     fn draw(&mut self) {
@@ -349,6 +382,10 @@ impl ApplicationHandler for App {
                     (MouseButton::Right, ElementState::Released) => {
                         self.buttons.1 = false;
                         self.session.set_buttons(self.buttons.0, self.buttons.1);
+                        self.session.input(Input::RightUp(x, y))
+                    }
+                    (MouseButton::Middle, ElementState::Released) => {
+                        self.session.input(Input::MiddleUp(x, y))
                     }
                     _ => {}
                 }
@@ -363,6 +400,7 @@ impl ApplicationHandler for App {
                         .input(Input::Wheel(if y > 0.0 { 1 } else { -1 }));
                 }
             }
+            WindowEvent::Ime(Ime::Commit(text)) => self.session.text_input(&text),
             WindowEvent::KeyboardInput { event, .. } => {
                 let pressed = event.state == ElementState::Pressed;
                 if let PhysicalKey::Code(K::ControlLeft | K::ControlRight) = event.physical_key {

@@ -805,7 +805,13 @@ impl Windows {
     /// The message window, in the two passes the engine draws windows in:
     /// the base (`content` false), then face, text, name and the click-wait
     /// glyph (`content` true).
-    fn draw_message(&self, canvas: &mut Canvas, st: &DrawState, content: bool) {
+    fn draw_message(
+        &self,
+        canvas: &mut Canvas,
+        st: &DrawState,
+        message: Option<&Message>,
+        content: bool,
+    ) {
         let c = &self.cfg.message;
         let Some(base) = self.pic(&c.base_window) else {
             return;
@@ -815,7 +821,7 @@ impl Windows {
             blit_window_base(canvas, base, bx, by, st.window_color);
             return;
         }
-        let Some(m) = &self.message else { return };
+        let Some(m) = message else { return };
         // The face sits at the window's base position plus `face pos`,
         // under the text (Read).
         if let Some(f) = &m.face {
@@ -1000,14 +1006,36 @@ impl Windows {
         }
     }
 
+    /// The windows with a message of the caller in place of the current
+    /// one, shown whole: the bu editor's typed name and text. A line of
+    /// either is not wrapped again (`\n` ends a line).
+    pub fn draw_typed(&self, canvas: &mut Canvas, name: &str, text: &str, st: &DrawState<'_>) {
+        let mut style = self.style.clone();
+        style.line_length = i32::MAX / 2;
+        let glyphs = text::layout(text, &style, [255; 3]);
+        let message = Message {
+            name: text::layout(name, &style, [255; 3]),
+            revealed: glyphs.glyphs.len(),
+            text: glyphs,
+            face: None,
+            last_tick: 0,
+            done_ms: None,
+        };
+        self.draw_with(canvas, st, Some(&message));
+    }
+
     /// Draws all windows that are on, in order, over `canvas`.
     pub fn draw(&self, canvas: &mut Canvas, st: &DrawState<'_>) {
+        self.draw_with(canvas, st, self.message.as_ref());
+    }
+
+    fn draw_with(&self, canvas: &mut Canvas, st: &DrawState<'_>, message: Option<&Message>) {
         // Read: the engine draws every shown window's own picture first
         // (base and lamps or icons, in the order the windows were made), then
         // a second pass that draws what each window holds besides (the
         // message text, the system buttons), then the select window.
         if st.shown[0] {
-            self.draw_message(canvas, st, false);
+            self.draw_message(canvas, st, message, false);
         }
         if st.shown[1] {
             let g = &self.cfg.game;
@@ -1039,7 +1067,7 @@ impl Windows {
             self.draw_gauge_icons(canvas, st.now_ms);
         }
         if st.shown[0] {
-            self.draw_message(canvas, st, true);
+            self.draw_message(canvas, st, message, true);
         }
         if st.shown[3] {
             self.draw_gauge_anim(canvas, st.now_ms);

@@ -15,6 +15,8 @@ pub fn map(key: PhysicalKey) -> Option<KeyCode> {
         K::Space => KeyCode::Space,
         K::Escape => KeyCode::Escape,
         K::Tab => KeyCode::Tab,
+        K::Backspace => KeyCode::Other(0x08),
+        K::Delete => KeyCode::Other(0x2e),
         K::PageUp => KeyCode::PageUp,
         K::PageDown => KeyCode::PageDown,
         K::ArrowUp => KeyCode::Up,

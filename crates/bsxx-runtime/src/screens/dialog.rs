@@ -15,6 +15,8 @@ pub enum Yes {
     /// Restart the script, as the save and load screen's title button does.
     Reset,
     ResetJump(String),
+    /// Nothing: the box only tells something and has one button.
+    Close,
 }
 
 const PANEL: (i32, i32) = (420, 150);
@@ -40,6 +42,40 @@ impl Confirm {
         }
     }
 
+    /// A box that tells something; `\n` ends a line.
+    pub fn notice(message: &str, size: (u32, u32)) -> Confirm {
+        Confirm::new(message, Yes::Close, size)
+    }
+
+    fn buttons_shown(&self) -> usize {
+        if self.yes == Yes::Close {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// The message cut into lines that fit the panel (an ASCII character is
+    /// half as wide).
+    fn lines(&self) -> Vec<String> {
+        let room = PANEL.0 - 20;
+        let mut out = Vec::new();
+        for part in self.message.split('\n') {
+            let (mut line, mut w) = (String::new(), 0);
+            for c in part.chars() {
+                let cw = advance(c, FONT_PX);
+                if w + cw > room {
+                    out.push(std::mem::take(&mut line));
+                    w = 0;
+                }
+                line.push(c);
+                w += cw;
+            }
+            out.push(line);
+        }
+        out
+    }
+
     fn panel(&self) -> (i32, i32) {
         (
             (self.size.0 as i32 - PANEL.0) / 2,
@@ -50,12 +86,16 @@ impl Confirm {
     /// The rectangle of button 0 (yes) or 1 (no).
     fn rect(&self, i: usize) -> (i32, i32, i32, i32) {
         let (px, py) = self.panel();
-        let x = px + 40 + i as i32 * (PANEL.0 - 80 - BUTTON.0);
+        let x = if self.buttons_shown() == 1 {
+            px + (PANEL.0 - BUTTON.0) / 2
+        } else {
+            px + 40 + i as i32 * (PANEL.0 - 80 - BUTTON.0)
+        };
         (x, py + PANEL.1 - BUTTON.1 - 20, BUTTON.0, BUTTON.1)
     }
 
     fn at(&self, x: i32, y: i32) -> Option<usize> {
-        (0..2).find(|&i| {
+        (0..self.buttons_shown()).find(|&i| {
             let (rx, ry, w, h) = self.rect(i);
             (rx..rx + w).contains(&x) && (ry..ry + h).contains(&y)
         })
@@ -70,6 +110,7 @@ impl Confirm {
             Yes::Quit => ScreenResult::Quit,
             Yes::Reset => ScreenResult::Reset,
             Yes::ResetJump(l) => ScreenResult::ResetJump(l.clone()),
+            Yes::Close => ScreenResult::Resume,
         });
     }
 }
@@ -87,6 +128,14 @@ fn fill(canvas: &mut Canvas, rect: (i32, i32, i32, i32), rgba: [u8; 4]) {
     blit_part(canvas, &part, rect.0, rect.1, 255);
 }
 
+fn advance(ch: char, px: i32) -> i32 {
+    if ch.is_ascii() {
+        px / 2
+    } else {
+        px
+    }
+}
+
 /// Draws a line of text with the game's font; nothing without a font.
 /// `x` is the left edge, `y` the top.
 pub fn draw_text(ui: Option<&Windows>, canvas: &mut Canvas, text: &str, x: i32, y: i32, px: i32) {
@@ -100,7 +149,7 @@ pub fn draw_text(ui: Option<&Windows>, canvas: &mut Canvas, text: &str, x: i32, 
         if let Some(g) = fonts.glyph_in(face, ch, px, 1.0) {
             put_glyph(&mut bmp, &g, pen + g.dx, g.dy, [255, 255, 255], false, 0);
         }
-        pen += px;
+        pen += advance(ch, px);
     }
     let part = Part {
         x: 0,
@@ -153,26 +202,30 @@ impl Screen for Confirm {
             [255, 255, 255, 255],
         );
         fill(canvas, (px, py, PANEL.0, PANEL.1), [24, 24, 32, 255]);
-        let text_w = self.message.chars().count() as i32 * FONT_PX;
-        draw_text(
-            ctx.ui,
-            canvas,
-            &self.message,
-            px + (PANEL.0 - text_w) / 2,
-            py + 30,
-            FONT_PX,
-        );
-        for (i, label) in ["はい", "いいえ"].into_iter().enumerate() {
+        let lines = self.lines();
+        let step = FONT_PX + 4;
+        let top = if lines.len() > 1 { 12 } else { 30 };
+        for (n, line) in lines.iter().enumerate() {
+            let w: i32 = line.chars().map(|c| advance(c, FONT_PX)).sum();
+            let (x, y) = (px + (PANEL.0 - w) / 2, py + top + n as i32 * step);
+            draw_text(ctx.ui, canvas, line, x, y, FONT_PX);
+        }
+        let labels: &[&str] = if self.yes == Yes::Close {
+            &["OK"]
+        } else {
+            &["はい", "いいえ"]
+        };
+        for (i, label) in labels.iter().enumerate() {
             let r = self.rect(i);
             let shade = if self.hover == Some(i) { 120 } else { 70 };
             fill(canvas, r, [shade, shade, shade + 20, 255]);
-            let w = label.chars().count() as i32 * FONT_PX;
+            let w: i32 = label.chars().map(|c| advance(c, FONT_PX)).sum();
             draw_text(ctx.ui, canvas, label, r.0 + (r.2 - w) / 2, r.1 + 6, FONT_PX);
         }
     }
 
     fn buttons(&self) -> Vec<(i32, i32)> {
-        (0..2)
+        (0..self.buttons_shown())
             .map(|i| {
                 let r = self.rect(i);
                 (r.0 + r.2 / 2, r.1 + r.3 / 2)

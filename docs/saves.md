@@ -330,7 +330,7 @@ The game folder ships a `bsxx.ini`, and the game loads it from the data folder a
 
 ## Data store files
 
-`save\buex_ds00.dat` to `buex_ds35.dat`: one file for each cell of the data store grid in the museum's bu mode (36 cells, the number of `thumb_pos` entries in `museum_buex_layout`). A cell is empty when its file is missing or does not read. There is no hash and no length field. (Read from the code; no real file has been seen, so the thumbnail size and the meaning of most words are not checked on files.)
+`save\buex_ds00.dat` to `buex_ds35.dat`: one file for each cell of the data store grid in the museum's bu mode (36 cells, the number of `thumb_pos` entries in `museum_buex_layout`). A cell is empty when its file is missing or does not read. There is no hash and no length field. (Read from the code and checked on a file the original wrote: a 128 x 96 thumbnail.)
 
 The file is the editor's state in a fixed order, and `bsxx_format::budata` reads and writes it byte for byte:
 
@@ -338,11 +338,11 @@ The file is the editor's state in a fixed order, and `bsxx_format::budata` reads
 | --- | --- |
 | thumbnail | width x height x 4 bytes, the same size as a slot thumbnail (Read: the editor and the slot thumbnail buffer both take the size from the same two game-state fields) |
 | backdrop | 4 bytes: a flag (1 for a gallery CG), then page, index and variant; for a plain picture the page and the place in the page (Read: the flag picks the CG manager or a plain picture; a plain picture is number page times the thumbnails of a page plus place, in a list of names kept by the game state, the same list that `random bg` draws from) |
-| `--order--` | `u32 n`, then n character entries: 3 words, `u32 m`, m words (the switches of the character; the editor checks there are at least six) |
-| `--mesgwnd--` | one word, then two text records |
-| `--freemsg--` | `u32 n`, then n free messages: 2 words, 16 bytes, 2 words, a text record |
-| `--buinfo--` | the option word of the system object, the three dress counters, `u32 g`, then g tables of `u32 n` and n stage bytes (the same form as the dress part of a slot) |
+| `--order--` | `u32 n`, then n character entries from the front one: 3 words (character number from 1, flags with 2 = hidden, position as a float from -1 to 1), `u32 m` = 6, then the selected entry of the switch rows pose, view, stage, outfit, underwear and face |
+| `--mesgwnd--` | the window text size (-1, 0, 1), then the name and the body text records |
+| `--freemsg--` | `u32 n`, then n free messages: balloon (0 none, 1 rectangle, 2 ellipse), size (-1, 0, 1), the box (x, y, width, height), text colour, edge colour (0xAARRGGBB), a text record. Messages without text are left out |
+| `--buinfo--` | the effect option word, view position (float), view preset, global dress stage, `u32 g`, then g tables of `u32 n` and n stage bytes (the same form as the dress part of a slot) |
 
-The section names are plain ASCII with no terminator. A text record is seven words, then `u32 n` and n strings, each a `u32` length in UTF-16 units and the units. The file ends with the last table.
+The section names are plain ASCII with no terminator. A text record is seven words (cell width, line height, x, y, cursor column, cursor row, 1 for vertical writing), then `u32 n` and n lines, each a `u32` length in UTF-16 units and the units. The file ends with the last table.
 
-What the runtime does with it: the room writes the thumbnail of the stage, the backdrop bytes, one character entry for each of the five characters with the head words (character number, shown flag, 0; see [open guesses](guesses.md)) and six zero switches, empty message parts, a zero option word, and the live dress counters and stage bytes. Loading a slot takes the backdrop, the shown flags and the dress state back. The message parts are not modelled, so a file from the game keeps its message text only as far as the reader holds it.
+Loading a slot takes everything back: backdrop, order, positions, switches, texts, effect options, view and dress stages.

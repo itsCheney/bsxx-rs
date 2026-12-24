@@ -102,6 +102,38 @@ pub trait Room {
         let _ = (ctx, x, y);
     }
 
+    /// The pointer moved; `hover` is what [`Room::hit`] finds there.
+    fn pointer(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32, hover: Option<u32>) {
+        let _ = (ctx, x, y, hover);
+    }
+
+    /// The left button came up.
+    fn release(&mut self, ctx: &mut ScreenCtx) {
+        let _ = ctx;
+    }
+
+    /// The right or middle button; true when the room used it.
+    fn button(&mut self, ctx: &mut ScreenCtx, ev: Input) -> bool {
+        let _ = (ctx, ev);
+        false
+    }
+
+    /// A key; true when the room used it.
+    fn key(&mut self, ctx: &mut ScreenCtx, key: KeyCode) -> bool {
+        let _ = (ctx, key);
+        false
+    }
+
+    /// Text the input method committed.
+    fn text(&mut self, ctx: &mut ScreenCtx, text: &str) {
+        let _ = (ctx, text);
+    }
+
+    /// Where typed text goes, when the room takes text now.
+    fn text_area(&self) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
+
     /// The wheel turned over a point; positive is up.
     fn wheel(&mut self, ctx: &mut ScreenCtx, x: i32, y: i32, delta: i32) {
         let _ = (ctx, x, y, delta);
@@ -456,6 +488,13 @@ impl Screen for Museum {
                     button::play(ctx, SysSound::Check);
                 }
                 self.hover = at;
+                if let Some(r) = &mut self.room {
+                    let room = match at {
+                        Some(Hit::Room(id)) => Some(id),
+                        _ => None,
+                    };
+                    r.pointer(ctx, x, y, room);
+                }
             }
             Input::Down(x, y) => {
                 self.pointer = (x, y);
@@ -471,6 +510,9 @@ impl Screen for Museum {
             Input::Up(x, y) => {
                 self.hover = self.hit_at(x, y);
                 self.held = false;
+                if let Some(r) = &mut self.room {
+                    r.release(ctx);
+                }
             }
             Input::Wheel(d) => {
                 // Read: the museum passes the wheel on only for the CG
@@ -481,6 +523,12 @@ impl Screen for Museum {
                     r.wheel(ctx, x, y, d);
                 }
             }
+            Input::RightDown(..)
+            | Input::RightUp(..)
+            | Input::MiddleDown(..)
+            | Input::MiddleUp(..)
+                if self.room.as_mut().is_some_and(|r| r.button(ctx, ev)) => {}
+            Input::Key(k) if self.room.as_mut().is_some_and(|r| r.key(ctx, k)) => {}
             Input::RightDown(..) | Input::Key(KeyCode::Tab) => {
                 if self.room.as_mut().is_some_and(|r| r.back(ctx)) {
                     self.check_finished(ctx);
@@ -490,6 +538,16 @@ impl Screen for Museum {
             }
             _ => {}
         }
+    }
+
+    fn text(&mut self, ctx: &mut ScreenCtx, text: &str) {
+        if let Some(r) = &mut self.room {
+            r.text(ctx, text);
+        }
+    }
+
+    fn text_area(&self) -> Option<(i32, i32, i32, i32)> {
+        self.room.as_ref()?.text_area()
     }
 
     fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas) {

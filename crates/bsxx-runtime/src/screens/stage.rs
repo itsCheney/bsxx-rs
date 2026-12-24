@@ -66,6 +66,26 @@ fn entry<'a>(name: &'a str, first: bool, bust: &str) -> Entry<'a> {
     plain(if cutin { KIND_CUTIN } else { 2 }, name)
 }
 
+/// The background names `random bg` picks from: every picture name that the
+/// whole of `[main window] bg signature` (a regular expression) matches, in
+/// the order of the engine's name table, by code unit (Read: the engine goes
+/// through the table of the graphics archives once, at start-up).
+pub(crate) fn background_names(
+    assets: &mut dyn crate::picture::Assets,
+    cfg: Option<&bsxx_format::cfg::Config>,
+) -> Vec<String> {
+    let re = cfg
+        .and_then(|c| c.get("main window", "bg signature"))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .and_then(crate::regex::Regex::new);
+    let Some(re) = re else { return Vec::new() };
+    let mut names = assets.picture_names();
+    names.retain(|n| re.is_match(n));
+    names.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    names
+}
+
 /// How a character picture is put together on a screen.
 pub fn bustup_options(ctx: &mut ScreenCtx, name: &str) -> bustup::Options {
     let (eyes, stages) = bustup::cfg_counts(ctx.cfg);

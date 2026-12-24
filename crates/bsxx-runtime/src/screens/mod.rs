@@ -69,6 +69,10 @@ pub enum Input {
     RightDown(i32, i32),
     /// The middle button (the wheel) went down.
     MiddleDown(i32, i32),
+    /// The middle button came up.
+    MiddleUp(i32, i32),
+    /// The right button came up.
+    RightUp(i32, i32),
     Key(KeyCode),
     Wheel(i32),
 }
@@ -288,6 +292,17 @@ pub trait Screen {
     /// An input event. Ask for a close or a push with `ctx.close` and
     /// `ctx.push`.
     fn input(&mut self, ctx: &mut ScreenCtx, ev: Input);
+
+    /// Text the input method committed.
+    fn text(&mut self, ctx: &mut ScreenCtx, text: &str) {
+        let _ = (ctx, text);
+    }
+
+    /// Where typed text goes (x, y, width, height), when the screen takes
+    /// text now.
+    fn text_area(&self) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
 
     /// Draws over the canvas, which holds the scene. A screen that covers
     /// everything may paint over the scene first.

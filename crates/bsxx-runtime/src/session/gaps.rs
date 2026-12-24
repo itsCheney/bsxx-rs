@@ -380,27 +380,12 @@ impl Session {
         }
     }
 
-    /// The names `random bg` picks from: every picture name that the whole
-    /// of `[main window] bg signature` (a regular expression) matches, in
-    /// the order of the engine's name table (Read: the engine goes through
-    /// the table of the graphics archives once, at start-up).
+    /// The names `random bg` picks from (see
+    /// [`crate::screens::stage::background_names`]).
     fn bg_names(&mut self) -> &[String] {
         if self.bg_list.is_none() {
-            let sig = self
-                .game_cfg()
-                .and_then(|c| c.get("main window", "bg signature"))
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty());
-            let re = sig.as_deref().and_then(crate::regex::Regex::new);
-            let list = match re {
-                Some(re) => self
-                    .assets
-                    .picture_names()
-                    .into_iter()
-                    .filter(|n| re.is_match(n))
-                    .collect(),
-                None => Vec::new(),
-            };
+            let cfg = self.game_cfg.as_ref();
+            let list = crate::screens::stage::background_names(self.assets.as_mut(), cfg);
             self.bg_list = Some(list);
         }
         self.bg_list.as_deref().unwrap_or(&[])

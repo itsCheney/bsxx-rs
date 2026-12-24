@@ -40,6 +40,50 @@ impl Regex {
         let t: Vec<char> = text.chars().collect();
         match_alts(&self.alts, &t, 0, &mut |end| end == t.len())
     }
+
+    /// When the whole text matches, `to` with `$1` to `$9` replaced by what
+    /// the groups of the pattern's top level matched.
+    pub fn rewrite(&self, text: &str, to: &str) -> Option<String> {
+        let [seq] = self.alts.as_slice() else {
+            return None;
+        };
+        let t: Vec<char> = text.chars().collect();
+        let mut groups = Vec::new();
+        if !capture(seq, &t, 0, &mut groups) {
+            return None;
+        }
+        let mut out = String::new();
+        let mut cs = to.chars().peekable();
+        while let Some(c) = cs.next() {
+            match cs.peek().and_then(|d| d.to_digit(10)) {
+                Some(n) if c == '$' && n > 0 => {
+                    cs.next();
+                    let g = groups.get(n as usize - 1).copied().unwrap_or((0, 0));
+                    out.extend(&t[g.0..g.1]);
+                }
+                _ => out.push(c),
+            }
+        }
+        Some(out)
+    }
+}
+
+/// [`match_seq`] to the end of the text, noting the span of each group.
+fn capture(seq: &[(Node, Repeat)], t: &[char], i: usize, groups: &mut Vec<(usize, usize)>) -> bool {
+    let Some(((node, rep), rest)) = seq.split_first() else {
+        return i == t.len();
+    };
+    repeat(node, *rep, 0, t, i, &mut |j| {
+        let group = matches!(node, Node::Group(_));
+        if group {
+            groups.push((i, j));
+        }
+        let found = capture(rest, t, j, groups);
+        if group && !found {
+            groups.pop();
+        }
+        found
+    })
 }
 
 fn parse_alts(c: &[char], pos: &mut usize, nested: bool) -> Option<Vec<Vec<(Node, Repeat)>>> {
@@ -248,6 +292,13 @@ mod tests {
         assert!(m("bg0[0-9][0-9]{3}a[a-z]", "bg01234ab"));
         assert!(!m("bg0[0-9][0-9]{3}a[a-z]", "bg11234ab"));
         assert!(m("bg0[0-9][0-9]{3}a[a-z][0-9]", "bg01234ab9"));
+    }
+
+    #[test]
+    fn rewrites_with_groups() {
+        let r = Regex::new("(bg[0-9]{5})a([a-z])").unwrap();
+        assert_eq!(r.rewrite("bg01001ac", "$1b$2"), Some("bg01001bc".into()));
+        assert_eq!(r.rewrite("bg01001bc", "$1b$2"), None);
     }
 
     #[test]
