@@ -24,8 +24,7 @@ use std::collections::BTreeMap;
 /// Lists in the museum item of the common file (Read from the samples).
 const MUSEUM_LISTS: usize = 10;
 
-/// Colour adjustment of a new object manager: on, no colours. The background
-/// colour comes from the game's config when a save is made.
+/// Colour adjustment of a new object manager: on, no colours.
 const MANAGER_COLOUR: ColourAdjust = ColourAdjust {
     enabled: 1,
     script: (0, 0),
@@ -85,21 +84,6 @@ fn reserved_node() -> SlotObject {
             extra: Some(reserved_extra()),
         },
     }
-}
-
-/// `*0xAARRGGBB` of the config: the operator character and the colour.
-fn parse_colour(v: &str) -> Option<(u32, u32)> {
-    let mut cs = v.trim().chars();
-    let op = cs.next()?;
-    if !matches!(op, '*' | '+' | '-' | '/' | '&' | '^') {
-        return None;
-    }
-    let hex = cs.as_str().trim();
-    let hex = hex
-        .strip_prefix("0x")
-        .or(hex.strip_prefix("0X"))
-        .unwrap_or(hex);
-    Some((op as u32, u32::from_str_radix(hex, 16).ok()?))
 }
 
 /// Saved data the session has no state of its own for.
@@ -268,6 +252,12 @@ impl Session {
             c.load_slot_table(page, id, l.flag_table.count, &l.flag_table.rest);
         }
         if let Some(l) = &save.layers {
+            // In place before the character pictures are built, which take it.
+            self.colour = crate::tint::ColourState {
+                enabled: l.colour.enabled != 0,
+                script: l.colour.script,
+                background: l.colour.background,
+            };
             for o in &l.objects {
                 self.place_object(o);
             }
@@ -350,20 +340,11 @@ impl Session {
         }
         let id = slot.id;
         self.saves.objects.push((id, o.clone()));
-    }
-
-    /// The colour adjustment of the object manager for a save: what the
-    /// loaded file held, with the background colour taken from the game's
-    /// `[bu color adjustment]` for the first layer when that section exists.
-    fn colour_for_save(&self, kept: Option<ColourAdjust>) -> ColourAdjust {
-        let mut c = kept.unwrap_or(MANAGER_COLOUR);
-        let sec = self
-            .game_cfg()
-            .and_then(|g| g.section("bu color adjustment"));
-        if let (Some(sec), Some(bg)) = (sec, self.layers.slots.first()) {
-            c.background = sec.get(&bg.name).and_then(parse_colour).unwrap_or((0, 0));
+        // Read: the background is loaded like the script loads one, so its
+        // colour comes from the config again and not from the file.
+        if matches!(o.kind, 1 | 0x81) {
+            self.colour.background = crate::tint::of_background(self.game_cfg(), &o.name);
         }
-        c
     }
 
     /// One layer slot as a save node, or `None` for a free slot.
@@ -654,7 +635,11 @@ impl Session {
         self.options.dress.store(&mut s.costume_stage, |c| c.stage);
         let objects = self.objects_for_save();
         let gauge = self.gauge_for_slot(s.generation);
-        let colour = self.colour_for_save(s.layers.as_ref().map(|l| l.colour));
+        let colour = ColourAdjust {
+            enabled: u8::from(self.colour.enabled),
+            script: self.colour.script,
+            background: self.colour.background,
+        };
         if let Some(l) = &mut s.layers {
             l.objects = objects;
             l.colour = colour;

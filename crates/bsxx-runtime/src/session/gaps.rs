@@ -191,6 +191,13 @@ impl Session {
             self.random_command(&cmd[7..]);
             return true;
         }
+        if lower.starts_with("color adjustment") {
+            // Read: a character picture takes the colour when it is built or
+            // blinks, so the ones on the screen keep theirs until then.
+            let rest = cmd["color adjustment".len()..].trim_start_matches([' ', '\t']);
+            self.colour.command(rest);
+            return true;
+        }
         if lower == "store flags" {
             self.flags_stored = (self.skip, self.auto);
             self.skip = false;

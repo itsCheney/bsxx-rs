@@ -102,6 +102,7 @@ Save files, see [../saves.md](../saves.md):
 | Play-time block: singleton, write, read | 0x45BFE0, 0x45BEB0, 0x45BF40 |
 | VM state: write, read | 0x44BAC0, 0x44BC60 |
 | Object manager: write, read | 0x42C540, 0x42C6D0 |
+| Colour adjustment: `color adjustment` command; manager set enabled, script colour, background colour, get the active one; tint of the character surface; operator dispatch; pixel functions for `*`, `+`, `-`, `/`, `&`, `^` | 0x418030; 0x454BE0, 0x42C3F0, 0x42C480, 0x42C510; 0x4FA740; 0x4935C0; 0x491400, 0x490FD0, 0x4914C0, 0x491540, 0x491740, 0x491870 |
 | Slot viewer (reads the info record) | 0x4E2C10 |
 | `buex_ds%02d.dat` writer | 0x4AEC20 |
 

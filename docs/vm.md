@@ -121,5 +121,5 @@ Message voices start from the message opcode (0x1D), not from a sound opcode. No
 
 ## Not known yet
 
-- What a few `system` commands do (`sync`, `color adjustment`, the scene table); see [engine.md](engine.md) for the list.
+- What a few `system` commands do (`sync`, the scene table); see [engine.md](engine.md) for the list.
 - Float variables and how they turn into integers.

@@ -204,3 +204,53 @@ fn the_bgm_selector_swaps_the_name_and_restarts_the_track() {
     crate::screens::config::push_volumes(&o, s.sound_mut().unwrap());
     assert_eq!(playing(&s), ["bgm13"]);
 }
+
+#[test]
+fn a_background_colours_the_characters() {
+    let make = || {
+        let mut m = assets();
+        let cfg = "[main window]\n[bu color adjustment]\nbg01a = *0xff80ff00\n";
+        m.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+        m.add("bu01f0011a", solid(W, H, [200, 100, 50, 255]));
+        m
+    };
+    fn bu(a: &mut Asm) {
+        a.engine(0x1E, &[S("bu01f0011a11"), I(3)]);
+    }
+    let run = |a: &Asm| {
+        let mut s = session(a, make());
+        s.run_until_blocked(1000).unwrap();
+        let p = s.layers.slots[1].picture.clone().unwrap();
+        (
+            p.parts[0].rgba[..4].to_vec(),
+            s.save_slot().layers.unwrap().colour,
+        )
+    };
+    // the background's own colour
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("bg01a"), I(1)]);
+    bu(&mut a);
+    a.quit();
+    let (px, saved) = run(&a);
+    assert_eq!(px, [100, 99, 0, 255]);
+    assert_eq!(saved.background, ('*' as u32, 0xff80_ff00));
+    // the script's wins, and stays over the next background
+    let mut a = Asm::new();
+    a.engine(0x37, &[S("color adjustment +0xff010203")]);
+    a.engine(0x1E, &[S("bg01a"), I(1)]);
+    bu(&mut a);
+    a.quit();
+    assert_eq!(run(&a).0, [200, 101, 52, 255]);
+    // off, and a background without an entry
+    for (cmd, bg) in [
+        ("color adjustment off", "bg01a"),
+        ("color adjustment on", "bg03"),
+    ] {
+        let mut a = Asm::new();
+        a.engine(0x37, &[S(cmd)]);
+        a.engine(0x1E, &[S(bg), I(1)]);
+        bu(&mut a);
+        a.quit();
+        assert_eq!(run(&a).0, [200, 100, 50, 255]);
+    }
+}

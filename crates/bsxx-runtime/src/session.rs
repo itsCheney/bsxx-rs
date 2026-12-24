@@ -452,6 +452,8 @@ pub struct Session {
     /// The camera positions of `[main window] camera pos db` by picture
     /// name; the view's look-at mode reads it (empty without the key).
     camera_db: BTreeMap<String, (i32, i32)>,
+    /// The colour adjustment of the character pictures.
+    pub(crate) colour: crate::tint::ColourState,
     /// The movie that plays, and what opens one (see `session/gaps.rs`).
     pub(crate) movie: Option<crate::movie::Playing>,
     pub(crate) movie_loader: Option<crate::movie::MovieLoader>,
@@ -563,6 +565,7 @@ impl Session {
             ui_hidden: false,
             chart: None,
             camera_db: BTreeMap::new(),
+            colour: Default::default(),
             movie: None,
             movie_loader: crate::movie::default_loader(),
             config,
@@ -596,6 +599,7 @@ impl Session {
     pub(crate) fn clear_scene(&mut self) {
         self.tasks.clear();
         self.layers.clear();
+        self.colour = Default::default();
         self.wait = Wait::None;
         self.message = None;
         self.transition = None;
@@ -1755,7 +1759,7 @@ impl Session {
                         Some(bl) if bl.frame < b.frames() => bl.frame,
                         _ => 0,
                     };
-                    let pic = Rc::new(b.render(frame));
+                    let pic = Rc::new(b.render_tinted(frame, self.colour.active()));
                     set = Some(b);
                     (Some(pic), State::Visible)
                 }
@@ -1797,10 +1801,11 @@ impl Session {
     fn step_blinks(&mut self) -> bool {
         let now = self.now_ms;
         let mut changed = false;
+        let tint = self.colour.active();
         for s in self.layers.slots.iter_mut() {
             let Some(b) = s.blink.as_mut() else { continue };
             if b.step(now, &mut self.crt) {
-                s.picture = Some(Rc::new(b.set.render(b.frame)));
+                s.picture = Some(Rc::new(b.set.render_tinted(b.frame, tint)));
                 changed = true;
             }
         }
@@ -1883,6 +1888,7 @@ impl Session {
                 self.tasks.finish_all(&mut self.layers);
                 self.tasks.clear();
                 self.layers.clear();
+                self.colour.background = crate::tint::of_background(self.game_cfg(), name);
                 let p = self.layers.alloc(kind, name);
                 self.set_picture(p, name);
             }
@@ -2727,6 +2733,10 @@ impl Session {
                 match (self.layers.index(layer), name) {
                     (Some(p), Some(n)) if !self.layers.slots[p].is_free() => {
                         self.mark_cg(&n);
+                        if p == 0 {
+                            self.colour.background =
+                                crate::tint::of_background(self.game_cfg(), &n);
+                        }
                         self.set_picture(p, &n)
                     }
                     _ => self.report(format!("image_replace on layer {layer}")),

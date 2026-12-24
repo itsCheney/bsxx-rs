@@ -43,6 +43,10 @@ fn make_thumb(ctx: &mut ScreenCtx, images: &[String]) -> Option<Part> {
     let (w, h) = ctx.size;
     let mut canvas = Canvas::new(w, h);
     let mut any = false;
+    // The background of the scene colours its characters.
+    let tint = images.first().map_or((0, 0), |n| {
+        crate::tint::of_background(ctx.cfg, picture_name(n))
+    });
     for (n, name) in images.iter().enumerate() {
         if bustup::is_bustup_name(name) {
             // A character as the scene shows it (Read: loaded as kind 3).
@@ -54,7 +58,8 @@ fn make_thumb(ctx: &mut ScreenCtx, images: &[String]) -> Option<Part> {
                 start_stage: ctx.options.dress.start_stage(name),
                 ..base
             };
-            if let Some(p) = bustup::load_bustup(ctx.assets, name, &opts) {
+            let set = bustup::build_bustup(ctx.assets, name, &opts);
+            if let Some(p) = set.map(|b| b.render_tinted(0, tint)) {
                 blit(&mut canvas, &p, 0, 0, 255);
                 any = true;
             } else {

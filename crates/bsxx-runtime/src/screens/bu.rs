@@ -98,6 +98,8 @@ pub struct BuRoom {
     voice: Option<BgvRoom>,
     /// What the backdrop was made from, for the data store.
     backdrop_src: Option<Source>,
+    /// The colour the backdrop gives the characters.
+    tint: crate::tint::Adjust,
     store_ui: StoreUi,
     /// Size of a slot thumbnail.
     thumb: (u32, u32),
@@ -214,6 +216,7 @@ impl BuRoom {
             cg,
             backdrop: None,
             backdrop_src: None,
+            tint: (0, 0),
             store_ui,
             thumb: super::saveload::thumbnail_size(ctx.cfg, (w, h)),
             slots: Vec::new(),
@@ -335,9 +338,30 @@ impl BuRoom {
                 let cx = canvas.width as i32 * slot / (n as i32 + 1);
                 let x = cx - part.width as i32 / 2;
                 let y = canvas.height as i32 - part.height as i32;
-                blit_part(canvas, part, x, y, 255);
+                let mut part = part.clone();
+                crate::tint::apply(&mut part.rgba, self.tint);
+                blit_part(canvas, &part, x, y, 255);
             }
         }
+    }
+
+    /// Shows `src` behind the characters, which take its colour.
+    fn set_backdrop(&mut self, ctx: &mut ScreenCtx, src: Option<Source>) {
+        self.backdrop = src.as_ref().and_then(|s| self.compose(ctx, s));
+        let name = match &src {
+            Some(Source::Picture(n)) => Some(n.as_str()),
+            Some(Source::Cg(p, i, v)) => self
+                .cg
+                .as_ref()
+                .and_then(|(dat, _)| {
+                    let set = dat.pages.get(*p)?.get(*i)?.variants.get(*v)?;
+                    dat.names.get(*set.images.first()? as usize)
+                })
+                .map(|n| n.as_str()),
+            None => None,
+        };
+        self.tint = name.map_or((0, 0), |n| crate::tint::of_background(ctx.cfg, n));
+        self.backdrop_src = src;
     }
 
     /// The backdrop as the four bytes of a slot file: a CG flag, then page,
@@ -391,11 +415,7 @@ impl BuRoom {
 
     /// Takes an arrangement from a slot.
     fn apply(&mut self, ctx: &mut ScreenCtx, data: &bsxx_format::budata::BuStore) {
-        self.backdrop_src = self.backdrop_from(data.backdrop);
-        self.backdrop = self
-            .backdrop_src
-            .clone()
-            .and_then(|s| self.compose(ctx, &s));
+        self.set_backdrop(ctx, self.backdrop_from(data.backdrop));
         for (i, on) in self.shown.iter_mut().enumerate() {
             *on = data
                 .characters
@@ -709,8 +729,7 @@ impl Room for BuRoom {
                     .get((i - ID_THUMB0) as usize)
                     .map(|e| e.1.clone());
                 if let Some(s) = src {
-                    self.backdrop = self.compose(ctx, &s);
-                    self.backdrop_src = Some(s);
+                    self.set_backdrop(ctx, Some(s));
                 }
             }
             _ => {}

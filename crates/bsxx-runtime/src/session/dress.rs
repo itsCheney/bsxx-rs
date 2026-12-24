@@ -102,7 +102,10 @@ impl Session {
             let (picture, blink) = match same {
                 Some(v) => v,
                 None => match self.fetch_bustup(&name) {
-                    Some(b) => (Some(Rc::new(b.render(0))), None),
+                    Some(b) => (
+                        Some(Rc::new(b.render_tinted(0, self.colour.active()))),
+                        None,
+                    ),
                     None => (None, None),
                 },
             };

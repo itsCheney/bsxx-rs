@@ -28,6 +28,7 @@ mod regex;
 pub mod saves;
 pub mod screens;
 pub mod session;
+pub mod tint;
 pub mod trace;
 pub mod transition;
 pub mod windows;

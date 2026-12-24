@@ -234,6 +234,17 @@ impl Bustup {
     }
 }
 
+impl Bustup {
+    /// The picture with eye frame `frame`, tinted (see [`crate::tint`]).
+    pub fn render_tinted(&self, frame: u32, tint: crate::tint::Adjust) -> Picture {
+        let mut p = self.render(frame);
+        for part in &mut p.parts {
+            crate::tint::apply(&mut part.rgba, tint);
+        }
+        p
+    }
+}
+
 /// Collects the parts of the character picture `name`; `None` when no body
 /// is found.
 pub fn build_bustup(assets: &mut dyn Assets, name: &str, opts: &Options) -> Option<Bustup> {
