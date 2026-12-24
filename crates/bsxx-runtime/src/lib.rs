@@ -33,6 +33,7 @@ pub mod session;
 pub mod tint;
 pub mod trace;
 pub mod transition;
+pub mod variants;
 pub mod windows;
 
 #[cfg(test)]

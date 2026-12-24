@@ -10,11 +10,11 @@
 //! [`ScreenResult::Replay`]).
 
 use super::button::Strip;
-use super::cg::{draw_base, inside, picture_name, strip_entry, Placed, PAGE_ICONS, SLOTS, THUMB};
+use super::cg::{draw_base, inside, strip_entry, Placed, PAGE_ICONS, SLOTS, THUMB};
 use super::draw::{draw_number, fill, scale_box};
 use super::museum::Room;
+use super::stage::Stage;
 use super::{DrawCtx, ScreenCtx, ScreenResult};
-use crate::bustup;
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{load_picture, Part, Picture};
 use bsxx_format::scenedat::SceneDat;
@@ -40,40 +40,13 @@ const OV_SLOT0: u32 = 0x100;
 
 /// The pictures of a scene drawn over each other and scaled to a thumbnail.
 fn make_thumb(ctx: &mut ScreenCtx, images: &[String]) -> Option<Part> {
-    let (w, h) = ctx.size;
-    let mut canvas = Canvas::new(w, h);
-    let mut any = false;
-    // The background of the scene colours its characters.
-    let tint = images.first().map_or((0, 0), |n| {
-        crate::tint::of_background(ctx.cfg, picture_name(n))
-    });
-    for (n, name) in images.iter().enumerate() {
-        if bustup::is_bustup_name(name) {
-            // A character as the scene shows it (Read: loaded as kind 3).
-            let (eyes, stages) = bustup::cfg_counts(ctx.cfg);
-            let base = bustup::Options::default();
-            let opts = bustup::Options {
-                eye_frames: eyes.unwrap_or(base.eye_frames),
-                outfit_stages: stages.unwrap_or(base.outfit_stages),
-                start_stage: ctx.options.dress.start_stage(name),
-                ..base
-            };
-            let set = bustup::build_bustup(ctx.assets, name, &opts);
-            if let Some(p) = set.map(|b| b.render_tinted(0, tint)) {
-                blit(&mut canvas, &p, 0, 0, 255);
-                any = true;
-            } else {
-                ctx.report(format!("scene picture not found: {name:?}"));
-            }
-        } else if let Some(p) = load_picture(ctx.assets, picture_name(name), w, h) {
-            blit(&mut canvas, &p, 0, 0, 255);
-            any = true;
-        } else if n + 1 < images.len() {
-            // The last one is the caption, which some games do not ship.
-            ctx.report(format!("scene picture not found: {name:?}"));
-        }
+    // The last one is the caption, which some games do not ship.
+    let stage = Stage::load(ctx, images.iter().map(String::as_str), true);
+    if stage.is_empty() {
+        return None;
     }
-    any.then(|| scale_box(&canvas, THUMB.0, THUMB.1))
+    let canvas = stage.compose(ctx.size, ctx.options.effects);
+    Some(scale_box(&canvas, THUMB.0, THUMB.1))
 }
 
 /// The overlay's look.

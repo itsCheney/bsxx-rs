@@ -4,12 +4,14 @@
 use crate::actions::{projectile_end, Motion, Named, PartsAnim, PartsCommand, Task, Tasks};
 use crate::bustup::{Blink, CrtRand};
 use crate::clock::{Rng, SplitMix64};
-use crate::compose::{compose_slots, compose_slots_where, Canvas};
+use crate::compose::{compose_slots_where, Canvas};
 use crate::layers::{is_effect_kind, Layers, Slot, State};
 use crate::picture::{load_picture, Assets, Picture};
+use crate::screens::config::FX_UNDER_HAIR;
 use crate::screens::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::trace::{trace_args, trace_call};
 use crate::transition;
+use crate::variants::{is_parts, kind_shown, Variants, FX_MASKS};
 use crate::windows::{DrawState, Windows};
 use bsxx_format::cgdat::CgDat;
 use bsxx_format::datadb::DataDb;
@@ -56,7 +58,7 @@ pub struct Config {
     /// the game; the player can switch it).
     pub hair: bool,
     /// Text added to a body name to get its hair picture. Comes from
-    /// bsxx.cfg ([main window] `hair suffix`); not read yet.
+    /// bsxx.cfg ([main window] `hair suffix`).
     pub hair_suffix: String,
     /// Frames in the eye strip of a face. Comes from bsxx.cfg ([bustup
     /// setting] `eye pattern`, read when the session starts; 6 when the key is
@@ -398,6 +400,8 @@ pub struct Session {
     /// Ids of the slots of the last commit (drawn ones and screen effects);
     /// they are the ones an animation shows.
     committed_ids: BTreeSet<u64>,
+    /// The effect switches the scene was last drawn with.
+    shown_effects: u32,
     /// An animation changed a committed slot since the last commit: the
     /// screen is composed from the live layer list, not the snapshot.
     live: bool,
@@ -539,6 +543,7 @@ impl Session {
             display: Canvas::new(config.width, config.height),
             committed: Vec::new(),
             committed_ids: BTreeSet::new(),
+            shown_effects: 0,
             live: false,
             aux: None,
             flash: None,
@@ -585,6 +590,9 @@ impl Session {
         let (eyes, stages) = crate::bustup::cfg_counts(s.game_cfg.as_ref());
         s.config.eye_frames = eyes.unwrap_or(s.config.eye_frames);
         s.config.outfit_stages = stages.unwrap_or(s.config.outfit_stages);
+        if s.game_cfg.is_some() {
+            s.config.hair_suffix = crate::bustup::hair_suffix(s.game_cfg.as_ref());
+        }
         if let Some(c) = &s.game_cfg {
             crate::screens::config::default_volumes(&mut s.options, c);
             crate::screens::config::default_window_color(&mut s.options, c);
@@ -888,13 +896,16 @@ impl Session {
     /// hides them while one character is selected).
     fn scene_without_bustups(&self) -> Canvas {
         let (w, h) = (self.config.width, self.config.height);
+        let fx = self.options.effects;
         let shown = Some(&self.display);
         if self.live {
-            compose_slots_where(&self.layers.slots, w, h, self.view.cur, shown, |s| {
-                s.kind != 3 && self.committed_ids.contains(&s.id)
+            compose_slots_where(&self.layers.slots, w, h, self.view.cur, shown, fx, |s| {
+                s.kind != 3 && self.committed_ids.contains(&s.id) && self.shows(s)
             })
         } else {
-            compose_slots_where(&self.committed, w, h, self.view.cur, shown, |s| s.kind != 3)
+            compose_slots_where(&self.committed, w, h, self.view.cur, shown, fx, |s| {
+                s.kind != 3 && self.shows(s)
+            })
         }
     }
 
@@ -961,6 +972,9 @@ impl Session {
             self.movie_canvas().unwrap_or_else(|| self.shown())
         };
         screen.opened(&scene);
+        if self.has_masks() && self.movie_canvas().is_none() {
+            screen.thumbnail_from(&self.thumbnail_scene());
+        }
         self.screens.push(screen);
     }
 
@@ -1458,13 +1472,58 @@ impl Session {
     /// and eye frame show without a new commit; otherwise from the list as
     /// it was at the commit.
     fn compose_committed(&self, shown: Option<&Canvas>) -> Canvas {
+        self.compose_with(shown, self.options.effects & !FX_MASKS)
+    }
+
+    /// The picture a thumbnail of a save slot is made from: what the screen
+    /// will show, with the masks of its pictures.
+    pub(crate) fn thumbnail_scene(&self) -> Canvas {
+        if !self.has_masks() {
+            return self.snapshot_final();
+        }
+        let fx = self.options.effects | FX_MASKS;
+        self.draw_over(self.compose_with(Some(&self.display), fx))
+    }
+
+    fn has_masks(&self) -> bool {
+        let slots = if self.live {
+            &self.layers.slots
+        } else {
+            &self.committed
+        };
+        slots
+            .iter()
+            .filter_map(|s| s.variants.as_ref())
+            .any(|v| v.mask.is_some() || v.ahe_mask.is_some())
+    }
+
+    fn compose_with(&self, shown: Option<&Canvas>, fx: u32) -> Canvas {
         let (w, h) = (self.config.width, self.config.height);
         if self.live {
-            compose_slots_where(&self.layers.slots, w, h, self.view.cur, shown, |s| {
-                self.committed_ids.contains(&s.id)
+            compose_slots_where(&self.layers.slots, w, h, self.view.cur, shown, fx, |s| {
+                self.committed_ids.contains(&s.id) && self.shows(s)
             })
         } else {
-            compose_slots(&self.committed, w, h, self.view.cur, shown)
+            compose_slots_where(&self.committed, w, h, self.view.cur, shown, fx, |s| {
+                self.shows(s)
+            })
+        }
+    }
+
+    /// Whether the effect switches let a layer show.
+    fn shows(&self, s: &Slot) -> bool {
+        kind_shown(s.kind, self.options.effects, self.tasks.has_script(s.id))
+    }
+
+    /// Draws the scene again after the effect switches changed.
+    fn effects_after(&mut self) {
+        let fx = self.options.effects;
+        let changed = std::mem::replace(&mut self.shown_effects, fx) ^ fx;
+        if changed & FX_UNDER_HAIR != 0 {
+            self.reload_bustups();
+        }
+        if changed != 0 {
+            self.recompose();
         }
     }
 
@@ -1665,13 +1724,7 @@ impl Session {
             .map(|s| s.id)
             .collect();
         self.live = false;
-        let new = compose_slots(
-            &self.committed,
-            self.config.width,
-            self.config.height,
-            self.view.cur,
-            Some(&old),
-        );
+        let new = self.compose_committed(Some(&old));
         // A number without a kernel ends the transition at once, as the
         // original does.
         if !transition::is_supported(id) && !self.skip {
@@ -1752,7 +1805,7 @@ impl Session {
     /// frame.
     fn fetch_bustup(&mut self, name: &str) -> Option<Rc<crate::bustup::Bustup>> {
         let opts = crate::bustup::Options {
-            hair: self.config.hair,
+            hair: self.config.hair && self.options.effects & FX_UNDER_HAIR != 0,
             hair_suffix: self.config.hair_suffix.clone(),
             eye_frames: self.config.eye_frames,
             outfit_stages: self.config.outfit_stages,
@@ -1809,6 +1862,17 @@ impl Session {
         s.picture = pic;
         s.state = state;
         s.blink = blink;
+        let (id, kind) = (s.id, s.kind);
+        s.variants = Variants::load(self.assets.as_mut(), self.game_cfg.as_ref(), kind, name);
+        if is_parts(kind) {
+            // Read: a parts object looks for a script with the name of its
+            // new picture and starts it; the old one ends either way.
+            self.tasks.drop_script(id);
+            if state == State::Visible && self.assets.script(name).is_some() {
+                self.attach_script(pos, name);
+            }
+        }
+        let s = &mut self.layers.slots[pos];
         let (kind, h) = (s.kind, dress::first_part(s.picture.as_deref()));
         let fixed = self.tall_cfg();
         let shift = self.tall_shift(fixed.as_ref(), kind, name, h);
@@ -2200,7 +2264,7 @@ impl Session {
         // Read: only the layers made as a parts object (kinds 2, 0xB and
         // 0x10 to 0x12) take a script; the others are logged as not
         // changeable and nothing happens.
-        if !matches!(self.layers.slots[pos].kind, 2 | 0xB | 0x10 | 0x11 | 0x12) {
+        if !is_parts(self.layers.slots[pos].kind) {
             self.report(format!("attach on layer {layer}: not a parts object"));
             return Ok(());
         }
@@ -2234,13 +2298,18 @@ impl Session {
             }
             return Ok(());
         }
-        let Some(script) = self.load_keyframes(&name, 0) else {
-            return Ok(());
+        self.attach_script(pos, &name);
+        Ok(())
+    }
+
+    /// Starts the keyframe script `name` on the parts object at `pos`.
+    fn attach_script(&mut self, pos: usize, name: &str) {
+        let Some(script) = self.load_keyframes(name, 0) else {
+            return;
         };
-        let anim = PartsAnim::start(id, script, self.now_ms);
+        let anim = PartsAnim::start(self.layers.slots[pos].id, script, self.now_ms);
         anim.show_first(&mut self.layers.slots[pos], &mut self.tasks.notes);
         self.tasks.add_parts(anim);
-        Ok(())
     }
 
     // ---- input ----
@@ -2473,6 +2542,7 @@ impl Session {
             self.dress_after();
             return Ok(!self.quit);
         }
+        self.effects_after();
         self.step_transition();
         self.tasks.step(&mut self.layers, self.now_ms);
         let blinked = self.step_blinks();

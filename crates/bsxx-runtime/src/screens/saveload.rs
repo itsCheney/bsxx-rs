@@ -551,9 +551,11 @@ pub struct SaveLoad {
     look: Look,
     dir: Option<PathBuf>,
     hash: [u8; 32],
-    /// What was on screen when the screen opened; the background, and the
-    /// picture the thumbnails are made from.
+    /// What was on screen when the screen opened; the background, and
+    /// usually the picture the thumbnails are made from.
     snapshot: Option<Canvas>,
+    /// The picture the thumbnails are made from, when it is another one.
+    thumb_from: Option<Canvas>,
     /// The save mode button is greyed (the title screen).
     save_disabled: bool,
     data: RefCell<Data>,
@@ -589,6 +591,7 @@ pub fn open_with(kind: SaveLoadKind, ctx: &mut ScreenCtx, save_disabled: bool) -
         dir: ctx.options.save_dir.clone(),
         hash: ctx.vm.script().save_hash(),
         snapshot: None,
+        thumb_from: None,
         save_disabled,
         data: RefCell::new(data),
         mouse: (-1, -1),
@@ -751,7 +754,7 @@ impl SaveLoad {
 
     fn do_save(&mut self, ctx: &mut ScreenCtx, slot: u32) {
         Self::play(ctx, SE_DONE);
-        let thumb = match &self.snapshot {
+        let thumb = match self.thumb_from.as_ref().or(self.snapshot.as_ref()) {
             Some(c) => make_thumbnail(c, self.look.thumb),
             None => vec![0; (self.look.thumb.0 * self.look.thumb.1 * 4) as usize],
         };
@@ -816,6 +819,9 @@ impl SaveLoad {
                 if let Some(s) = &self.snapshot {
                     next.opened(s);
                 }
+                if let Some(s) = &self.thumb_from {
+                    next.thumbnail_from(s);
+                }
                 ctx.close(ScreenResult::Open(next));
             }
             Target::Back => ctx.close(ScreenResult::Resume),
@@ -856,6 +862,10 @@ impl Screen for SaveLoad {
         if self.snapshot.is_none() {
             self.snapshot = Some(scene.clone());
         }
+    }
+
+    fn thumbnail_from(&mut self, scene: &Canvas) {
+        self.thumb_from = Some(scene.clone());
     }
 
     fn frame(&mut self, _ctx: &mut ScreenCtx) -> ScreenStep {
@@ -1269,6 +1279,7 @@ mod tests {
             dir: None,
             hash: [0; 32],
             snapshot: None,
+            thumb_from: None,
             save_disabled: false,
             data: RefCell::new(Data::default()),
             mouse: (-1, -1),

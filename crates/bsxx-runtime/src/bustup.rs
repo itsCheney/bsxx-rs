@@ -51,6 +51,13 @@ impl Default for Options {
     }
 }
 
+/// `[main window] hair suffix`; none without the key.
+pub fn hair_suffix(cfg: Option<&bsxx_format::cfg::Config>) -> String {
+    cfg.and_then(|c| c.get("main window", "hair suffix"))
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// The eye frames and the dress stages of `[bustup setting]`, where set.
 pub fn cfg_counts(cfg: Option<&bsxx_format::cfg::Config>) -> (Option<u32>, Option<u32>) {
     let Some(sec) = cfg.and_then(|c| c.section("bustup setting")) else {

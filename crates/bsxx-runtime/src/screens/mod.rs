@@ -23,11 +23,12 @@ pub mod freesight;
 pub mod museum;
 pub mod saveload;
 pub mod scene;
+pub mod stage;
 pub mod status;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod title;
-pub mod view;
+mod view;
 
 use crate::clock::Rng;
 use crate::compose::Canvas;
@@ -62,6 +63,8 @@ pub enum Input {
     Up(i32, i32),
     /// The right button went down.
     RightDown(i32, i32),
+    /// The middle button (the wheel) went down.
+    MiddleDown(i32, i32),
     Key(KeyCode),
     Wheel(i32),
 }
@@ -226,6 +229,12 @@ pub trait Screen {
     /// Called once when the screen is put on the stack, with what the screen
     /// shows then (the scene and windows, and the screen below if any).
     fn opened(&mut self, scene: &Canvas) {
+        let _ = scene;
+    }
+
+    /// Called after `opened` when the picture for the thumbnail of a save
+    /// slot differs from what is shown.
+    fn thumbnail_from(&mut self, scene: &Canvas) {
         let _ = scene;
     }
 

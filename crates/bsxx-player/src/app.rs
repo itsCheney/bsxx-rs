@@ -328,6 +328,9 @@ impl ApplicationHandler for App {
                         self.session.set_buttons(self.buttons.0, self.buttons.1);
                         self.session.input(Input::RightDown(x, y))
                     }
+                    (MouseButton::Middle, ElementState::Pressed) => {
+                        self.session.input(Input::MiddleDown(x, y))
+                    }
                     (MouseButton::Right, ElementState::Released) => {
                         self.buttons.1 = false;
                         self.session.set_buttons(self.buttons.0, self.buttons.1);

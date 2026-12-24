@@ -3701,6 +3701,28 @@ radio button = lamp\nauto only = auto\n";
         assert_eq!(s.screen_names(), ["save", "load"]);
     }
 
+    /// A picture with an `m` beside it is lighter in the thumbnail only.
+    #[test]
+    fn masks_reach_the_thumbnail_only() {
+        let d = dir("mask");
+        let mut m = make_assets();
+        m.add("redm", solid(2, 2, [40, 40, 40, 255]));
+        let cfg = Config {
+            width: 16,
+            height: 12,
+            ..Config::default()
+        };
+        let mut s = Session::new(Vm::new(script().build()).unwrap(), Box::new(m), cfg);
+        s.options.save_dir = Some(d.clone());
+        assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Message);
+        assert_eq!(s.snapshot().rgba[..4], [255, 0, 0, 255]);
+        s.open_named("open save");
+        click(&mut s, 5, 1);
+        let save = read(&d, "no001").unwrap();
+        assert_eq!(&save.thumbnail[32..36], &[40, 40, 255, 255]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn save_empty_then_overwrite_then_load() {
         let d = dir("flow");
@@ -3959,4 +3981,34 @@ fn window_input_advances_a_message_by_enter_or_left_press() {
     s.key_down(KeyCode::Space);
     s.run_until_blocked(10_000).unwrap();
     assert!(s.has_quit());
+}
+
+/// Overlay layers follow the effect switches while the game runs, and the
+/// under hair picture is drawn over its picture.
+#[test]
+fn effect_switches_show_and_hide_overlays() {
+    use crate::screens::config::{FX_ALL, FX_STEAM, FX_UNDER_HAIR};
+    let mut a = Asm::new();
+    a.engine(0x1E, &[S("red"), I(1)]);
+    a.engine(0x1E, &[S("fog"), I(0x10)]);
+    a.engine(0x27, &[I(0), I(0)]);
+    a.message("x");
+    a.quit();
+    let mut m = white_assets();
+    m.add("fog", solid(1, 1, [9, 9, 9, 255]));
+    let mut hair = solid(1, 1, [7, 7, 7, 255]);
+    hair.parts[0].x = 1;
+    m.add("red_hair", hair);
+    m.files.insert(
+        "bsxx.cfg".into(),
+        b"[main window]\nhair suffix = _hair\n".to_vec(),
+    );
+    let mut s = session(&a, m);
+    s.options.effects = FX_ALL | FX_STEAM;
+    s.run_until_blocked(1000).unwrap();
+    let px = |s: &Session, x: usize| s.snapshot().rgba[x * 4];
+    assert_eq!((px(&s, 0), px(&s, 1)), (9, 255));
+    s.options.effects = FX_ALL | FX_UNDER_HAIR;
+    s.frame().unwrap();
+    assert_eq!((px(&s, 0), px(&s, 1)), (255, 7));
 }

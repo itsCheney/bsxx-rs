@@ -145,7 +145,7 @@ impl Session {
             self.game_cfg(),
             (self.config.width, self.config.height),
         );
-        let scene = self.snapshot_final();
+        let scene = self.thumbnail_scene();
         let thumbnail = crate::screens::saveload::make_thumbnail(&scene, size);
         self.slot_request(crate::screens::SlotRequest::Save { slot: 0, thumbnail });
     }

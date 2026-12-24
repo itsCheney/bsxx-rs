@@ -354,7 +354,7 @@ impl Session {
             self.game_cfg(),
             (self.config.width, self.config.height),
         );
-        let scene = self.snapshot_final();
+        let scene = self.thumbnail_scene();
         let thumbnail = crate::screens::saveload::make_thumbnail(&scene, size);
         match self.quick_save(thumbnail) {
             Ok(()) => true,

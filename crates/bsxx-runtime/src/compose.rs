@@ -6,6 +6,7 @@ use crate::picture::{
     Part, Picture, BLEND_ADD, BLEND_ALPHA, BLEND_BURN, BLEND_COPY, BLEND_DARKEN, BLEND_GREY,
     BLEND_KEY, BLEND_LINEAR_LIGHT, BLEND_MAX, BLEND_MULTIPLY, BLEND_SCREEN, BLEND_SOFT,
 };
+use crate::variants::FX_MASKS;
 
 /// An RGBA canvas, rows top-down.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -468,8 +469,12 @@ fn blit_rotated(
 /// Draws one drawn slot: its picture moved by the slot position, the draw
 /// offset of the slot and the view `offset`. A part picked by a keyframe
 /// script shows that part only; a scale other than 1 resamples the parts.
-fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
-    let Some(p) = &s.picture else { return };
+fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32), fx: u32) {
+    let Some(p) = s.picture.as_deref() else {
+        return;
+    };
+    let variants = s.variants.as_deref();
+    let p = variants.and_then(|v| v.instead(fx)).unwrap_or(p);
     let x = s.x.wrapping_add(s.delta.0).wrapping_add(offset.0);
     let y =
         s.y.wrapping_add(s.delta.1)
@@ -498,7 +503,7 @@ fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
             };
             &single
         }
-        _ => &**p,
+        _ => p,
     };
     if s.rotation.iter().any(|&a| a != 0.0) {
         blit_rotated(canvas, p, x, y, alpha, s.scale, s.rotation);
@@ -507,12 +512,49 @@ fn draw_slot(canvas: &mut Canvas, s: &Slot, offset: (i32, i32)) {
     } else {
         blit_scaled(canvas, p, x, y, alpha, s.scale);
     }
+    // Read: the overlay is a picture of its own that shares the place only;
+    // the opacity, size and turn of the layer do not reach it.
+    if let Some(o) = variants.and_then(|v| v.over(fx)) {
+        blit(canvas, o, x, y, 255);
+    }
+    if let Some(m) = variants.and_then(|v| v.mask(fx)) {
+        add_mask(canvas, m, x, y);
+    }
+}
+
+/// Adds a grey mask to the colours, stretched to the screen.
+fn add_mask(canvas: &mut Canvas, mask: &Picture, x: i32, y: i32) {
+    let Some(part) = mask.parts.first() else {
+        return;
+    };
+    let (w, h) = (canvas.width as i64, canvas.height as i64);
+    let (mw, mh) = (i64::from(part.width), i64::from(part.height));
+    if mw == 0 || mh == 0 {
+        return;
+    }
+    for cy in 0..h {
+        let my = ((cy - i64::from(y)) * mh).div_euclid(h);
+        if !(0..mh).contains(&my) {
+            continue;
+        }
+        for cx in 0..w {
+            let mx = ((cx - i64::from(x)) * mw).div_euclid(w);
+            if !(0..mw).contains(&mx) {
+                continue;
+            }
+            let v = part.rgba[((my * mw + mx) * 4) as usize];
+            let at = ((cy * w + cx) * 4) as usize;
+            for c in &mut canvas.rgba[at..at + 3] {
+                *c = c.saturating_add(v);
+            }
+        }
+    }
 }
 
 /// Draws the visible slots from the head to the tail onto a transparent
 /// canvas.
 pub fn compose(layers: &Layers, width: u32, height: u32) -> Canvas {
-    compose_slots(&layers.slots, width, height, (0, 0), None)
+    compose_slots(&layers.slots, width, height, (0, 0), None, !FX_MASKS)
 }
 
 /// Like [`compose`], for the slots `keep` accepts.
@@ -522,21 +564,23 @@ pub fn compose_where(
     height: u32,
     keep: impl Fn(&Slot) -> bool,
 ) -> Canvas {
-    compose_slots_where(&layers.slots, width, height, (0, 0), None, keep)
+    compose_slots_where(&layers.slots, width, height, (0, 0), None, !FX_MASKS, keep)
 }
 
 /// Draws a slot list from the head to the tail onto a transparent canvas,
 /// every layer moved by `offset` (the view). Screen-effect slots act on
 /// what has been drawn below them, in list order. `shown` is the picture
-/// on the screen now, which the afterimage effect blends with.
+/// on the screen now, which the afterimage effect blends with. `fx` holds
+/// the effect switches, which choose among the variants of a picture.
 pub fn compose_slots(
     slots: &[Slot],
     width: u32,
     height: u32,
     offset: (i32, i32),
     shown: Option<&Canvas>,
+    fx: u32,
 ) -> Canvas {
-    compose_slots_where(slots, width, height, offset, shown, |_| true)
+    compose_slots_where(slots, width, height, offset, shown, fx, |_| true)
 }
 
 /// [`compose_slots`] for the slots `keep` accepts.
@@ -546,12 +590,13 @@ pub fn compose_slots_where(
     height: u32,
     offset: (i32, i32),
     shown: Option<&Canvas>,
+    fx: u32,
     keep: impl Fn(&Slot) -> bool,
 ) -> Canvas {
     let mut canvas = Canvas::new(width, height);
     for s in slots.iter().filter(|s| keep(s)) {
         if s.is_drawn() {
-            draw_slot(&mut canvas, s, offset);
+            draw_slot(&mut canvas, s, offset, fx);
         } else if s.state == State::Visible && is_effect_kind(s.kind) {
             if let Some((kind, a, b)) = s.effect {
                 effects::apply(&mut canvas, kind, a, b, offset, shown);

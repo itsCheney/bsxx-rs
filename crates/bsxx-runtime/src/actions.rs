@@ -465,6 +465,16 @@ impl Tasks {
         self.parts.push(anim);
     }
 
+    /// Whether a keyframe script is attached to a slot.
+    pub fn has_script(&self, id: u64) -> bool {
+        self.parts.iter().any(|p| p.slot == id)
+    }
+
+    /// Forgets the attached script of a slot.
+    pub fn drop_script(&mut self, id: u64) {
+        self.parts.retain(|p| p.slot != id);
+    }
+
     /// Forgets everything that belongs to a slot, without finishing.
     pub fn drop_slot(&mut self, id: u64) {
         self.list.retain(|t| t.slot != id);

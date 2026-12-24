@@ -4,9 +4,12 @@
 //! are unlocked comes from the seen flags, one byte per name of the list,
 //! which the session keeps (see `Session::mark_cg`).
 
+use super::bgv::BgvRoom;
 use super::button::Strip;
-use super::config::{FX_AHE, FX_ALL, FX_CUTIN, FX_JERK, FX_STEAM, FX_UNDER_HAIR};
+use super::config::{push_volumes, FX_AHE, FX_ALL, FX_CUTIN, FX_JERK, FX_STEAM, FX_UNDER_HAIR};
 use super::draw::{draw_number, fill, scale_box};
+use super::museum::Room;
+use super::stage::Stage;
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{load_picture, Part, Picture};
@@ -44,35 +47,18 @@ pub fn draw_base(canvas: &mut Canvas, base: &Picture, slots: usize, entries: usi
 }
 
 /// The picture name of a list entry: anything from a `:` on is a tag and not
-/// part of the name. Read: the tag picks the class of the layer the picture
-/// is loaded into (`:s` steam, `:c` cut-in, `:cs` cut-in with steam, `:j`
-/// the class of kind 0x12); the picture is the one without the tag, drawn at
-/// the origin. The animation of those classes is not done.
+/// part of the name (see [`super::stage`]).
 pub fn picture_name(entry: &str) -> &str {
     entry.split(':').next().unwrap_or(entry)
 }
 
-/// Draws the pictures of a variant over each other on a canvas.
-pub fn compose_variant(
-    ctx: &mut ScreenCtx,
-    dat: &CgDat,
-    images: &[u16],
-    size: (u32, u32),
-) -> Canvas {
-    let mut canvas = Canvas::new(size.0, size.1);
-    for &i in images {
-        let Some(name) = dat.names.get(i as usize) else {
-            continue;
-        };
-        // A name starting with `*` always counts as seen; the picture is the
-        // name without the star (Read: the name getter of the list skips it).
-        let name = name.strip_prefix('*').unwrap_or(name);
-        match load_picture(ctx.assets, picture_name(name), size.0, size.1) {
-            Some(p) => blit(&mut canvas, &p, 0, 0, 255),
-            None => ctx.report(format!("cg picture not found: {name:?}")),
-        }
-    }
-    canvas
+/// The layers of a variant.
+pub fn variant_stage(ctx: &mut ScreenCtx, dat: &CgDat, images: &[u16]) -> Stage {
+    let names = images
+        .iter()
+        .filter_map(|&i| dat.names.get(i as usize))
+        .map(String::as_str);
+    Stage::load(ctx, names, false)
 }
 
 /// The name of the thumbnail cache file of a slot, from the cfg's pattern
@@ -229,7 +215,7 @@ impl Gallery {
                 let cg = self.cg(slot)?;
                 let images = cg.variants.first()?.images.clone();
                 let dat = self.dat.clone();
-                let full = compose_variant(ctx, &dat, &images, ctx.size);
+                let full = variant_stage(ctx, &dat, &images).compose(ctx.size, ctx.options.effects);
                 Some(scale_box(&full, THUMB.0, THUMB.1))
             });
             self.thumbs.push(part);
@@ -433,13 +419,25 @@ fn switch_on(effects: u32, bit: u32) -> bool {
     }
 }
 
+/// What a button of the strip does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Act {
+    /// Flips an effect switch.
+    Switch(u32),
+    /// Stops the background voices.
+    StopVoices,
+    /// Opens the background voice settings.
+    Voices,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ViewHit {
     Prev,
     Next,
     Exit,
-    /// A button that is drawn but not done (its place in `others`).
+    /// One of the other buttons (its place in `others`).
     Other(usize),
+    Volume,
     Picture,
 }
 
@@ -449,15 +447,28 @@ pub struct Viewer {
     dat: Rc<CgDat>,
     seen: Rc<Vec<u8>>,
     at: At,
+    stage: Stage,
+    /// The stage as composed with the switches `drawn_fx`.
     picture: Canvas,
+    drawn_fx: u32,
+    /// Whether the control strip shows.
+    strip: bool,
     panel: Option<Picture>,
     panel_pos: (i32, i32),
     prev: Option<Placed<Strip>>,
     next: Option<Placed<Strip>>,
     exit: Option<Placed<Strip>>,
-    /// Buttons that are drawn but not done, with the effect bit whose state
-    /// they show.
-    others: Vec<(Placed<Strip>, u32)>,
+    others: Vec<(Placed<Strip>, Act)>,
+    /// The volume bar of the background voices and the region of the strip
+    /// that sets it.
+    volume: Option<(Placed<Strip>, (i32, i32, u32, u32))>,
+    /// Whether the volume is being dragged.
+    held: bool,
+    /// The background voice settings, opened with the first visit.
+    voices: Option<BgvRoom>,
+    voices_open: bool,
+    voices_hover: Option<u32>,
+    pointer: (i32, i32),
     digits: Option<Strip>,
     now_pos: (i32, i32, i32),
     all_pos: (i32, i32, i32),
@@ -465,7 +476,6 @@ pub struct Viewer {
     figures: usize,
     hover: Option<ViewHit>,
     size: (u32, u32),
-    reported: bool,
 }
 
 impl Viewer {
@@ -499,23 +509,45 @@ impl Viewer {
                 cg: slot,
                 variant,
             },
+            stage: Stage::default(),
             picture: Canvas::new(w, h),
+            drawn_fx: 0,
+            strip: true,
             panel,
             panel_pos: pair("panel pos"),
             prev: strip_entry(ctx, sec, "prev arrow"),
             next: strip_entry(ctx, sec, "next arrow"),
             exit: strip_entry(ctx, sec, "exit"),
             others: [
-                ("cut_in", FX_CUTIN),
-                ("hair", FX_UNDER_HAIR),
-                ("ahe", FX_AHE),
-                ("steam", FX_STEAM),
-                ("jerk", FX_JERK),
-                ("bgv detail", 0),
+                ("cut_in", Act::Switch(FX_CUTIN)),
+                ("hair", Act::Switch(FX_UNDER_HAIR)),
+                ("ahe", Act::Switch(FX_AHE)),
+                ("steam", Act::Switch(FX_STEAM)),
+                ("jerk", Act::Switch(FX_JERK)),
+                ("bgv all stop", Act::StopVoices),
+                ("bgv detail", Act::Voices),
             ]
             .iter()
-            .filter_map(|(k, bit)| Some((strip_entry(ctx, sec, k)?, *bit)))
+            .filter_map(|(k, act)| Some((strip_entry(ctx, sec, k)?, *act)))
             .collect(),
+            volume: strip_entry(ctx, sec, "bgv volume").map(|bar| {
+                let v = sec.int_list("bgv volume region");
+                let n = |i: usize| v.get(i).copied().flatten().unwrap_or(0);
+                (
+                    bar,
+                    (
+                        n(0) as i32,
+                        n(1) as i32,
+                        n(2).max(0) as u32,
+                        n(3).max(0) as u32,
+                    ),
+                )
+            }),
+            held: false,
+            voices: None,
+            voices_open: false,
+            voices_hover: None,
+            pointer: (-1, -1),
             digits,
             now_pos: (now.0, now.1, space("now cg no space")),
             all_pos: (all.0, all.1, space("all thumbs space")),
@@ -525,7 +557,6 @@ impl Viewer {
             },
             hover: None,
             size: (w, h),
-            reported: false,
         };
         v.load(ctx);
         Some(v)
@@ -540,7 +571,82 @@ impl Viewer {
         let images = dat.pages[self.at.page][self.at.cg].variants[self.at.variant]
             .images
             .clone();
-        self.picture = compose_variant(ctx, &dat, &images, self.size);
+        self.stage = variant_stage(ctx, &dat, &images);
+        self.redraw(ctx);
+    }
+
+    fn redraw(&mut self, ctx: &ScreenCtx) {
+        self.drawn_fx = ctx.options.effects;
+        self.picture = self.stage.compose(self.size, self.drawn_fx);
+    }
+
+    /// Flips an effect switch. The picture is built anew (Read), so its
+    /// scripts start over.
+    fn switch(&mut self, ctx: &mut ScreenCtx, bit: u32) {
+        ctx.options.effects ^= bit;
+        self.load(ctx);
+    }
+
+    fn set_volume(&mut self, ctx: &mut ScreenCtx, x: i32) {
+        let Some((bar, _)) = &self.volume else {
+            return;
+        };
+        let span = bar.item.width.saturating_sub(1).max(1) as f32;
+        let v = (x - bar.x - self.panel_pos.0) as f32 / span;
+        ctx.options.bgv_volume = v.clamp(0.0, 1.0);
+        if let Some(s) = ctx.sound.as_mut() {
+            push_volumes(ctx.options, s);
+        }
+    }
+
+    fn act(&mut self, ctx: &mut ScreenCtx, act: Act) {
+        match act {
+            Act::Switch(bit) => self.switch(ctx, bit),
+            Act::StopVoices => {
+                if let Some(s) = ctx.sound.as_mut() {
+                    s.loop_voice_stop(None);
+                }
+            }
+            Act::Voices => {
+                if self.voices.is_none() {
+                    self.voices = BgvRoom::open(ctx);
+                }
+                self.voices_open = self.voices.is_some();
+                self.voices_hover = None;
+                if self.voices.is_none() {
+                    ctx.report("cg viewer: no background voice layout");
+                }
+            }
+        }
+    }
+
+    /// Input while the background voice settings are open.
+    fn voices_input(&mut self, ctx: &mut ScreenCtx, ev: Input) {
+        let Some(room) = self.voices.as_mut() else {
+            return;
+        };
+        match ev {
+            Input::Move(x, y) => {
+                self.voices_hover = room.hit(x, y);
+                if self.held {
+                    room.drag(ctx, x, y);
+                }
+            }
+            Input::Down(x, y) => {
+                if room.close_hit(x, y) {
+                    self.voices_open = false;
+                } else if room.press(ctx, x, y) {
+                    self.held = true;
+                } else {
+                    if let Some(h) = room.hit(x, y) {
+                        room.click(ctx, h);
+                    }
+                }
+            }
+            Input::Up(..) => self.held = false,
+            Input::RightDown(..) => self.voices_open = false,
+            _ => {}
+        }
     }
 
     fn go(&mut self, ctx: &mut ScreenCtx, forward: bool) {
@@ -562,6 +668,9 @@ impl Viewer {
     }
 
     fn hit(&self, x: i32, y: i32) -> ViewHit {
+        if !self.strip {
+            return ViewHit::Picture;
+        }
         let on =
             |r: Option<(i32, i32, u32, u32)>| r.is_some_and(|r| inside(x, y, r.0, r.1, r.2, r.3));
         if on(self.rect_of(&self.prev)) {
@@ -585,6 +694,12 @@ impl Viewer {
         }) {
             return ViewHit::Other(i);
         }
+        if let Some((_, r)) = &self.volume {
+            let (px, py) = self.panel_pos;
+            if inside(x, y, px + r.0, py + r.1, r.2, r.3) {
+                return ViewHit::Volume;
+            }
+        }
         ViewHit::Picture
     }
 }
@@ -594,22 +709,41 @@ impl Screen for Viewer {
         "cg viewer"
     }
 
-    fn frame(&mut self, _ctx: &mut ScreenCtx) -> ScreenStep {
+    fn frame(&mut self, ctx: &mut ScreenCtx) -> ScreenStep {
+        if self.stage.step(ctx.now_ms) || self.drawn_fx != ctx.options.effects {
+            self.redraw(ctx);
+        }
         ScreenStep::Continue
     }
 
     fn input(&mut self, ctx: &mut ScreenCtx, ev: Input) {
+        if let Input::Move(x, y) | Input::Down(x, y) = ev {
+            self.pointer = (x, y);
+        }
+        if self.voices_open {
+            return self.voices_input(ctx, ev);
+        }
         match ev {
-            Input::Move(x, y) => self.hover = Some(self.hit(x, y)),
+            Input::Move(x, y) => {
+                self.hover = Some(self.hit(x, y));
+                if self.held {
+                    self.set_volume(ctx, x);
+                }
+            }
+            Input::Up(..) => self.held = false,
             Input::Down(x, y) => match self.hit(x, y) {
                 ViewHit::Prev => self.go(ctx, false),
                 ViewHit::Next | ViewHit::Picture => self.go(ctx, true),
-                ViewHit::Exit => ctx.close(ScreenResult::Resume),
-                ViewHit::Other(_) => {
-                    if !self.reported {
-                        self.reported = true;
-                        ctx.report("cg viewer: cut-in, hair, steam and voice buttons");
+                ViewHit::Exit => {
+                    if let Some(v) = self.voices.as_mut() {
+                        v.leave(ctx);
                     }
+                    ctx.close(ScreenResult::Resume)
+                }
+                ViewHit::Other(i) => self.act(ctx, self.others[i].1),
+                ViewHit::Volume => {
+                    self.held = true;
+                    self.set_volume(ctx, x);
                 }
             },
             // Wheel up shows the previous picture, wheel down the next.
@@ -619,7 +753,12 @@ impl Screen for Viewer {
             Input::Key(KeyCode::PageDown)
             | Input::Key(KeyCode::Enter)
             | Input::Key(KeyCode::Space) => self.go(ctx, true),
-            Input::RightDown(..) | Input::Key(KeyCode::Tab) => ctx.close(ScreenResult::Resume),
+            Input::MiddleDown(..) => self.switch(ctx, FX_CUTIN),
+            // Seen in the original: these hide the strip and bring it back.
+            Input::RightDown(..) | Input::Key(KeyCode::Tab) => {
+                self.strip = !self.strip;
+                self.hover = Some(self.hit(self.pointer.0, self.pointer.1));
+            }
             _ => {}
         }
     }
@@ -627,6 +766,14 @@ impl Screen for Viewer {
     fn draw(&self, ctx: &DrawCtx, canvas: &mut Canvas) {
         if self.picture.width == canvas.width && self.picture.height == canvas.height {
             canvas.rgba.clone_from(&self.picture.rgba);
+        }
+        if let Some(v) = self.voices.as_ref().filter(|_| self.voices_open) {
+            let close = v.close_hit(self.pointer.0, self.pointer.1);
+            v.draw_overlay(ctx, canvas, self.voices_hover, close);
+            return;
+        }
+        if !self.strip {
+            return;
         }
         if let Some(p) = &self.panel {
             blit(canvas, p, self.panel_pos.0, self.panel_pos.1, 255);
@@ -651,8 +798,13 @@ impl Screen for Viewer {
                 );
             }
         }
-        for (i, (o, bit)) in self.others.iter().enumerate() {
-            let on = switch_on(ctx.options.effects, *bit);
+        if let Some((bar, _)) = &self.volume {
+            let cols = (ctx.options.bgv_volume * bar.item.width as f32) as u32;
+            let (x, y) = (self.panel_pos.0 + bar.x, self.panel_pos.1 + bar.y);
+            bar.item.draw_clipped(canvas, x, y, 0, cols);
+        }
+        for (i, (o, act)) in self.others.iter().enumerate() {
+            let on = matches!(act, Act::Switch(bit) if switch_on(ctx.options.effects, *bit));
             o.item.draw(
                 canvas,
                 self.panel_pos.0 + o.x,
@@ -785,7 +937,7 @@ mod tests {
             pages: Vec::new(),
             names: vec!["*a".to_string()],
         };
-        let c = compose_variant(&mut ctx, &d, &[0], (8, 8));
+        let c = variant_stage(&mut ctx, &d, &[0]).compose((8, 8), 0);
         assert!(c.rgba[(8 + 1) * 4 + 3] > 200);
     }
 
@@ -916,7 +1068,8 @@ mod tests {
         // The seen thumbnail (veiled) has pixels; the locked one has none.
         assert!(px(&canvas, 10, 10) > 0);
         assert_eq!(px(&canvas, 150, 10), 0);
-        // Seen CGs open the viewer; the viewer closes on a right click.
+        // Seen CGs open the viewer. A right click hides the strip, so a
+        // click where the exit button was goes on; with it, it closes.
         let mut v = Viewer::open(&mut ctx, &g, 0).unwrap();
         assert_eq!(
             v.at(),
@@ -930,10 +1083,53 @@ mod tests {
         v.input(&mut ctx, Input::Wheel(-1));
         assert_eq!(v.at().cg, 0);
         v.input(&mut ctx, Input::RightDown(1, 1));
+        v.input(&mut ctx, Input::Down(91, 1));
+        assert!(ctx.take_request().is_none());
+        v.input(&mut ctx, Input::RightDown(1, 1));
+        v.input(&mut ctx, Input::Down(91, 1));
         assert!(matches!(
             ctx.take_request(),
             Some(ScreenStep::Close(ScreenResult::Resume))
         ));
         assert!(Viewer::open(&mut ctx, &g, 1).is_none());
+    }
+
+    #[test]
+    fn viewer_switches_change_the_picture() {
+        use crate::screens::testkit::{msg, pic_solid, strip_pic, vm_after, Rig};
+        let cfg = "[museum phase - cg]\nthumb0 pos = 0, 0\n\
+                   [cg viewer]\npanel pos = 0, 30\nsteam = st, 5, 10, 0\n\
+                   bgv volume = vol, 1, 40, 0\nbgv volume region = 40, 0, 21, 5\n";
+        let mut r = Rig::new(vm_after(&[msg("x")], &[]), cfg, (100, 40));
+        let mut d = vec![0, 0, 0, 0, 1, 1, 0xFF, 0xFF, 1, 0, 2, 0, 0, 1, 0, 0];
+        d.extend(2u16.to_le_bytes());
+        for n in ["a", "b:s"] {
+            d.extend(n.encode_utf16().flat_map(|u| u.to_le_bytes()));
+            d.extend([0, 0]);
+        }
+        r.assets.files.insert("cg.dat".into(), d);
+        r.assets.add("a", pic_solid(100, 40, [200, 0, 0, 255]));
+        r.assets.add("b", pic_solid(100, 40, [0, 90, 0, 255]));
+        r.assets.add("st", strip_pic(5, 5, 5));
+        r.assets.add("vol", strip_pic(21, 5, 1));
+        r.options.cg_seen = vec![1, 1];
+        r.options.effects = FX_ALL;
+        let mut ctx = r.ctx();
+        let g = Gallery::open(&mut ctx).unwrap();
+        let mut v = Viewer::open(&mut ctx, &g, 0).unwrap();
+        assert!(v.picture.rgba[0] > 190 && v.picture.rgba[1] == 0);
+        v.input(&mut ctx, Input::Down(11, 31));
+        assert_eq!(ctx.options.effects, FX_ALL | FX_STEAM);
+        assert!(v.picture.rgba[0] < 5 && v.picture.rgba[1] > 85);
+        // The volume follows the pointer while the button is held.
+        v.input(&mut ctx, Input::Down(50, 31));
+        assert!((ctx.options.bgv_volume - 0.5).abs() < 1e-6);
+        v.input(&mut ctx, Input::Move(90, 5));
+        assert_eq!(ctx.options.bgv_volume, 1.0);
+        v.input(&mut ctx, Input::Up(90, 5));
+        v.input(&mut ctx, Input::Move(40, 5));
+        assert_eq!(ctx.options.bgv_volume, 1.0);
+        v.input(&mut ctx, Input::MiddleDown(1, 1));
+        assert_eq!(ctx.options.effects, FX_ALL | FX_STEAM | FX_CUTIN);
     }
 }

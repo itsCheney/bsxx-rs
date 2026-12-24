@@ -267,6 +267,8 @@ How these fit together is in [../sound.md](../sound.md).
 | Reset defaults: text speed `+0x844`, auto speed `+0x848` (0.5, constant at 0x57FB34) | 0x44E2F0 |
 | System settings block of `common.dat` (offsets in the system object: full screen `+0x834`, wipe `+0x83C`, speeds `+0x844`, `+0x848`, window colour `+0x84C`, layer mask `+0x850`, effects `+0x854`, auto mode `+0x858`, cease skip `+0x859`, skip unread `+0x85A`, voice mode `+0x85B`); writer, reader; full screen setter; voice manager writer and reader (per entry key, voice, background voice); common file written by the core release and the slot save | 0x44FBD0, 0x450100; 0x447630; 0x4689D0, 0x468B10; 0x40B270, 0x414740 |
 | Rule picture: file loader keeps the picture's own size; kernels 3 and 4 walk bytes linearly; transition dispatcher | 0x492140, 0x444C40; 0x439FB0, 0x43A000; 0x461530 |
+| Picture classes: draw of plain, parts, cut-in, steam and character layers; load with the extra pictures; script start at load; thumbnail mask | 0x5006B0; 0x500210, 0x5019D0, 0x500280, 0x500DD0; 0x500320; 0x500E10; 0x500910 |
+| CG viewer: background voice volume bar | 0x5031A0 |
 | Picture opacity: blitter reads the byte at `+0x68`; header opacity set; action alpha apply; image object draw and vtable | 0x494330; 0x492640; 0x501620; 0x5006B0, 0x57857C |
 | Voice manager: per-frame ducking (no speaker filter), play (one record per name prefix, message track `+0x18`, loop track `+0x38`, track reused), stop by prefix | 0x466620; 0x467000, 0x469070; 0x467250 |
 | Tall picture shift (bustup vtable 0x57870C slot 0x70; first part height and offset; floor; added to y) | 0x4FA780; 0x429B40 |

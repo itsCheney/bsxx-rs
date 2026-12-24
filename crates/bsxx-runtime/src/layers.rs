@@ -48,6 +48,8 @@ pub struct Slot {
     /// Eye blink of a character picture.
     pub blink: Option<crate::bustup::Blink>,
     pub picture: Option<Rc<Picture>>,
+    /// The pictures the effect switches add to it.
+    pub variants: Option<Rc<crate::variants::Variants>>,
     /// Arguments of a screen-effect slot.
     pub effect: Option<(i32, i32, i32)>,
 }
@@ -70,6 +72,7 @@ impl Slot {
             part: None,
             blink: None,
             picture: None,
+            variants: None,
             effect: None,
         }
     }

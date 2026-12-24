@@ -17,7 +17,7 @@
 use super::bgv::BgvRoom;
 use super::bu_store::{self as store, Slot, StoreUi, COMMANDS, OUTPUT_SLOTS};
 use super::button::Strip;
-use super::cg::{compose_variant, inside, layout_strip, picture_name, Placed, SLOTS};
+use super::cg::{inside, layout_strip, picture_name, variant_stage, Placed, SLOTS};
 use super::draw::{fill, scale_box};
 use super::museum::Room;
 use super::{DrawCtx, ScreenCtx};
@@ -277,7 +277,7 @@ impl BuRoom {
                 let (dat, _) = self.cg.as_ref()?;
                 let dat = dat.clone();
                 let images = dat.pages.get(*p)?.get(*i)?.variants.get(*v)?.images.clone();
-                Some(compose_variant(ctx, &dat, &images, self.size))
+                Some(variant_stage(ctx, &dat, &images).compose(self.size, ctx.options.effects))
             }
         }
     }
