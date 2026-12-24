@@ -605,6 +605,17 @@ impl Session {
         s.camera_db = s.load_camera_db();
         let ini = s.assets.file("bsxx.ini");
         s.options.hero = crate::names::HeroNames::from_ini(ini.as_deref());
+        if ini.is_none() {
+            // A disc: the launcher would write the file with these names.
+            if let Some((given, family)) = s
+                .assets
+                .file("startup.exe")
+                .and_then(|d| bsxx_format::ini::launcher_names(&d))
+            {
+                s.options.hero.given = given;
+                s.options.hero.family = family;
+            }
+        }
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
         let (eyes, stages) = crate::bustup::cfg_counts(s.game_cfg.as_ref());
         s.config.eye_frames = eyes.unwrap_or(s.config.eye_frames);

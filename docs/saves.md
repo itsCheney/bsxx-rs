@@ -321,7 +321,7 @@ The play-time block (from 2014) and the label field (from 2020) of the 2014 to 2
 
 ## bsxx.ini
 
-The game folder ships a `bsxx.ini`, and the game loads it from the data folder at start-up. (Read) It is binary, not text. In 侵蝕 it holds four zero-terminated UTF-16 strings, then four bytes, then two u16:
+The game folder ships a `bsxx.ini` (on a disc `startup.exe` writes it at the first start), and the game loads it from the data folder at start-up. (Read) It is binary, not text. In 侵蝕 it holds four zero-terminated UTF-16 strings, then four bytes, then two u16:
 
 1. The game id with the brand, such as `SNSK@BISHOP`.
 2. The registry title, such as `侵蝕　DL版`.

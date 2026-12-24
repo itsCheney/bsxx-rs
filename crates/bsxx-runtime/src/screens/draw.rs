@@ -50,6 +50,26 @@ pub fn crop_rows(part: &Part, from: u32, to: u32) -> Part {
     }
 }
 
+/// The columns `from..to` of a part.
+pub fn crop_columns(part: &Part, from: u32, to: u32) -> Part {
+    let to = to.min(part.width) as usize;
+    let from = (from as usize).min(to);
+    Part {
+        x: 0,
+        y: 0,
+        width: (to - from) as u32,
+        height: part.height,
+        rgba: part
+            .rgba
+            .chunks_exact((part.width as usize * 4).max(1))
+            .flat_map(|row| &row[from * 4..to * 4])
+            .copied()
+            .collect(),
+        blend: part.blend,
+        opacity: part.opacity,
+    }
+}
+
 /// Scales a canvas to `w` x `h` by averaging the source pixels that fall
 /// into each target pixel (premultiplied by alpha).
 pub fn scale_box(src: &Canvas, w: u32, h: u32) -> Part {
@@ -135,6 +155,15 @@ mod tests {
         );
         assert_eq!(crop_rows(&part, 3, 99).height, 1);
         assert_eq!(crop_rows(&part, 9, 99).height, 0);
+        let wide = Part {
+            width: 2,
+            height: 2,
+            ..part
+        };
+        let c = crop_columns(&wide, 1, 2);
+        assert_eq!((c.width, c.height), (1, 2));
+        assert_eq!(c.rgba, [4, 5, 6, 7, 12, 13, 14, 15]);
+        assert_eq!(crop_columns(&wide, 5, 9).width, 0);
     }
 
     #[test]

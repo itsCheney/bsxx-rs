@@ -65,6 +65,31 @@ impl Ini {
     }
 }
 
+/// The hero's given and family name that a launcher (`startup.exe`) offers.
+///
+/// The disc releases have no `bsxx.ini`: the launcher writes it when the game
+/// is started for the first time, with the names of its settings page. Those
+/// it starts with are two strings after the game id, `<id>@BISHOP` (Read in
+/// the launcher of TJSLG), up to five characters long each.
+pub fn launcher_names(exe: &[u8]) -> Option<(String, String)> {
+    let mark: Vec<u8> = "@BISHOP\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let at = exe.windows(mark.len()).position(|w| w == mark)? + mark.len();
+    let mut units = exe[at..]
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let mut next = || {
+        // The strings are aligned with zeros.
+        let first = units.by_ref().take(4).find(|&u| u != 0)?;
+        let rest = units.by_ref().take(6).take_while(|&u| u != 0);
+        let s = String::from_utf16(&std::iter::once(first).chain(rest).collect::<Vec<_>>()).ok()?;
+        (s.chars().count() <= 5 && !s.chars().any(|c| c.is_ascii() || c.is_control())).then_some(s)
+    };
+    Some((next()?, next()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,6 +98,26 @@ mod tests {
         let mut v: Vec<u8> = s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         v.extend([0, 0]);
         v
+    }
+
+    #[test]
+    fn names_of_a_launcher() {
+        let mut d = vec![1, 2, 3, 4];
+        d.extend(utf16z("X@BISHOP"));
+        d.extend([0, 0]);
+        d.extend(utf16z("太郎"));
+        d.extend([0, 0]);
+        let short = d.clone();
+        d.extend(utf16z("山田"));
+        d.extend(utf16z("other"));
+        assert_eq!(launcher_names(&d), Some(("太郎".into(), "山田".into())));
+        assert_eq!(launcher_names(&short), None);
+        // Something else after the id.
+        d.truncate(4 + 18);
+        d.extend(utf16z("Mutex"));
+        d.extend(utf16z("山田"));
+        assert_eq!(launcher_names(&d), None);
+        assert_eq!(launcher_names(b"MZ"), None);
     }
 
     #[test]

@@ -8,10 +8,10 @@
 //! window's font.
 
 use super::button::{self, Press, Strip, SysSound};
-use super::draw::{blit_bitmap, crop_rows, fill};
+use super::draw::{blit_bitmap, crop_columns, crop_rows, fill};
 use super::{DrawCtx, Input, KeyCode, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::compose::{blit, blit_part, Canvas};
-use crate::picture::{load_picture, Picture};
+use crate::picture::{load_picture, Part, Picture};
 use crate::windows::text::Bitmap;
 use bsxx_format::script::{Script, CONSTANT_TABLE};
 use bsxx_vm::Vm;
@@ -133,8 +133,11 @@ impl Hit {
     }
 }
 
+/// The scroll bar. Its picture holds the knob in the left half and the track
+/// in the right half (Read).
 struct Bar {
-    strip: Strip,
+    knob: Part,
+    track: Part,
     x: i32,
     y: i32,
 }
@@ -151,6 +154,8 @@ pub struct Backlog {
     icon: Option<Strip>,
     frame: Option<Picture>,
     voice_color: u32,
+    /// Laid over the scene and the base picture.
+    back_color: u32,
     name_color: u32,
     /// First entry shown.
     top: usize,
@@ -177,10 +182,12 @@ impl Backlog {
         let bar = (|| {
             let f = sec.list("bar");
             let pic = load_picture(ctx.assets, f.first()?, w, h)?;
-            let frames = f.get(1)?.parse().unwrap_or(1);
+            let part = pic.first()?;
+            let half = part.width / 2;
             let ints = sec.int_list("bar");
             Some(Bar {
-                strip: Strip::split(&pic, frames)?,
+                knob: crop_columns(part, 0, half),
+                track: crop_columns(part, half, half * 2),
                 x: ints.get(2).copied().flatten()? as i32,
                 y: ints.get(3).copied().flatten()? as i32,
             })
@@ -193,6 +200,7 @@ impl Backlog {
             .get("voice frame")
             .and_then(|n| load_picture(ctx.assets, n, w, h));
         let voice_color = sec.int("voice color").unwrap_or(0) as u32;
+        let back_color = sec.int("back color").unwrap_or(0) as u32;
         let name_color = ctx
             .cfg
             .and_then(|c| c.section("message window"))
@@ -217,6 +225,7 @@ impl Backlog {
             icon,
             frame,
             voice_color,
+            back_color,
             name_color,
             top: max,
             max,
@@ -242,16 +251,16 @@ impl Backlog {
     }
 
     fn knob(&self) -> (u32, u32) {
-        let len = self.bar.as_ref().map_or(0, |b| b.strip.height);
+        let len = self.bar.as_ref().map_or(0, |b| b.track.height);
         knob(self.top, self.max, self.lines, self.entries.len(), len)
     }
 
     fn at(&self, x: i32, y: i32) -> Option<Hit> {
         if let Some(b) = &self.bar {
             let inside = x >= b.x
-                && x < b.x + b.strip.width as i32
+                && x < b.x + b.track.width as i32
                 && y >= b.y
-                && y < b.y + b.strip.height as i32;
+                && y < b.y + b.track.height as i32;
             if inside {
                 let (start, len) = self.knob();
                 let rel = (y - b.y) as u32;
@@ -418,6 +427,11 @@ impl Screen for Backlog {
         if let Some(b) = &self.base {
             blit(canvas, b, 0, 0, 255);
         }
+        let [a, r, g, b] = self.back_color.to_be_bytes();
+        if a != 0 {
+            let all = (0, 0, canvas.width as i32, canvas.height as i32);
+            fill(canvas, all, [r, g, b, a]);
+        }
         if let Some(ui) = ctx.ui {
             self.ensure_rows(ui);
         }
@@ -453,13 +467,10 @@ impl Screen for Backlog {
             }
         }
         if let Some(b) = &self.bar {
-            b.strip.draw(canvas, b.x, b.y, 0, 255);
-            // The knob is the same picture drawn again over its part.
+            blit_part(canvas, &b.track, b.x, b.y, 255);
             let (start, len) = self.knob();
-            if let Some(f) = b.strip.frame(0) {
-                let part = crop_rows(f, start, start + len);
-                blit_part(canvas, &part, b.x, b.y + start as i32, 255);
-            }
+            let part = crop_rows(&b.knob, start, start + len);
+            blit_part(canvas, &part, b.x, b.y + start as i32, 255);
         }
     }
 }
@@ -476,7 +487,7 @@ mod tests {
 
     fn rig(msgs: &[crate::screens::testkit::Msg]) -> Rig {
         let mut r = Rig::new(vm_after(msgs, &[]), CFG, (100, 40));
-        r.assets.add("bar", strip_pic(10, 40, 1));
+        r.assets.add("bar", strip_pic(20, 40, 1));
         r
     }
 
