@@ -1170,6 +1170,18 @@ impl Session {
         SlotLayout::guess(data).map_err(|e| err(e.to_string()))
     }
 
+    /// Loads the slot file `file` (such as `no003`) of the save folder, as
+    /// the load screen does. For a host that starts a game from a save.
+    pub fn load_slot_file(&mut self, file: &str) -> Result<()> {
+        let dir = self
+            .options
+            .save_dir
+            .clone()
+            .ok_or_else(|| err("save folder is not set"))?;
+        let last = file.strip_prefix("no").and_then(|n| n.parse().ok());
+        self.read_slot_file(&dir, file, last)
+    }
+
     fn read_slot(&mut self, dir: &std::path::Path, slot: u32) -> Result<()> {
         self.read_slot_file(dir, &format!("no{slot:03}"), Some(slot))
     }
@@ -1254,7 +1266,7 @@ const SWITCH_FX: [(usize, u32); 8] = {
 /// `HH:MM:SS`. Read: the original writes local time (the C library's
 /// local time of the 64-bit clock); so does the runtime, through the
 /// system's time zone unless `Options::utc_offset` fixes it.
-fn clock_text(unix: Option<i64>, offset: Option<i32>) -> (String, String) {
+pub fn clock_text(unix: Option<i64>, offset: Option<i32>) -> (String, String) {
     let t = unix.unwrap_or_else(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

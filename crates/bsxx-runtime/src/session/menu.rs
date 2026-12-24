@@ -268,13 +268,25 @@ impl Session {
         }
     }
 
-    /// A button was pressed and released: do its action, with the sound
-    /// of a taken or refused click.
+    /// A button was pressed and released: do its action, and light its lamp.
     fn fire(&mut self, i: usize) {
         let a = self.button_action(i);
+        if self.run_action(a) {
+            self.menu
+                .lit
+                .retain(|&(b, until)| b != i && until > self.now_ms);
+            if matches!(a, Action::QuickSave | Action::QuickLoad | Action::Voice) {
+                self.menu.lit.push((i, self.now_ms + LAMP_MS));
+            }
+        }
+    }
+
+    /// Does an action, with the sound of a taken or refused click. Returns
+    /// whether it was taken.
+    fn run_action(&mut self, a: Action) -> bool {
         if !self.button_usable(a) {
             self.play_sys("cancel");
-            return;
+            return false;
         }
         let done = match a {
             Action::Skip => self.skip_button(),
@@ -331,17 +343,37 @@ impl Session {
             }
             Action::Other => false,
         };
-        if done {
-            self.play_sys("done");
-            self.menu
-                .lit
-                .retain(|&(b, until)| b != i && until > self.now_ms);
-            if matches!(a, Action::QuickSave | Action::QuickLoad | Action::Voice) {
-                self.menu.lit.push((i, self.now_ms + LAMP_MS));
-            }
-        } else {
-            self.play_sys("cancel");
-        }
+        self.play_sys(if done { "done" } else { "cancel" });
+        done
+    }
+
+    /// Whether the game menu has the button with this `[system button]` key
+    /// (`skip`, `auto ex`, `quick save`, `log` and so on).
+    pub fn has_command(&self, key: &str) -> bool {
+        self.ui
+            .as_ref()
+            .is_some_and(|ui| ui.buttons().iter().any(|b| b.key == key))
+    }
+
+    /// Whether [`Session::command`] would do anything now.
+    pub fn command_usable(&self, key: &str) -> bool {
+        self.has_command(key) && self.button_usable(action(key))
+    }
+
+    /// Does what a click on that button of the game menu does, for a host
+    /// with buttons of its own. Returns whether it was taken.
+    pub fn command(&mut self, key: &str) -> bool {
+        self.has_command(key) && self.run_action(action(key))
+    }
+
+    /// Whether skip runs.
+    pub fn skipping(&self) -> bool {
+        self.skip
+    }
+
+    /// Whether auto mode is on.
+    pub fn auto_on(&self) -> bool {
+        self.auto
     }
 
     /// Saves the quick slot with a thumbnail of the screen.
