@@ -20,10 +20,6 @@ The engine is not packed, so it can be read for the VM work.
 
 Sound: `bgm.bsa`, `se.bsa`, `sesys.bsa` and `Voice01.bsa` to `Voice05.bsa` index and play with `bsxx-audio` (see [../sound.md](../sound.md)).
 
-## Not yet
-
-Everything that runs: the VM, engine calls, screens. The `.link`, `_layout` and `.db` files and `bsxx.cfg`.
-
 ## Support
 
 Static check against 侵蝕, from the engine, `bsxx.cfg`, the layout files and the script. Nothing was run on the game's pictures or sound. Engine details are in [../builds/engine-2022-25.md](../builds/engine-2022-25.md).

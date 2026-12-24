@@ -77,7 +77,7 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 30 | i32 | Voice manager field, -1 in the files, not known |
 | 31 | M x (4 bytes, f32, f32) | Per character voice map: key is two UTF-16 characters (`01` to `05`, the value of a `voiceNN` key of `[config screen]`), then the character's voice volume and its background voice volume. No count; M = 5 in the files, in key order |
 | 32 | 2 x f32 | Voice manager fields, 1.0 and 1.0, not known |
-| 33 | W x u8 | One byte per registered window (the visible flag). W = 3 in the files |
+| 33 | W x u8 | One byte per registered window: its hold switch, 1 at first (Read; see [runtime.md](runtime.md#windows-and-text)). W = 3 in the files |
 | 34 | u32 E, E x (u32 s, s x 12 bytes) | Museum lists. E = 10, all empty in the files. Item: three u32 (page and position of a scene in the scene list, and a third word, 0 for a plain add; it is added to the scene's first label number when the scene is played, so it is a start offset). The scene playlists are kept here: the overlay has ten page buttons and each is one list of its own, with no size limit (Read) |
 | 35 | u32 N, then bytes | Flag table: the scene chart of 館. N is the number of blocks of the chart (0 in the files of games without one). Then per page one byte per block and one per line, holding the seen bit (Read in the engine; the crate keeps the bytes raw) |
 
@@ -163,11 +163,11 @@ Sizes (Files): 54772 bytes for slot 1 and slot 2 (one background object), 55603 
 | 3 | SZ - 0x250 | Thumbnail: 32-bit pixels, width x height x 4 bytes. Files: 49152 bytes in all four files, which is 128 x 96 x 4: the config has `thumbnail ratio = .125` and a 1024 x 768 screen, and the size is the floor of each side times the ratio. Pixel order not checked (bottom-up BGRA is likely) |
 | 4 | 0x250 | Info record, below |
 | 5 | | System state, below |
-| 6 | u8 | Small counter, not known |
+| 6 | u8 | Messages still to come in the group that the command `sync` started (Read) |
 | 7 | i32 | Current BGM string index, -1 for none (see [sound.md](sound.md)) |
 | 8 | u32 n + n x u32 | Looping effects (string indices) |
 | 9 | u32 n + n x (4 bytes, u32) | Looping voices: character prefix, string index |
-| 10 | u32 n + n x (4 bytes, u32) | Pan settings per voice, applied on load unless the config turns pan off. Value type not known |
+| 10 | u32 n + n x (4 bytes, u32) | Pan settings: the prefix of a voice name (its first two characters) and a float, -1 left or 1 right, applied on load unless the config turns pan off (Read) |
 | 11 | | Object (layer) manager: 17 colour adjustment bytes, then the layers up to the end mark 0xFF. See below. Files |
 | 12 | | Windows: a u32 state per window; the extra window's record has two forms. 3 windows, all 0 in the files. Files (the extra window and the custom window with its Lua call are Read). **Gauge form** (2014 and 2016 builds, `hkg3.exe` and `cs.exe`): one row per gauge row of the extra window (`desire` in `bsxx.cfg`); the state word, then a start and a target u32 per row (i32 values, start -1 = never set). With no rows the window writes nothing, not even its state word. **Level form** (2018 and later builds): the state word and one u32, a strip level. Always 8 bytes. `kk.exe` and `mk4.exe` have no extra window |
 | 13 | | Flag table: the current page and the current block id (two u32), then a u32 count and bytes laid out as in common item 35 but holding the current bit. All 0 in the files. Read in the engine; Files |
@@ -316,7 +316,7 @@ The play-time block (from 2014) and the label field (from 2020) of the 2014 to 2
 
 - The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
 - The lists other than the playlists (no sample file has an item), the optional unlock block.
-- The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the on-disk form of a button object node (kind 0xA0; the runtime writes it like the other picture nodes) and the slot 0 the game writes on entering the map (no real file exists; the runtime's is made as a normal slot with UI mode 9), the window state values (all 0 in the files) and a non-empty slot flag table.
+- The thumbnail pixel order, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the on-disk form of a button object node (kind 0xA0; the runtime writes it like the other picture nodes) and the slot 0 the game writes on entering the map (no real file exists; the runtime's is made as a normal slot with UI mode 9), the window state values (all 0 in the files) and a non-empty slot flag table.
 - What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
 
 ## bsxx.ini

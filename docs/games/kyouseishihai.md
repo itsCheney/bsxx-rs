@@ -15,10 +15,6 @@ Package version, 2024, from the disc image (`kss.iso`). Game files sit at the to
 - 6,898 pictures (7,200 frames): BGRA with LZ or run-length, BGR with LZ or run-length, 8-bit with run-length. All decode.
 - The script: 1.85 MB of code, 2,970 labels, 36,707 messages, 82 `#` and 1 `@` variables. Every instruction has a known length.
 
-## Not yet
-
-Everything that runs. The `.link`, `_layout` and `.db` files, `bsxx.cfg`, `cg.dat` and `scene.dat`.
-
 ## Support
 
 Static check against 侵蝕, from the engine, `bsxx.cfg`, the layout files, a `common.dat` sample and the engine strings. There is no script of this game on disk, so what the script calls is not known. Engine details are in [../builds/engine-2022-25.md](../builds/engine-2022-25.md).

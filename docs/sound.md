@@ -49,6 +49,8 @@ The script state keeps the requested name, so the slot save stores the unmapped 
 
 **Message voices (0x1D).** For each voice name in a message the engine starts a kind-4 voice, once, passing the skip bit (bit 1 of the state word): the voice is loaded, and starts only when the skip bit is clear and the actor's switch is on. The actor is found from the first two characters of the name (the `voiceNN` keys of `[config screen]`, each with a mask bit, a voice volume and a bgv volume; a prefix with no key uses the `voice ex` entry); a voice is started when its mask and the voice manager's flag word share a bit. It then asks for the voice's total length and sets the auto-advance wait from it (seconds times 1000). That is the only link between sound and script flow. Nothing is stopped when a message starts. The end of a message (a click or the auto wait), skip, a scene reset and a return to the title stop the message voices (Read). (Read)
 
+**Pan.** The command `pan` gives a side to all voices of a character, by the first two characters of their names; running voices follow at once and later ones start with it. The near side keeps its level and the far side is silent (Read: the value goes to the buffer's own pan setting, -10000 or 10000 hundredths of a decibel). The settings are in the slot files.
+
 ## Files and lookup
 
 The engine builds one index per resource class by scanning the game folder: `bgm`, `bgs`, `voice`, `se` (and graphics, movie and others). For each class `X`, in this order:

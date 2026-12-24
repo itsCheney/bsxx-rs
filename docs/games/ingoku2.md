@@ -19,10 +19,6 @@ DL version, 2025 (archive dated 2025-01-31). The download holds an installer fol
 
 The engine is not packed, so it can be read for the VM work.
 
-## Not yet
-
-Everything that runs: the VM, engine calls, screens. The `.link`, `_layout` and `.db` files and `bsxx.cfg`.
-
 ## Support
 
 Static check against 侵蝕, from the engine, `bsxx.cfg`, the layout files and the script. Nothing was run on the game's pictures or sound. Engine details are in [../builds/engine-2022-25.md](../builds/engine-2022-25.md).

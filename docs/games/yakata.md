@@ -13,7 +13,3 @@ DL version, 2020. Program folder `YKTIEDL`.
 - 15 archives, all `BSAr` version 3, 17,241 files.
 - 3,785 pictures (4,010 frames): BGRA with LZ or run-length, BGR with run-length, 8-bit with run-length. All decode.
 - The script: 1.29 MB of code, 2,180 labels, 31,495 messages, 15 character names, 41 `#` and 2 `@` variables. Every instruction has a known length.
-
-## Not yet
-
-Everything that runs: the VM, engine calls, screens. The `.link`, `_layout` and `.db` files and `bsxx.cfg`.

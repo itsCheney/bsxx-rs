@@ -14,7 +14,3 @@ DL version, 2023. The archive unpacks to a flat game folder.
 - 21 archives, all `BSAr` version 3, 22,803 files.
 - 7,165 pictures (7,482 frames): BGRA with LZ or run-length, BGR with LZ or run-length, 8-bit with run-length. All decode.
 - The script: 1.96 MB of code, 2,943 labels, 36,301 messages, 78 `#` and 1 `@` variables. Every instruction has a known length; 3.3 needed no reader changes.
-
-## Not yet
-
-Everything that runs. The `.link`, `_layout` and `.db` files, `bsxx.cfg`, `cg.dat` and `scene.dat`.

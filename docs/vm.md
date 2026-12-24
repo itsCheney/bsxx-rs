@@ -54,7 +54,7 @@ Layout of the 18-byte instructions: opcode, a zero byte, u32 result register, op
 
 | Opcode | Length | What it does |
 | --- | --- | --- |
-| 0x00 | 1 | Reset: clear stack, `#` variables, choices and the message ring; go to label `boot`. Then the engine resets and the script goes on at the label `title` with a transition (see [runtime.md](runtime.md#commands-of-the-2014-to-2020-builds)). |
+| 0x00 | 1 | Reset: clear stack, `#` variables, choices and the message ring; go to label `boot`. Then the engine resets and the script goes on at the label `title` with a transition (see [runtime.md](runtime.md#named-commands)). |
 | 0x01 | 1 | Quit. |
 | 0x02 | 1 | Close (another way; not read yet). The pc stays put. |
 | 0x03 | 5 | Go to label n. |
@@ -121,5 +121,5 @@ Message voices start from the message opcode (0x1D), not from a sound opcode. No
 
 ## Not known yet
 
-- What a few `system` commands do (`sync`, the scene table); see [engine.md](engine.md) for the list.
+- What the scene table does.
 - Float variables and how they turn into integers.
