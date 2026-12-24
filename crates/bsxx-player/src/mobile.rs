@@ -1,16 +1,23 @@
-//! The Android and iOS app: a game list (see `picker`), then the same game
-//! loop as the desktop in the app's one full-screen window, driven by touch.
-//! When a game quits, the list comes back.
+//! The Android and iOS app: the library (see `ui::shell`), then the same
+//! game loop as the desktop in the app's one full-screen window, driven by
+//! touch, with the app's buttons beside the picture (`ui::overlay`). When a
+//! game quits, the library comes back.
 
 use crate::app::App;
 use crate::audio::Audio;
 use crate::gpu::Gpu;
+use crate::library::{Shot, Store};
 use crate::load;
-use crate::picker::{Pick, Picker};
+use crate::platform::{window_size, Platform};
 use crate::touch::{Act, Phase, Touch};
+use crate::ui::overlay::{Ask, Frame, Key as Button, Overlay};
+use crate::ui::paint::{Fonts, Painter};
+use crate::ui::shell::{Notice, Out, Shell};
+use crate::ui::Safe;
+use crate::view::Letterbox;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{
@@ -20,98 +27,174 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
-/// What the platform tells the app.
-pub struct Platform {
-    /// The folder the list starts in.
-    pub start: PathBuf,
-    /// The highest folder the list may show.
-    pub top: Option<PathBuf>,
-    /// Where the list keeps its place and the recent games.
-    pub state: Option<PathBuf>,
-    /// A font file that goes before the system fonts.
-    pub user_font: Option<PathBuf>,
-    /// Whether the app may read the shared storage (None: always).
-    pub has_access: Option<fn() -> bool>,
-    /// Asks the system for that access.
-    pub request_access: Option<fn()>,
+/// How often the system is asked for the safe borders and dark mode.
+const ASK_EVERY: Duration = Duration::from_millis(400);
+/// How long opening a game waits for the phone to turn.
+const TURN: Duration = Duration::from_millis(900);
+/// How long the title screen rests before its picture is kept.
+const TITLE_REST: Duration = Duration::from_millis(2500);
+/// The width of that picture.
+const COVER_WIDTH: usize = 640;
+/// The most a finger moves in a tap, and where a swipe back starts and how
+/// far it goes, in logical pixels.
+const TAP_SLOP: f64 = 14.0;
+const EDGE: f64 = 30.0;
+const EDGE_SWIPE: f64 = 60.0;
+/// The mouse, among the fingers.
+const MOUSE: u64 = u64::MAX;
+
+/// A game about to open: its page is drawn first, since opening one blocks.
+struct Opening {
+    path: PathBuf,
+    slot: Option<String>,
+    since: Instant,
+    drawn: bool,
+}
+
+/// What the app remembers of the running game.
+struct Running {
+    path: PathBuf,
+    /// Since when its title screen shows; None once its picture is kept.
+    title: Option<Option<Instant>>,
 }
 
 pub struct MobileApp {
     platform: Platform,
-    picker: Picker,
+    shell: Shell,
     window: Option<Arc<Window>>,
-    /// The list's picture output; the game has its own.
+    /// The library's picture output; the game has its own.
     gpu: Option<Gpu>,
+    opening: Option<Opening>,
     game: Option<App>,
+    running: Option<Running>,
     touch: Touch,
-    /// The last pointer position given to the list.
+    /// The last pointer position, and where it went down.
     point: (f64, f64),
+    down: (f64, f64),
+    /// A finger on one of the app's buttons over a game.
+    held: Option<(u64, Option<Button>)>,
+    /// The press began outside the game picture.
+    outside: bool,
+    /// The touch stopped a running list and is no tap.
+    stopped: bool,
+    /// The last moves of a list, for its speed when the finger lifts.
+    moves: Vec<(Instant, f64)>,
+    /// When a running list last moved.
+    ran: Instant,
+    safe: Safe,
+    asked: Option<Instant>,
     paused: bool,
 }
 
-const ACCESS_ROW: &str = "Allow access to files (needed to read the games)";
-
 impl MobileApp {
     pub fn new(platform: Platform) -> MobileApp {
-        let font = crate::font::choose(None, "", crate::font::Lang::Japanese)
-            .into_iter()
-            .next()
-            .map(|c| c.file);
-        let user_font = platform
-            .user_font
-            .clone()
-            .and_then(|p| crate::font::load(&p).ok());
-        let font = user_font.map(|c| c.file).or(font);
-        let picker = Picker::new(
+        let store = Store::open(platform.state.clone(), platform.games.clone());
+        let mut shell = Shell::new(
+            store,
             platform.start.clone(),
-            platform.top.clone(),
-            platform.state.clone(),
-            font,
+            platform.games.is_some(),
+            Painter::new(Fonts::load(None)),
         );
+        shell.can_open_files = platform.open_files.is_some();
+        if shell.font_file().is_some() {
+            let painter = Painter::new(Fonts::load(shell.font_file().as_deref()));
+            shell.give_painter(painter);
+        }
         MobileApp {
             platform,
-            picker,
+            shell,
             window: None,
             gpu: None,
+            opening: None,
             game: None,
+            running: None,
             touch: Touch::new(1.0),
             point: (0.0, 0.0),
+            down: (0.0, 0.0),
+            held: None,
+            outside: false,
+            stopped: false,
+            moves: Vec::new(),
+            ran: Instant::now(),
+            safe: Safe::default(),
+            asked: None,
             paused: false,
         }
     }
 
-    /// Shows the access row when the app lacks file access.
-    fn check_access(&mut self) {
-        let missing = self.platform.has_access.is_some_and(|f| !f());
-        let want = missing.then(|| ACCESS_ROW.to_string());
-        if want != self.picker.access {
-            self.picker.access = want;
-            self.picker.refresh();
-        }
-    }
-
-    fn open_list_output(&mut self) {
+    fn open_output(&mut self) {
         if self.gpu.is_some() || self.game.is_some() {
             return;
         }
         let Some(w) = &self.window else { return };
-        let s = w.inner_size();
-        match Gpu::new(w.clone(), (s.width.max(1), s.height.max(1))) {
+        let (width, height) = window_size(w);
+        match Gpu::new(w.clone(), (width.max(1), height.max(1))) {
             Ok(g) => self.gpu = Some(g),
-            Err(e) => eprintln!("bsxx-player: no GPU output for the list: {e}"),
+            Err(e) => eprintln!("bsxx-player: no GPU output for the library: {e}"),
         }
-        self.picker.dirty = true;
+        self.shell.dirty = true;
     }
 
-    fn start(&mut self, event_loop: &ActiveEventLoop, path: PathBuf) {
+    /// Asks the system for the safe borders and the dark mode now and then:
+    /// turning the phone round changes the borders without a word.
+    fn ask_system(&mut self) {
+        let now = Instant::now();
+        if self.asked.is_some_and(|t| now < t + ASK_EVERY) {
+            return;
+        }
+        self.asked = Some(now);
+        let Some(w) = &self.window else { return };
+        let (i, s) = ((self.platform.insets)(w), w.scale_factor());
+        let safe = Safe {
+            l: i.left / s,
+            t: i.top / s,
+            r: i.right / s,
+            b: i.bottom / s,
+        };
+        let dark = (self.platform.dark)();
+        if safe != self.safe || dark != self.shell.dark {
+            self.safe = safe;
+            self.shell.dark = dark;
+            self.shell.dirty = true;
+        }
+    }
+
+    fn overlay_frame(&self, game: (u32, u32)) -> Frame {
+        let (win, scale) = (self.window_size(), self.scale());
+        let o = &self.shell.store.settings;
+        Frame {
+            w: f64::from(win.0) / scale,
+            h: f64::from(win.1) / scale,
+            safe: self.safe,
+            game,
+            buttons: o.buttons,
+            swap: o.swap,
+            names: o.names,
+        }
+    }
+
+    fn turn(&self, landscape: bool) {
+        if let Some(w) = &self.window {
+            (self.platform.landscape)(w, landscape);
+        }
+    }
+
+    fn start(&mut self, event_loop: &ActiveEventLoop, o: Opening) {
         let Some(window) = self.window.clone() else {
             return;
         };
-        let loaded = match load::open(&path, self.platform.user_font.as_deref()) {
+        let font = self.shell.font_file();
+        let opened = load::open(&o.path, font.as_deref()).and_then(|mut l| {
+            if let Some(slot) = &o.slot {
+                load::go_to_slot(&mut l.session, slot)?;
+            }
+            Ok(l)
+        });
+        let loaded = match opened {
             Ok(l) => l,
             Err(e) => {
-                self.picker.note = e;
-                self.picker.dirty = true;
+                self.turn(false);
+                self.fail(&o.path, "This game can’t be opened", e);
                 return;
             }
         };
@@ -126,97 +209,275 @@ impl MobileApp {
                 None
             }
         };
-        self.picker.played(&path);
-        // One surface per window: the list's goes before the game's.
+        self.shell.played(&o.path, &loaded.hash);
+        // One surface per window: the library's goes before the game's.
         self.gpu = None;
+        let help = !self.shell.store.settings.helped;
+        let title = loaded.title.clone();
         let mut app = App::new(session, loaded.size, loaded.title, audio);
         app.embedded = true;
+        if let Some(p) = self.shell.take_painter() {
+            let frame = self.overlay_frame(loaded.size);
+            app.overlay = Some((Overlay::new(p, title, help), frame));
+        }
         app.attach(event_loop, window);
         self.game = Some(app);
+        self.running = Some(Running {
+            path: o.path,
+            title: Some(None),
+        });
     }
 
-    /// A game that ended goes away and the list comes back.
+    fn fail(&mut self, path: &std::path::Path, title: &str, text: String) {
+        self.shell.notice = Some(Notice {
+            title: title.into(),
+            game: crate::saves::game_name(path),
+            text,
+        });
+        self.shell.dirty = true;
+    }
+
+    /// A game that ended goes away and the library comes back.
     fn finish_game(&mut self) {
-        let Some(game) = self.game.as_mut() else {
+        let Some(result) = self.game.as_mut().and_then(|g| g.ended.take()) else {
             return;
         };
-        let Some(result) = game.ended.take() else {
+        let Some(mut game) = self.game.take() else {
             return;
         };
-        let mut game = self.game.take().expect("checked above");
         if let Err(e) = game.session.write_common() {
             eprintln!("bsxx-player: common.dat not written: {e}");
         }
+        if let Some((o, _)) = game.overlay.take() {
+            self.shell.give_painter(o.into_painter());
+        }
         drop(game);
-        self.picker.note = match result {
-            Ok(()) => "Tap a game (green) to play, a folder to open it.".into(),
-            Err(e) => format!("The game stopped: {e}"),
+        self.held = None;
+        self.outside = false;
+        self.turn(false);
+        let ran = self.running.take();
+        if let (Err(e), Some(r)) = (result, ran) {
+            self.fail(&r.path, "The game stopped", e);
+        }
+        self.shell.refresh();
+        self.open_output();
+    }
+
+    /// Keeps a small picture of the title screen once it rests, for covers.
+    fn keep_title(&mut self) {
+        let (Some(game), Some(run)) = (&self.game, &mut self.running) else {
+            return;
         };
-        self.picker.refresh();
-        self.open_list_output();
+        let Some(since) = &mut run.title else { return };
+        let s = &game.session;
+        let names = s.screen_names();
+        if names.len() != 1 || !names[0].contains("title") || s.transitioning() {
+            *since = None;
+            return;
+        }
+        let from = *since.get_or_insert_with(Instant::now);
+        if from.elapsed() < TITLE_REST {
+            return;
+        }
+        run.title = None;
+        if let Some(file) = self.shell.store.cover_file(&run.path) {
+            let c = s.snapshot();
+            let shot = Shot::shrink(&c.rgba, (c.width, c.height), COVER_WIDTH);
+            if let Err(e) = shot.write(&file) {
+                eprintln!("bsxx-player: {}: {e}", file.display());
+            }
+        }
+    }
+
+    /// A press at a window point: whether the app's own buttons take it.
+    fn press(&mut self, id: u64, p: (f64, f64)) -> bool {
+        let p = self.logical(p);
+        let Some((o, _)) = self.game.as_ref().and_then(|g| g.overlay.as_ref()) else {
+            return false;
+        };
+        let key = o.at(p);
+        if self.held.is_none() && (key.is_some() || o.holds()) {
+            self.held = Some((id, key));
+        }
+        self.held.is_some()
+    }
+
+    /// The end of that press.
+    fn release(&mut self, id: u64, p: (f64, f64), done: bool) {
+        let p = self.logical(p);
+        let Some((_, key)) = self.held.take_if(|h| h.0 == id) else {
+            return;
+        };
+        let Some(game) = self.game.as_mut() else {
+            return;
+        };
+        let Some((o, _)) = game.overlay.as_mut() else {
+            return;
+        };
+        let Some(key) = key.filter(|k| done && o.at(p) == Some(*k)) else {
+            return;
+        };
+        match o.press(key, &mut game.session) {
+            Ask::None => {}
+            Ask::Leave => game.ended = Some(Ok(())),
+            Ask::Helped => {
+                self.shell.store.settings.helped = true;
+                self.shell.store.save();
+            }
+        }
     }
 
     fn apply(&mut self, event_loop: &ActiveEventLoop, id: WindowId, dev: DeviceId, acts: Vec<Act>) {
-        let scale = self.scale();
-        if let Some(game) = self.game.as_mut() {
-            let button = |button, state| WindowEvent::MouseInput {
-                device_id: dev,
-                state,
-                button,
-            };
-            for a in acts {
-                let ev = match a {
-                    Act::Move(x, y) => WindowEvent::CursorMoved {
-                        device_id: dev,
-                        position: PhysicalPosition::new(x, y),
-                    },
-                    Act::LeftDown => button(MouseButton::Left, ElementState::Pressed),
-                    Act::LeftUp => button(MouseButton::Left, ElementState::Released),
-                    Act::Right => {
-                        game.window_event(
-                            event_loop,
-                            id,
-                            button(MouseButton::Right, ElementState::Pressed),
-                        );
-                        button(MouseButton::Right, ElementState::Released)
-                    }
-                    Act::Wheel(n) => WindowEvent::MouseWheel {
-                        device_id: dev,
-                        delta: MouseScrollDelta::LineDelta(0.0, n as f32),
-                        phase: TouchPhase::Moved,
-                    },
-                    Act::Skip(on) => {
-                        game.session.set_ctrl(on);
-                        continue;
-                    }
-                    Act::Scroll(_) => continue,
-                };
-                game.window_event(event_loop, id, ev);
-            }
-            return;
-        }
-        let win = self.window_size();
         for a in acts {
-            match a {
-                Act::Move(x, y) => self.point = (x, y),
-                Act::LeftUp => match self.picker.tap(self.point, scale) {
-                    Pick::Play(p) => {
-                        self.start(event_loop, p);
-                        return;
-                    }
-                    Pick::Access => {
-                        if let Some(f) = self.platform.request_access {
-                            f();
-                        }
-                    }
-                    Pick::None => {}
-                },
-                Act::Scroll(dy) => self.picker.scroll_by(dy, win, scale),
-                Act::Right => {
-                    self.picker.back();
-                }
-                _ => {}
+            if let Act::Move(x, y) = a {
+                self.point = (x, y);
             }
+            if self.game.is_some() {
+                self.play_act(event_loop, id, dev, a);
+            } else if self.opening.is_none() {
+                self.page_act(a);
+            }
+        }
+    }
+
+    /// A gesture on a running game.
+    fn play_act(&mut self, event_loop: &ActiveEventLoop, id: WindowId, dev: DeviceId, a: Act) {
+        let at = self.logical(self.point);
+        let Some(game) = self.game.as_mut() else {
+            return;
+        };
+        let button = |button, state| WindowEvent::MouseInput {
+            device_id: dev,
+            state,
+            button,
+        };
+        let ev = match a {
+            Act::Move(x, y) => WindowEvent::CursorMoved {
+                device_id: dev,
+                position: PhysicalPosition::new(x, y),
+            },
+            Act::LeftDown => {
+                // A tap in the bars is no click on the picture's edge.
+                self.outside = game
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|(o, _)| !o.on_picture(at));
+                if self.outside {
+                    return;
+                }
+                button(MouseButton::Left, ElementState::Pressed)
+            }
+            Act::LeftUp => {
+                if std::mem::take(&mut self.outside) {
+                    return;
+                }
+                button(MouseButton::Left, ElementState::Released)
+            }
+            Act::Right => {
+                let down = button(MouseButton::Right, ElementState::Pressed);
+                game.window_event(event_loop, id, down);
+                button(MouseButton::Right, ElementState::Released)
+            }
+            Act::Wheel(n) => WindowEvent::MouseWheel {
+                device_id: dev,
+                delta: MouseScrollDelta::LineDelta(0.0, n as f32),
+                phase: TouchPhase::Moved,
+            },
+            Act::Skip(on) => {
+                game.session.set_ctrl(on);
+                return;
+            }
+            Act::Scroll(_) => return,
+        };
+        game.window_event(event_loop, id, ev);
+    }
+
+    /// A gesture on the app's pages.
+    fn page_act(&mut self, a: Act) {
+        let scale = self.scale();
+        match a {
+            Act::LeftDown => self.down = self.point,
+            Act::LeftUp => {
+                let (dx, dy) = (
+                    (self.point.0 - self.down.0) / scale,
+                    (self.point.1 - self.down.1) / scale,
+                );
+                if self.stopped {
+                    return;
+                }
+                if dx.hypot(dy) <= TAP_SLOP {
+                    let out = self.shell.tap(self.logical(self.point));
+                    self.act_on(out);
+                } else if self.down.0 / scale < EDGE + self.safe.l
+                    && dx > EDGE_SWIPE
+                    && dx > dy.abs() * 2.0
+                {
+                    self.shell.back();
+                }
+            }
+            Act::Scroll(dy) => {
+                self.shell.scroll_by(dy / scale);
+                self.moves.push((Instant::now(), dy / scale));
+            }
+            _ => {}
+        }
+    }
+
+    fn act_on(&mut self, out: Out) {
+        match out {
+            Out::None => {}
+            Out::Play(path, slot) => {
+                self.turn(true);
+                self.opening = Some(Opening {
+                    path,
+                    slot,
+                    since: Instant::now(),
+                    drawn: false,
+                });
+            }
+            Out::AskAccess => {
+                if let Some(f) = self.platform.request_access {
+                    f();
+                }
+            }
+            Out::OpenFiles => {
+                if let Some(f) = self.platform.open_files {
+                    f();
+                }
+            }
+            Out::Copy(text) => {
+                if (self.platform.copy_text)(&text) {
+                    self.shell.notice = None;
+                }
+            }
+            Out::Font => {
+                let painter = Painter::new(Fonts::load(self.shell.font_file().as_deref()));
+                self.shell.give_painter(painter);
+            }
+        }
+    }
+
+    /// The finger left a list: it runs on at the speed of the last moves.
+    fn let_go(&mut self) {
+        const LAST: Duration = Duration::from_millis(100);
+        let now = Instant::now();
+        let last = self.moves.iter().filter(|m| m.0 + LAST > now);
+        let (n, sum) = last.fold((0, 0.0), |(n, s), m| (n + 1, s + m.1));
+        self.moves.clear();
+        if n > 1 {
+            self.shell.fling(sum / LAST.as_secs_f64());
+            self.ran = now;
+        }
+    }
+
+    /// Android's back button.
+    fn back(&mut self, event_loop: &ActiveEventLoop, id: WindowId, dev: DeviceId) {
+        if let Some(game) = self.game.as_mut() {
+            if !game.overlay.as_mut().is_some_and(|(o, _)| o.back()) {
+                self.play_act(event_loop, id, dev, Act::Right);
+            }
+        } else if self.opening.is_none() && !self.shell.back() {
+            event_loop.exit();
         }
     }
 
@@ -224,17 +485,37 @@ impl MobileApp {
         self.window.as_ref().map_or(1.0, |w| w.scale_factor())
     }
 
+    fn logical(&self, p: (f64, f64)) -> (f64, f64) {
+        let s = self.scale();
+        (p.0 / s, p.1 / s)
+    }
+
     fn window_size(&self) -> (u32, u32) {
         self.window.as_ref().map_or((1, 1), |w| {
-            let s = w.inner_size();
-            (s.width.max(1), s.height.max(1))
+            let (width, height) = window_size(w);
+            (width.max(1), height.max(1))
         })
+    }
+
+    /// Draws the library, or the page of a game that opens.
+    fn draw_pages(&mut self) {
+        let (win, scale, safe) = (self.window_size(), self.scale(), self.safe);
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        let px = match &mut self.opening {
+            Some(o) => {
+                o.drawn = win.0 > win.1 || o.since.elapsed() > TURN;
+                self.shell.draw_opening(win, scale, safe, &o.path)
+            }
+            None => self.shell.draw(win, scale, safe),
+        };
+        gpu.draw(px, win, win, Letterbox::fit(win, win), None);
     }
 }
 
 impl ApplicationHandler for MobileApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.paused = false;
+        self.asked = None;
         if self.window.is_none() {
             let attrs = Window::default_attributes().with_title("bsxx-rs");
             match event_loop.create_window(attrs) {
@@ -249,13 +530,17 @@ impl ApplicationHandler for MobileApp {
         if let Some(game) = self.game.as_mut() {
             game.resumed(event_loop);
         } else {
-            self.check_access();
-            self.open_list_output();
+            // Games may have been copied in, or access given, meanwhile.
+            self.shell
+                .arrive(self.platform.has_access.is_none_or(|f| f()));
+            self.shell.refresh();
+            self.open_output();
         }
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         self.paused = true;
+        self.held = None;
         if let Some(game) = self.game.as_mut() {
             game.suspended(event_loop);
         }
@@ -267,6 +552,7 @@ impl ApplicationHandler for MobileApp {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::Touch(t) => {
+                let p = (t.location.x, t.location.y);
                 self.touch.scale = self.scale();
                 let phase = match t.phase {
                     TouchPhase::Started => Phase::Start,
@@ -274,13 +560,27 @@ impl ApplicationHandler for MobileApp {
                     TouchPhase::Ended => Phase::End,
                     TouchPhase::Cancelled => Phase::Cancel,
                 };
-                let acts =
-                    self.touch
-                        .event(t.id, phase, (t.location.x, t.location.y), Instant::now());
+                if phase == Phase::Start {
+                    if self.touch.idle() && self.press(t.id, p) {
+                        return;
+                    }
+                    if self.game.is_none() {
+                        self.stopped = self.shell.halt();
+                        self.moves.clear();
+                    }
+                }
+                if self.held.is_some_and(|h| h.0 == t.id) {
+                    if matches!(phase, Phase::End | Phase::Cancel) {
+                        self.release(t.id, p, phase == Phase::End);
+                    }
+                    return;
+                }
+                let acts = self.touch.event(t.id, phase, p, Instant::now());
                 self.apply(event_loop, id, t.device_id, acts);
+                if phase == Phase::End && self.game.is_none() {
+                    self.let_go();
+                }
             }
-            // Android's back button: a right click in a game, up a folder
-            // in the list.
             WindowEvent::KeyboardInput {
                 device_id, event, ..
             } if matches!(
@@ -289,38 +589,63 @@ impl ApplicationHandler for MobileApp {
             ) =>
             {
                 if event.state == ElementState::Pressed && !event.repeat {
-                    let p = self.point;
-                    self.apply(
-                        event_loop,
-                        id,
-                        device_id,
-                        vec![Act::Move(p.0, p.1), Act::Right],
-                    );
+                    self.back(event_loop, id, device_id);
                 }
             }
-            WindowEvent::RedrawRequested if self.game.is_none() => {
-                let win = self.window_size();
-                let scale = self.scale();
-                if let Some(gpu) = self.gpu.as_mut() {
-                    let px = self.picker.draw(win, scale);
-                    gpu.draw(&px, win, win);
-                }
+            WindowEvent::RedrawRequested if self.game.is_none() => self.draw_pages(),
+            WindowEvent::Resized(_) if self.game.is_none() => {
+                self.asked = None;
+                self.shell.dirty = true;
             }
-            WindowEvent::Resized(_) if self.game.is_none() => self.picker.dirty = true,
-            // A mouse (or a pointer on iPad) works in the list as a tap.
-            WindowEvent::CursorMoved { position, .. } if self.game.is_none() => {
-                self.point = (position.x, position.y)
+            // A mouse, or a pointer on a tablet.
+            WindowEvent::CursorMoved {
+                device_id,
+                position,
+            } => {
+                let a = Act::Move(position.x, position.y);
+                self.apply(event_loop, id, device_id, vec![a]);
             }
             WindowEvent::MouseInput {
                 device_id,
-                state: ElementState::Released,
+                state,
                 button: MouseButton::Left,
-            } if self.game.is_none() => {
-                self.apply(event_loop, id, device_id, vec![Act::LeftUp]);
+            } => {
+                let p = self.point;
+                let act = if state == ElementState::Pressed {
+                    self.stopped = false;
+                    if self.press(MOUSE, p) {
+                        return;
+                    }
+                    Act::LeftDown
+                } else {
+                    if self.held.is_some_and(|h| h.0 == MOUSE) {
+                        self.release(MOUSE, p, true);
+                        return;
+                    }
+                    Act::LeftUp
+                };
+                self.apply(event_loop, id, device_id, vec![act]);
+            }
+            WindowEvent::MouseWheel { delta, .. } if self.game.is_none() => {
+                let y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y) * 60.0,
+                    MouseScrollDelta::PixelDelta(p) => p.y / self.scale(),
+                };
+                self.shell.scroll_by(y);
             }
             other => {
                 if let Some(game) = self.game.as_mut() {
-                    game.window_event(event_loop, id, other);
+                    // Behind an open panel the game takes no input.
+                    let input = matches!(
+                        other,
+                        WindowEvent::KeyboardInput { .. }
+                            | WindowEvent::MouseInput { .. }
+                            | WindowEvent::MouseWheel { .. }
+                    );
+                    let held = game.overlay.as_ref().is_some_and(|(o, _)| o.holds());
+                    if !(input && held) {
+                        game.window_event(event_loop, id, other);
+                    }
                 }
             }
         }
@@ -340,15 +665,39 @@ impl ApplicationHandler for MobileApp {
             }
         }
         self.finish_game();
-        if let Some(game) = self.game.as_mut() {
-            game.about_to_wait(event_loop);
+        self.ask_system();
+        if let Some(o) = self.opening.take_if(|o| o.drawn) {
+            self.start(event_loop, o);
+        }
+        let now = Instant::now();
+        if let Some(size) = self.game.as_ref().map(|g| g.size) {
+            let frame = self.overlay_frame(size);
+            self.keep_title();
+            if let Some(game) = self.game.as_mut() {
+                if let Some((_, f)) = game.overlay.as_mut() {
+                    *f = frame;
+                }
+                game.about_to_wait(event_loop);
+            }
         } else {
-            if self.picker.dirty {
+            let mut wake = None;
+            if self.shell.run_on((now - self.ran).as_secs_f64().min(0.1)) {
+                wake = Some(now + Duration::from_millis(8));
+            }
+            self.ran = now;
+            if self.shell.poll() {
+                wake = wake.or(Some(now + Duration::from_millis(100)));
+            }
+            if self.opening.is_some() {
+                self.shell.dirty = true;
+                wake = Some(now + Duration::from_millis(30));
+            }
+            if self.shell.dirty {
                 if let Some(w) = &self.window {
                     w.request_redraw();
                 }
             }
-            event_loop.set_control_flow(ControlFlow::Wait);
+            event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
         if let Some(t) = self.touch.deadline() {
             let flow = match event_loop.control_flow() {
@@ -373,44 +722,10 @@ pub fn run(event_loop: EventLoop<()>, platform: Platform) -> Result<(), String> 
     ran
 }
 
-/// The iOS app: games go in the app's Documents folder (shown in the Files
-/// app as "On My iPhone › bsxx-rs"); a font file in `Documents/fonts` goes
-/// before the system fonts.
+/// The iOS app.
 #[cfg(target_os = "ios")]
 pub fn run_ios() -> Result<(), String> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .ok_or("no home folder")?;
-    let docs = home.join("Documents");
-    let fonts = docs.join("fonts");
-    // The Files app shows the folder only when it holds something.
-    let _ = std::fs::create_dir_all(&fonts);
-    let user_font = std::fs::read_dir(&fonts).ok().and_then(|rd| {
-        let mut v: Vec<PathBuf> = rd
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.extension().is_some_and(|e| {
-                    matches!(
-                        e.to_string_lossy().to_lowercase().as_str(),
-                        "ttf" | "ttc" | "otf" | "otc"
-                    )
-                })
-            })
-            .collect();
-        v.sort();
-        v.into_iter().next()
-    });
+    let platform = crate::platform::ios_platform()?;
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
-    run(
-        event_loop,
-        Platform {
-            start: docs.clone(),
-            top: Some(docs),
-            state: Some(home.join("Library/bsxx-player.txt")),
-            user_font,
-            has_access: None,
-            request_access: None,
-        },
-    )
+    run(event_loop, platform)
 }

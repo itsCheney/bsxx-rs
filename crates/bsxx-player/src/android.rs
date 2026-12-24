@@ -1,14 +1,17 @@
-//! Android: storage access through the Java side of the activity, and the
-//! app's start.
+//! Android: what the app asks of the Java side of the activity (storage
+//! access, screen, clipboard), and the app's start.
 
-use crate::mobile::{self, Platform};
+use crate::mobile;
+use crate::platform::{Insets, Platform};
 use jni::objects::{JObject, JValue};
 use jni::JavaVM;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use winit::event_loop::EventLoop;
+use winit::platform::android::activity::ndk::configuration::UiModeNight;
 pub use winit::platform::android::activity::AndroidApp;
 use winit::platform::android::EventLoopBuilderExtAndroid;
+use winit::window::Window;
 
 static APP: OnceLock<AndroidApp> = OnceLock::new();
 
@@ -22,7 +25,9 @@ fn with_activity<T>(
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-    let r = f(&mut env, &activity);
+    // The app's own thread stays attached for good, so local references
+    // have to go with a frame.
+    let r = env.with_local_frame(32, |env| f(env, &activity));
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_describe();
         let _ = env.exception_clear();
@@ -118,24 +123,136 @@ fn request_access() {
     });
 }
 
+/// The borders the display cutout takes from the window (Android 9 and
+/// later).
+fn insets(_: &Window) -> Insets {
+    with_activity(|env, activity| {
+        if sdk_int(env)? < 28 {
+            return Ok(Insets::default());
+        }
+        let window = env
+            .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?
+            .l()?;
+        let decor = env
+            .call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
+            .l()?;
+        let root = env
+            .call_method(
+                &decor,
+                "getRootWindowInsets",
+                "()Landroid/view/WindowInsets;",
+                &[],
+            )?
+            .l()?;
+        if root.is_null() {
+            return Ok(Insets::default());
+        }
+        let cutout = env
+            .call_method(
+                &root,
+                "getDisplayCutout",
+                "()Landroid/view/DisplayCutout;",
+                &[],
+            )?
+            .l()?;
+        if cutout.is_null() {
+            return Ok(Insets::default());
+        }
+        let mut side = |name| {
+            env.call_method(&cutout, name, "()I", &[])?
+                .i()
+                .map(f64::from)
+        };
+        Ok(Insets {
+            left: side("getSafeInsetLeft")?,
+            top: side("getSafeInsetTop")?,
+            right: side("getSafeInsetRight")?,
+            bottom: side("getSafeInsetBottom")?,
+        })
+    })
+    .unwrap_or_default()
+}
+
+fn dark() -> bool {
+    APP.get()
+        .is_some_and(|app| app.config().ui_mode_night() == UiModeNight::Yes)
+}
+
+fn landscape(_: &Window, only: bool) {
+    // ActivityInfo's SCREEN_ORIENTATION_SENSOR_LANDSCAPE and FULL_USER.
+    let orientation = if only { 6 } else { 13 };
+    with_activity(|env, activity| {
+        env.call_method(
+            activity,
+            "setRequestedOrientation",
+            "(I)V",
+            &[JValue::Int(orientation)],
+        )?;
+        Ok(())
+    });
+}
+
+fn copy_text(text: &str) -> bool {
+    with_activity(|env, activity| {
+        let service = env.new_string("clipboard")?;
+        let manager = env
+            .call_method(
+                activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok(false);
+        }
+        let label = env.new_string("bsxx-rs")?;
+        let text = env.new_string(text)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[JValue::Object(&label), JValue::Object(&text)],
+            )?
+            .l()?;
+        env.call_method(
+            &manager,
+            "setPrimaryClip",
+            "(Landroid/content/ClipData;)V",
+            &[JValue::Object(&clip)],
+        )?;
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// The platform of the running activity.
+pub fn android_platform(app: &AndroidApp) -> Platform {
+    let _ = APP.set(app.clone());
+    Platform {
+        start: PathBuf::from("/storage/emulated/0"),
+        games: None,
+        state: app.internal_data_path().map(|d| d.join("bsxx-player.txt")),
+        has_access: Some(has_access),
+        request_access: Some(request_access),
+        insets,
+        dark,
+        landscape,
+        open_files: None,
+        copy_text,
+    }
+}
+
 /// The app's start, called from `android_main`.
 pub fn run(app: AndroidApp) {
-    let _ = APP.set(app.clone());
-    let state = app.internal_data_path().map(|d| d.join("bsxx-player.txt"));
+    let platform = android_platform(&app);
     let event_loop = match EventLoop::builder().with_android_app(app).build() {
         Ok(l) => l,
         Err(e) => {
             eprintln!("bsxx-player: {e}");
             return;
         }
-    };
-    let platform = Platform {
-        start: PathBuf::from("/storage/emulated/0"),
-        top: None,
-        state,
-        user_font: None,
-        has_access: Some(has_access),
-        request_access: Some(request_access),
     };
     if let Err(e) = mobile::run(event_loop, platform) {
         eprintln!("bsxx-player: {e}");

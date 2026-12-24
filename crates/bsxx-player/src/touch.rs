@@ -84,6 +84,11 @@ impl Touch {
         self.fingers.first().map_or(self.start, |f| f.1)
     }
 
+    /// No finger is down.
+    pub fn idle(&self) -> bool {
+        self.fingers.is_empty()
+    }
+
     /// One touch event; returns what it does.
     pub fn event(&mut self, id: u64, phase: Phase, p: (f64, f64), now: Instant) -> Vec<Act> {
         let mut out = Vec::new();

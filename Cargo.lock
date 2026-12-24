@@ -255,12 +255,15 @@ name = "bsxx-player"
 version = "0.1.2"
 dependencies = [
  "ab_glyph",
+ "block2 0.5.1",
  "bsxx-audio",
  "bsxx-format",
  "bsxx-runtime",
  "bsxx-vm",
  "cpal",
  "jni 0.21.1",
+ "objc2 0.5.3",
+ "objc2-foundation 0.2.2",
  "pollster",
  "softbuffer",
  "ttf-parser",

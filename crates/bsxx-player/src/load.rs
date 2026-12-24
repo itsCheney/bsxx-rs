@@ -14,6 +14,8 @@ pub struct Loaded {
     pub size: (u32, u32),
     /// The window title (the game folder's name).
     pub title: String,
+    /// The hash of the script its saves carry.
+    pub hash: [u8; 32],
 }
 
 /// The game's own screen size ([main window] of bsxx.cfg), else 800x600.
@@ -90,6 +92,7 @@ pub fn open(path: &Path, user_font: Option<&Path>) -> Result<Loaded, String> {
         .collect();
     let lang = font::probe(messages.iter().map(String::as_str));
     eprintln!("text language: {lang:?}");
+    let hash = script.save_hash();
     let vm = bsxx_vm::Vm::new(script).map_err(|e| e.to_string())?;
     let size = game_size(&files);
 
@@ -174,5 +177,28 @@ pub fn open(path: &Path, user_font: Option<&Path>) -> Result<Loaded, String> {
         session,
         size,
         title: saves::game_name(path),
+        hash,
     })
+}
+
+/// Goes straight to a saved slot: the game starts as usual, unseen, until
+/// its first screen is up, and then loads the file as its load screen would.
+pub fn go_to_slot(session: &mut Session, file: &str) -> Result<(), String> {
+    const STEP_MS: u64 = 16;
+    const LIMIT_MS: u64 = 120_000;
+    let mut passed = 0;
+    while !session.screen_open() && !session.has_quit() && passed < LIMIT_MS {
+        session.advance(STEP_MS).map_err(|e| e.to_string())?;
+        passed += STEP_MS;
+        // Clicks end the logos and the warnings.
+        if passed % (STEP_MS * 12) == 0 && !session.screen_open() {
+            session.left_down(0, 0);
+            session.left_up(0, 0);
+        }
+        drop(session.take_events());
+    }
+    session.load_slot_file(file).map_err(|e| e.to_string())?;
+    drop(session.take_events());
+    drop(session.take_audio());
+    Ok(())
 }

@@ -160,6 +160,18 @@ pub fn lock_aspect(new: (u32, u32), prev: (u32, u32), game: (u32, u32)) -> Optio
     })
 }
 
+/// Lays a premultiplied RGBA picture of the same size over `dst`.
+pub fn blend(dst: &mut [u32], over: &[u8]) {
+    for (d, o) in dst.iter_mut().zip(over.chunks_exact(4)) {
+        let keep = 255 - u32::from(o[3]);
+        if keep == 255 {
+            continue;
+        }
+        let f = |s: u32, c: u8| (((*d >> s & 255) * keep / 255 + u32::from(c)).min(255)) << s;
+        *d = f(16, o[0]) | f(8, o[1]) | f(0, o[2]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

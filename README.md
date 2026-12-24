@@ -30,7 +30,7 @@ To play, run the desktop player on a game folder or image (see [docs/player.md](
 cargo run --release -p bsxx-player -- <game folder or .iso>
 ```
 
-Builds for Windows, macOS, Linux, Android (APK) and iOS (unsigned IPA) are on the [releases page](https://github.com/itsCheney/bsxx-rs/releases). On a phone or tablet the app opens a list of folders; copy the game folder (or its `.iso`) to the device and pick it there ([docs/player.md](docs/player.md#android-and-ios)).
+Builds for Windows, macOS, Linux, Android (APK) and iOS (unsigned IPA) are on the [releases page](https://github.com/itsCheney/bsxx-rs/releases). On a phone or tablet the app shows a library of your games; copy the game folders (or `.iso` files) to the device first ([docs/player.md](docs/player.md#android-and-ios)).
 
 ## Docs
 

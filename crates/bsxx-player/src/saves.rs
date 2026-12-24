@@ -43,6 +43,38 @@ pub fn game_folder(path: &Path) -> PathBuf {
     }
 }
 
+/// The existing `save` folder in `base`, whatever its letter case.
+fn existing(base: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(base).ok()?.flatten().find_map(|e| {
+        let hit = e.file_name().to_string_lossy().eq_ignore_ascii_case("save");
+        (hit && e.path().is_dir()).then(|| e.path())
+    })
+}
+
+/// A game's `save` folder when it has one; nothing is created and the game
+/// is not opened.
+pub fn find_save_dir(game_path: &Path) -> Option<PathBuf> {
+    let base = game_folder(game_path);
+    let has_dat = |d: &Path| {
+        std::fs::read_dir(d).is_ok_and(|rd| {
+            rd.flatten().any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case("bsxx.dat")
+            })
+        })
+    };
+    if game_path.is_file() || has_dat(&base) {
+        return existing(&base);
+    }
+    let sub = std::fs::read_dir(&base)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir() && has_dat(p))?;
+    existing(&sub)
+}
+
 /// The `save` folder of a game, created when missing. `data_dir` is the
 /// folder that holds `bsxx.dat` when the game is on disk (it may be a
 /// subfolder of the folder the user gave, such as `Files`); an image has
@@ -51,12 +83,7 @@ pub fn game_folder(path: &Path) -> PathBuf {
 /// read-only folder).
 pub fn save_dir(game_path: &Path, data_dir: Option<&Path>) -> Result<PathBuf, String> {
     let base = data_dir.map_or_else(|| game_folder(game_path), Path::to_path_buf);
-    let existing = std::fs::read_dir(&base).ok().and_then(|rd| {
-        rd.flatten().find(|e| {
-            e.file_name().to_string_lossy().eq_ignore_ascii_case("save") && e.path().is_dir()
-        })
-    });
-    let dir = existing.map_or_else(|| base.join("save"), |e| e.path());
+    let dir = existing(&base).unwrap_or_else(|| base.join("save"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
@@ -76,8 +103,11 @@ mod tests {
         let files = dir.join("Files");
         std::fs::create_dir_all(files.join("Save")).unwrap();
         assert_eq!(save_dir(&dir, Some(&files)).unwrap(), files.join("Save"));
+        std::fs::write(files.join("bsxx.dat"), b"x").unwrap();
+        assert_eq!(find_save_dir(&dir), Some(files.join("Save")));
         let bare = dir.join("Bare");
         std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(find_save_dir(&bare), None);
         assert_eq!(save_dir(&dir, Some(&bare)).unwrap(), bare.join("save"));
         std::fs::remove_dir_all(&dir).unwrap();
 

@@ -28,3 +28,9 @@ pollster = "1.0.3"
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }
 jni = "0.21"
+
+# The versions winit uses.
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.5.1"
+objc2 = "0.5.2"
+objc2-foundation = { version = "0.2.2", features = ["NSDictionary", "NSString", "NSURL"] }

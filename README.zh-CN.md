@@ -30,7 +30,7 @@ cargo run --release -p bsxx-tool -- check <游戏目录>
 cargo run --release -p bsxx-player -- <游戏目录或 .iso>
 ```
 
-Windows、macOS、Linux、Android（APK）和 iOS（未签名 IPA）的构建在 [Releases 页面](https://github.com/itsCheney/bsxx-rs/releases)。手机和平板上，应用打开后是一个目录列表；把游戏目录（或 `.iso`）复制到设备上，再在列表里选中即可（见 [docs/player.md](docs/player.md#android-and-ios)，英文）。
+Windows、macOS、Linux、Android（APK）和 iOS（未签名 IPA）的构建在 [Releases 页面](https://github.com/itsCheney/bsxx-rs/releases)。手机和平板上，应用打开后是游戏库；先把游戏目录（或 `.iso`）复制到设备上（见 [docs/player.md](docs/player.md#android-and-ios)，英文）。
 
 ## 文档
 
