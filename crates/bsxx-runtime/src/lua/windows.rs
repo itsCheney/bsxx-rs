@@ -154,6 +154,19 @@ impl InfoWindows {
         self.drawn.clear();
     }
 
+    /// Whether each window is shown, in their order.
+    pub fn shown(&self) -> impl ExactSizeIterator<Item = bool> + '_ {
+        self.list.iter().map(|w| w.shown)
+    }
+
+    /// The windows as a slot file has them.
+    pub fn set_shown(&mut self, on: impl Iterator<Item = bool>) {
+        for (w, on) in self.list.iter_mut().zip(on) {
+            w.shown = on;
+        }
+        self.drawn.clear();
+    }
+
     pub fn any_shown(&self) -> bool {
         self.list.iter().any(|w| w.shown)
     }

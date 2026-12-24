@@ -15,6 +15,7 @@
 //! for private and `@ID` for common; the table's own name works too.
 
 use crate::layout::Value;
+use crate::save::TableCells;
 use crate::{Error, Result};
 
 /// One table. Values are kept as the engine does, as doubles.
@@ -176,6 +177,43 @@ impl DataDb {
     /// Sets the private tables back to what the files have.
     pub fn reset_private(&mut self) {
         self.private.clone_from(&self.fresh);
+    }
+
+    /// The cells of a group for a save file.
+    pub fn cells(list: &[Table]) -> Vec<TableCells> {
+        list.iter()
+            .map(|t| TableCells {
+                columns: t.data.len() as u32,
+                rows: t.rows.len() as u32,
+                values: t.data.concat(),
+            })
+            .collect()
+    }
+
+    /// Whether the cells of a save file have the sizes of this group (Read:
+    /// the loader stops when they differ).
+    pub fn cells_fit(list: &[Table], cells: &[TableCells]) -> bool {
+        list.len() == cells.len()
+            && list.iter().zip(cells).all(|(t, c)| {
+                c.columns as usize == t.data.len()
+                    && c.rows as usize == t.rows.len()
+                    && c.values.len() == t.data.len() * t.rows.len()
+            })
+    }
+
+    /// Takes the cells of a save file; false, with nothing changed, when
+    /// they do not fit.
+    pub fn set_cells(list: &mut [Table], cells: &[TableCells]) -> bool {
+        if !DataDb::cells_fit(list, cells) {
+            return false;
+        }
+        for (t, c) in list.iter_mut().zip(cells) {
+            let mut from = c.values.iter();
+            for (cell, v) in t.data.iter_mut().flatten().zip(&mut from) {
+                *cell = *v;
+            }
+        }
+        true
     }
 
     /// The table called `name`, with its group sign: `@` is common, any

@@ -194,6 +194,10 @@ impl Screen for StateScreen {
         "state"
     }
 
+    fn custom_state(&self) -> Option<&str> {
+        Some(&self.name)
+    }
+
     fn opened(&mut self, scene: &Canvas) {
         self.from = scene.clone();
     }

@@ -127,6 +127,31 @@ impl Session {
         self.lua.windows = windows;
     }
 
+    /// Whether the button shortcut is on; `None` without Lua.
+    pub(crate) fn lua_sys_button(&self) -> Option<bool> {
+        self.lua.host.as_ref().map(|h| h.state.sys_button)
+    }
+
+    pub(crate) fn set_lua_sys_button(&mut self, on: bool) {
+        if let Some(h) = &mut self.lua.host {
+            h.state.sys_button = on;
+        }
+    }
+
+    pub(crate) fn info_windows(&self) -> &InfoWindows {
+        &self.lua.windows
+    }
+
+    pub(crate) fn info_windows_mut(&mut self) -> &mut InfoWindows {
+        &mut self.lua.windows
+    }
+
+    /// The custom state on the screen, if any (other screens may be over
+    /// it).
+    pub(crate) fn open_state(&self) -> Option<&str> {
+        self.screens.iter().find_map(|s| s.custom_state())
+    }
+
     /// What `StoreCommonData` or `StorePrivateData` writes; empty without
     /// Lua.
     pub fn lua_store(&mut self, func: &str) -> Vec<u8> {

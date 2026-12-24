@@ -62,14 +62,14 @@ All numbers little endian. Several arrays have no length in the file, so a reade
 | 15 | N x u8 | One byte per select-window type. No length; N = 2 in the files |
 | 16 | u32 | Number of costume tables (one per character), 5 in the files |
 | 17 | per table: u32 n, n x u8 | Per costume table, the "costume seen ever" byte of each element (one element per costume number, element 0 is the all-costumes entry) |
-| 18 | optional | "Common" config tree: u32 node count; per node u32, u32 pair count, pairs of two u32. Never seen in a file. **Unverified** |
+| 18 | optional | The cells of the common data tables (see [builds/engine-2012.md](builds/engine-2012.md#data-tables)): u32 table count; per table u32 columns, u32 rows, then the cells as f64, column by column. The loader stops when a size is not that of the table. Always there in 2012; never seen in a file (Read) |
 | 19 | optional | "Unlock" list: u32 count; per entry u32 length, name bytes, u32 value. Present only when the achievement database loaded (`[main window] achievement db` names a file that loads); otherwise nothing is read or written. One entry per top-level entry of the database, in file order, locked ones too (value 0, unlocked 1). The name is the entry key, the id of `実績解除 IDnn` (`ID01`), not the display name. On load every entry is first locked, then the saved entries apply in order: only value 1 unlocks, unknown ids are skipped, a repeated id is last wins; a name is cut to 0x103 bytes. Read in all builds; never seen in a file |
 | 20 | u32 + bytes | Choice flags, one byte per choice: how many times it was picked, saturating at 255 (script header 0x18) |
 | 21 | u32 + bytes | Read flags, one byte per message (header 0x34); 1 = read |
 | 22 | u32 + i32s | The `@` variables (header 0x1C); `[-1]` in the files |
 | 23 | u32 + bytes | One byte per `cg.dat` entry, first byte of each entry = seen |
 | 24 | u32 + bytes | One byte per `scene.dat` entry, same idea |
-| 25 | u32 + bytes | Lua table text from the game's `StoreCommonData`; 2022 engine only. `{}` in the files |
+| 25 | u32 + bytes | Lua table text from the game's `StoreCommonData`; 2012 and 2022 engines only. `{}` in the files |
 | 26 | f32 | Master volume, 0 to 1 (Read: the reader passes it to the master setter, which clamps it) |
 | 27 | 2 x f32 | BGM volume, attenuated BGM volume |
 | 28 | 2 x f32 | SE volume, BGS volume |
@@ -254,13 +254,13 @@ The writer takes the date and time from the C library's local time of the 64-bit
 System state (item 5), in order:
 
 1. The play-time block, 9 u32, in every generation (Read in the 2014 to 2020 programs). Two of them are elapsed milliseconds that the loader re-bases; the rest are counters, meaning not known.
-2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal. Files: 1 in every real slot (normal play). The runtime keeps the mode of a loaded file, stores 9 while the custom map phase runs, 7 while the plain map phase runs, and 1 after a slot of either mode; a load of mode 9 or 7 goes back into that phase (see [runtime.md](runtime.md#map-phase) and [plain map phase](runtime.md#plain-map-phase)).
-3. u32 length, then that many UTF-16 units: a text not known (perhaps a chapter name).
-4. u8, initial value 1.
+2. u32 UI mode. The loader treats 3 as select, 7 as map screen, 9 as custom map, 10 as custom state, any other as normal. Files: 1 in every real slot (normal play). The runtime keeps the mode of a loaded file, stores 9 while the custom map phase runs, 7 while the plain map phase runs, 10 while a custom state is open, and 1 after a slot of these modes; a load of mode 9 or 7 goes back into that phase (see [runtime.md](runtime.md#map-phase) and [plain map phase](runtime.md#plain-map-phase)).
+3. u32 length, then that many UTF-16 units: the name of the custom state (`state <name>`) that is open. With UI mode 10 the loader opens it again (Read in the 2012 program).
+4. u8, initial value 1: the button shortcut switch of the scripts (`SetSysButtonShortcut`; Read in the 2012 program).
 5. Three u32 counters (reset on a new game), then the costume tables as in common item 16 and 17, but with the "dress stage" byte (the third byte of each element). The third counter (+0x884) is the global dress stage: 0 = off, 1..7 = stage 0..6 for everybody. In a costume table each element is 3 bytes in memory: seen ever (saved in common.dat), a "base body" flag set from the config (not saved), and the dress stage 0..6 chosen for this playthrough (saved in the slot). In element 0 the stage byte is 0 = off, k = stage k-1 for all costumes of that character. See [runtime.md](runtime.md#dress-screen).
-6. Optional config tree block, same layout flag and same unverified layout as common item 18.
+6. Optional: the cells of the private data tables, as common item 18.
 7. Script VM state, below.
-8. 2022 engine only: Lua table text from `StorePrivateData`.
+8. 2012 and 2022 engines only: Lua table text from `StorePrivateData`.
 
 VM state, with the `bsxx-vm` names:
 
@@ -290,21 +290,32 @@ The costume tables of common item 17 and slot item 5 are the dress state of [run
 
 ## Generations
 
-| | 2014-18 | 2020 | 2022+ |
-| --- | --- | --- | --- |
-| Seen | 放課後3 | 支配の教壇II (program only, no file) | 侵蝕, キョウセイ支配 |
-| Lua blocks (common 25, slot item 5.8) | no | no | yes |
-| Play-time block in slots | yes | yes | yes |
-| Label in the VM state | no | yes | yes |
+| | 2012 | 2014-18 | 2020 | 2022+ |
+| --- | --- | --- | --- | --- |
+| Seen | 特別授業3SLG (program only, no file) | 放課後3 | 支配の教壇II (program only, no file) | 侵蝕, キョウセイ支配 |
+| Lua blocks (common 25, slot item 5.8) | yes | no | no | yes |
+| Play-time block in slots | 6 u32 | 9 u32 | 9 u32 | 9 u32 |
+| Label in the VM state | no | no | yes | yes |
 
-The play-time block (every generation) and the label field (from 2020) of the 2014 to 2020 builds are Read (2014-20 programs) from the save writers of the old programs; no 2014 to 2020 slot file has been seen. See [builds/engine-2014-20.md](builds/engine-2014-20.md).
+### 2012
 
-`common.dat` has no Lua and no label field, so the layout detection cannot tell 2014-18 from 2020 and reports the older name. In the older engines the two optional tree blocks are guarded by flags in the system object; they are off in the files. (Files for 放課後3; Read for the 2014 to 2020 programs.) The window, object and museum internals of the older builds were not compared with the 2022 build.
+Where the files of `tjslg.exe` differ (Read; no original file has been seen):
+
+- `common.dat` items 12 to 14 are ten single bytes: blink, parts animation, cut-in animation, cut-in, auto mode, steam, the master switch of the effects, cease skip, skip unread and the voice mode. Item 15 always has 2 bytes. Item 31 has one entry per `voiceNN` key of `[config screen]`. In item 33 the custom information windows follow the three of the engine; their byte is the hold switch, 1 at first. The file ends after item 34.
+- The info record of a slot has 0x248 bytes: there is no flag word and no label, and the text is at 0x048.
+- The system state starts with 6 u32 instead of 9, then the UI mode, the three counters and the 17 bytes of the colour adjustment, which are not in the layer part then. The text, the byte and the costume tables follow.
+- A slot ends after the states of the windows, the custom ones last. The program lets each custom window add data of its own through `store_data`; the scripts of the game have none.
+
+New files of such a game are written in this layout.
+
+The play-time block (from 2014) and the label field (from 2020) of the 2014 to 2020 builds are Read (2014-20 programs) from the save writers of the old programs; no 2014 to 2020 slot file has been seen. See [builds/engine-2014-20.md](builds/engine-2014-20.md).
+
+`common.dat` has no Lua and no label field, so the layout detection cannot tell 2014-18 from 2020 and reports the older name. In the older engines the two optional table blocks are guarded by flags in the system object; they are off in the files. (Files for 放課後3; Read for the 2014 to 2020 programs.) The window, object and museum internals of the older builds were not compared with the 2022 build.
 
 ## Not known
 
 - The meaning of most scalar fields in `common.dat` (items 4 to 6, 8, 9, 11, 13, 14, 30, 32, the second float of the voice map).
-- The lists other than the playlists (no sample file has an item), the optional tree and unlock blocks.
+- The lists other than the playlists (no sample file has an item), the optional unlock block.
 - The thumbnail pixel order, the pan value, the play-time counters, the two unknown object fields (+0x94, +0x98), the meaning of the first word of a choice record, the on-disk form of a button object node (kind 0xA0; the runtime writes it like the other picture nodes) and the slot 0 the game writes on entering the map (no real file exists; the runtime's is made as a normal slot with UI mode 9), the window state values (all 0 in the files) and a non-empty slot flag table.
 - What the Lua code stores in its tables; it lives in the game's embedded archive and was not read.
 

@@ -480,3 +480,91 @@ fn data_goes_out_and_comes_back() {
     s.lua_restore("RestorePrivateData", &bytes);
     assert!(unsupported(&s).is_empty(), "{:?}", unsupported(&s));
 }
+
+/// A game of the 2012 engine writes the layout of that engine, and all of
+/// it comes back in a new session: tables, script data, windows, the open
+/// state.
+#[test]
+fn a_2012_slot_keeps_tables_script_data_and_the_open_state() {
+    let boot = format!(
+        r##"{STATE}
+        Common, Private = {{ n = 0 }}, {{ n = 0 }}
+        function StoreCommonData(s) OutputData(s, Common) end
+        function RestoreCommonData(s) InputData(s, Common) end
+        function StorePrivateData(s) OutputData(s, Private) end
+        function RestorePrivateData(s) InputData(s, Private) end
+        wn1 = {{ base = "red", base_pos = {{2, 2}} }}
+        function wn1:initialize() end
+        function wn1:draw(t, x, y) end
+        function wn1:update(screen, back) return false end
+    "##
+    );
+    let number = i32::from_le_bytes(*b"*wn1");
+    let open = |dir: &std::path::Path| {
+        let mut m = assets(&boot);
+        let cfg = format!(
+            "{CFG}[custom info windows]\n00 = *wn1\n[config screen]\nvoice01 = 01\nvoice02 = 02\n"
+        );
+        m.files.insert("bsxx.cfg".into(), cfg.into_bytes());
+        let mut a = Asm::new();
+        a.variables = vec!["v".into()];
+        a.engine(0x26, &[I(number), I(1)]);
+        a.engine(0x37, &[S("state menu")]);
+        a.engine(0x35, &[I(3), I(0)]).quit();
+        a.label("sub");
+        a.quit();
+        let mut script = a.build();
+        script.version = (2, 0);
+        let config = Config {
+            width: 16,
+            height: 8,
+            ..Config::default()
+        };
+        let mut s = Session::new(Vm::new(script).unwrap(), Box::new(m), config);
+        s.options.save_dir = Some(dir.to_path_buf());
+        s
+    };
+    let dir = std::env::temp_dir().join(format!("bsxx-lua-2012-{}", std::process::id()));
+    let mut s = open(&dir);
+    s.run_until_blocked(100).unwrap();
+    assert_eq!(s.screen_names(), ["state"]);
+    run(
+        &mut s,
+        "Common.n = 3 Private.n = 4 SetDB('#T', 'a', 'r1', 0.5) SetSysButtonShortcut(false)",
+    );
+    s.slot_request(crate::screens::SlotRequest::Save {
+        slot: 2,
+        thumbnail: vec![0; 8],
+    });
+    assert!(unsupported(&s).is_empty(), "{:?}", unsupported(&s));
+
+    let data = std::fs::read(dir.join("no002")).unwrap();
+    let layout = bsxx_format::save::SlotLayout::guess(&data).unwrap();
+    let save = bsxx_format::save::SlotSave::read(&data, &layout).unwrap();
+    assert_eq!(save.generation, bsxx_format::save::SaveGeneration::G2012);
+    assert_eq!((save.ui_mode, save.unknown_byte), (10, 0));
+    assert_eq!(
+        save.tables.as_ref().unwrap()[0].values,
+        [1.0, 0.5, 2.0, 4.0]
+    );
+    assert_eq!(layout.windows, 4);
+
+    let mut s = open(&dir);
+    let data = std::fs::read(dir.join("common.dat")).unwrap();
+    let layout = s.common_layout_for(&data).unwrap();
+    assert_eq!((layout.voice_chars, layout.windows), (2, 4));
+    let common = bsxx_format::save::CommonSave::read(&data, &layout).unwrap();
+    s.load_common(&common).unwrap();
+    assert_eq!(s.save_common().write(), data);
+    s.load_slot_file("no002").unwrap();
+    assert_eq!(s.screen_names(), ["state"]);
+    assert!(s.info_windows().any_shown());
+    run(
+        &mut s,
+        "print(Common.n, Private.n, GetDB('#T', 'a', 'r1'), GetSysButtonShortcut())",
+    );
+    assert_eq!(log(&s), ["34\t0.5\tfalse\t"]);
+    assert_eq!(s.save_slot().write()[36..], save.write()[36..]);
+    assert!(unsupported(&s).is_empty(), "{:?}", unsupported(&s));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

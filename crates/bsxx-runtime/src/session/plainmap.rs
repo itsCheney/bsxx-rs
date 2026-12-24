@@ -434,6 +434,9 @@ fn flat(pic: &Picture, size: (u32, u32)) -> Canvas {
 /// The UI mode a slot saved during the plain map phase stores (Read).
 pub const UI_MODE_PLAIN_MAP: u32 = 7;
 
+/// The UI mode of a slot saved while a custom state is open (Read).
+pub const UI_MODE_STATE: u32 = 10;
+
 impl Session {
     /// Whether the plain map phase is running.
     pub fn plain_map_active(&self) -> bool {

@@ -304,6 +304,11 @@ pub trait Screen {
         None
     }
 
+    /// The script name of a custom state; a slot saved over it keeps it.
+    fn custom_state(&self) -> Option<&str> {
+        None
+    }
+
     /// Centres of the clickable buttons, in the screen's own order. Only
     /// tools use this (`bsxx-tool snap --title`).
     fn buttons(&self) -> Vec<(i32, i32)> {

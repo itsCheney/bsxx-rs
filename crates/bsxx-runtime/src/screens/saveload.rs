@@ -13,7 +13,7 @@
 //! [`SlotRequest`] for the session.
 //!
 //! Files are read from `Options::save_dir`. A slot file is `no%03d`: the
-//! hash, a size, the thumbnail (bottom-up BGRA) and the 0x250 byte info
+//! hash, a size, the thumbnail (bottom-up BGRA) and the info
 //! record; see `docs/saves.md`.
 
 use super::dialog::{Confirm, Yes};
@@ -24,6 +24,7 @@ use crate::windows::text;
 use crate::windows::{day_plan, DayRule};
 use bsxx_format::cfg::{Config, Section};
 use bsxx_format::layout::SceneNames;
+use bsxx_format::save::SlotInfo;
 use bsxx_vm::Vm;
 use std::cell::RefCell;
 use std::io::{Read, Seek, SeekFrom};
@@ -66,9 +67,6 @@ const FRAME_DISABLED: u32 = 3;
 const FONT_FRAMES: u32 = 12;
 const FONT_SLASH: u32 = 10;
 const FONT_COLON: u32 = 11;
-
-/// Size of the info record of a slot file.
-const INFO_LEN: usize = 0x250;
 
 /// A strip picture: `frames` frames stacked vertically, drawn at `pos`.
 #[derive(Default)]
@@ -377,31 +375,22 @@ struct Info {
     text: String,
 }
 
-fn wchars(b: &[u8]) -> String {
-    let u: Vec<u16> = b
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .take_while(|&u| u != 0)
-        .collect();
-    String::from_utf16_lossy(&u)
-}
-
 fn parse_info(b: &[u8]) -> Info {
-    let i = |at: usize| i32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let i = SlotInfo::decode(b);
     Info {
-        date: wchars(&b[0..0x20]),
-        time: wchars(&b[0x20..0x40]),
-        day: i(0x40),
-        zone: i(0x44),
-        flags: i(0x48),
-        label: i(0x4C),
-        text: wchars(&b[0x50..INFO_LEN]),
+        date: i.date,
+        time: i.time,
+        day: i.register0 as i32,
+        zone: i.register1 as i32,
+        flags: i.flags as i32,
+        label: i.label as i32,
+        text: i.text,
     }
 }
 
 /// The header of a slot file: the info record and where the thumbnail is,
 /// when the file is there and was made for this script.
-fn read_info(path: &Path, hash: &[u8; 32]) -> Option<(Info, u64, usize)> {
+fn read_info(path: &Path, hash: &[u8; 32], info_len: usize) -> Option<(Info, u64, usize)> {
     let mut f = std::fs::File::open(path).ok()?;
     let mut head = [0u8; 36];
     f.read_exact(&mut head).ok()?;
@@ -409,12 +398,12 @@ fn read_info(path: &Path, hash: &[u8; 32]) -> Option<(Info, u64, usize)> {
         return None;
     }
     let size = u32::from_le_bytes([head[32], head[33], head[34], head[35]]) as usize;
-    let thumb = size.checked_sub(INFO_LEN)?;
+    let thumb = size.checked_sub(info_len)?;
     if thumb > 1 << 26 {
         return None;
     }
     f.seek(SeekFrom::Start(36 + thumb as u64)).ok()?;
-    let mut info = vec![0u8; INFO_LEN];
+    let mut info = vec![0u8; info_len];
     f.read_exact(&mut info).ok()?;
     Some((parse_info(&info), 36, thumb))
 }
@@ -551,6 +540,8 @@ pub struct SaveLoad {
     look: Look,
     dir: Option<PathBuf>,
     hash: [u8; 32],
+    /// Size of the info record of a slot file.
+    info_len: usize,
     /// What was on screen when the screen opened; the background, and
     /// usually the picture the thumbnails are made from.
     snapshot: Option<Canvas>,
@@ -590,6 +581,7 @@ pub fn open_with(kind: SaveLoadKind, ctx: &mut ScreenCtx, save_disabled: bool) -
         look,
         dir: ctx.options.save_dir.clone(),
         hash: ctx.vm.script().save_hash(),
+        info_len: crate::saves::generation_of(ctx.vm.script()).info_len(),
         snapshot: None,
         thumb_from: None,
         save_disabled,
@@ -618,7 +610,7 @@ impl SaveLoad {
             d.keys = (0..self.total() as u32)
                 .map(|s| {
                     self.slot_path(s)
-                        .and_then(|p| read_info(&p, &self.hash))
+                        .and_then(|p| read_info(&p, &self.hash, self.info_len))
                         .map_or(0, |(i, _, _)| sort_key(&i))
                 })
                 .collect();
@@ -640,7 +632,7 @@ impl SaveLoad {
                     ..CellData::default()
                 };
                 if let Some(path) = self.slot_path(slot) {
-                    if let Some((info, at, len)) = read_info(&path, &self.hash) {
+                    if let Some((info, at, len)) = read_info(&path, &self.hash, self.info_len) {
                         c.thumb = read_thumb(&path, at, len, self.look.thumb);
                         c.info = Some(info);
                         c.enabled = self.kind == SaveLoadKind::Load || slot != 0;
@@ -1278,6 +1270,7 @@ mod tests {
             },
             dir: None,
             hash: [0; 32],
+            info_len: 0x250,
             snapshot: None,
             thumb_from: None,
             save_disabled: false,

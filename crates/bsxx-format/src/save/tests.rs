@@ -45,12 +45,13 @@ fn sample_common(g: SaveGeneration) -> CommonSave {
         auto_speed: 0.5,
         message_bg_color: 0x8000_0000,
         layer_actions: 0xFFFF_FFFF,
+        switches: Vec::new(),
         option_flags: 0x8000_1dff,
         mode_bytes: [0; 4],
         bgm_selector: 0,
         option_types: vec![0, 0],
         costume_seen: vec![vec![1, 0, 1], vec![1, 1]],
-        tree: None,
+        tables: None,
         unlock: None,
         choice_flags: vec![0; 5],
         read_flags: vec![0, 1, 1, 0, 1, 0, 0],
@@ -112,9 +113,10 @@ fn common_guess() {
 #[test]
 fn common_optional_blocks_round_trip() {
     let mut c = sample_common(SaveGeneration::G2022);
-    c.tree = Some(vec![TreeNode {
-        unknown: 3,
-        pairs: vec![[1, 2], [3, 4]],
+    c.tables = Some(vec![TableCells {
+        columns: 2,
+        rows: 1,
+        values: vec![0.5, -3.0],
     }]);
     c.unlock = Some(vec![UnlockEntry {
         name: b"ending1".to_vec(),
@@ -230,7 +232,7 @@ fn sample_slot(g: SaveGeneration) -> SlotSave {
         unknown_byte: 1,
         counters: [0, 1, 2],
         costume_stage: vec![vec![0, 1], vec![1]],
-        tree: None,
+        tables: None,
         vm: VmState {
             pc: 0x1234,
             sp: 2,
@@ -506,4 +508,40 @@ fn extra_window_forms_round_trip() {
     assert_eq!(back.write(), b);
     // the guessed layout still reads the plain file
     assert_eq!(SlotLayout::guess(&plain).unwrap().extra_window, None);
+}
+
+#[test]
+fn layout_of_2012() {
+    let tables = Some(vec![TableCells {
+        columns: 1,
+        rows: 2,
+        values: vec![7.0, 0.25],
+    }]);
+    let mut c = sample_common(SaveGeneration::G2012);
+    (c.option_flags, c.mode_bytes, c.bgm_selector) = (0, [0; 4], 0);
+    c.switches = vec![1, 1, 0, 1, 0, 1, 1, 0, 1, 3];
+    c.tables = tables.clone();
+    c.window_flags = vec![0, 0, 0, 1, 1];
+    let bytes = c.write();
+    assert_eq!(CommonLayout::guess(&bytes).unwrap(), c.layout());
+    assert_eq!(CommonSave::read(&bytes, &c.layout()).unwrap(), c);
+
+    let mut s = sample_slot(SaveGeneration::G2012);
+    s.info = SlotInfo::decode(&[0; SLOT_INFO_LEN_2012]);
+    s.info.text = "こんにちは".into();
+    s.play_time[6..].fill(0);
+    s.tables = tables;
+    let bytes = s.write();
+    let l = SlotLayout::guess(&bytes).unwrap();
+    assert_eq!(l, s.layout());
+    let mut back = SlotSave::read(&bytes, &l).unwrap();
+    assert_eq!(back.write(), bytes);
+    assert_eq!(back.info.text, "こんにちは");
+    s.info.raw.clone_from(&back.info.raw);
+    assert_eq!(back, s);
+    // Undecoded layers keep the colour bytes in place.
+    let l = SlotLayout { windows: 0, ..l };
+    back = SlotSave::read(&bytes, &l).unwrap();
+    assert!(back.layers.is_none());
+    assert_eq!(back.write(), bytes);
 }

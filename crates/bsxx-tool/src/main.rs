@@ -62,7 +62,7 @@ usage: bsxx-tool <command> ...
   save <file> [--script S] [--gen Y] decode a save file (common.dat or a slot
                                      no###); S is a bsxx.dat, game folder or
                                      disc image whose script hash is checked;
-                                     Y (2014, 2016, 2018, 2020, 2022) forces the generation
+                                     Y (2012, 2014, 2016, 2018, 2020, 2022) forces the generation
                                      of a slot file
   diff <expected> <actual> [options] compare two traces call by call; exit 1 if
                                      they differ. Options: --ignore F,.. (tick,
@@ -654,6 +654,15 @@ fn op_char(op: u32) -> String {
     }
 }
 
+/// `columns x rows` of each table.
+fn table_sizes(t: &[bsxx_format::save::TableCells]) -> String {
+    let sizes: Vec<String> = t
+        .iter()
+        .map(|t| format!("{}x{}", t.columns, t.rows))
+        .collect();
+    sizes.join(" ")
+}
+
 fn save_command(a: &[&str]) -> Res {
     let mut file = None;
     let mut script_arg = None;
@@ -778,8 +787,11 @@ fn save_command(a: &[&str]) -> Res {
             c.museum.iter().map(Vec::len).collect::<Vec<_>>(),
             c.flag_table.count
         );
-        if let Some(t) = &c.tree {
-            out!("common tree: {} nodes", t.len());
+        if !c.switches.is_empty() {
+            out!("switch bytes {:?}", c.switches);
+        }
+        if let Some(t) = &c.tables {
+            out!("common data tables {}", table_sizes(t));
         }
         if let Some(u) = &c.unlock {
             out!("unlock: {} entries", u.len());
@@ -846,6 +858,9 @@ fn save_command(a: &[&str]) -> Res {
             ring.len(),
             ring
         );
+        if let Some(t) = &s.tables {
+            out!("private data tables {}", table_sizes(t));
+        }
         if let Some(l) = &s.lua {
             out!("Lua private data {:?}", l.text());
         }

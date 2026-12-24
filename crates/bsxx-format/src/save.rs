@@ -18,32 +18,45 @@ use md5::{Digest, Md5};
 
 /// Engine generation, as far as it changes the save layout.
 ///
+/// `G2012` (特別授業3SLG) has the Lua blocks and the data tables, ten single
+/// switch bytes in `common.dat`, a shorter slot info record and system state,
+/// and no flag tables.
 /// `G2014` (2014 to 2018 builds) has no Lua and no label field in the VM
 /// state. `G2020` (支配の教壇II's 2020 build) has the label field but no Lua.
-/// `G2022` (2022 and later) adds the Lua blocks. Every generation has the
-/// 9-u32 play-time block at the start of the slot system state.
+/// `G2022` (2022 and later) adds the Lua blocks. From 2014 on the slot system
+/// state starts with a 9-u32 play-time block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SaveGeneration {
+    G2012,
     G2014,
     G2020,
     G2022,
 }
 
 impl SaveGeneration {
-    /// Whether this generation has the Lua blocks and the play-time block.
+    /// Whether this generation has the Lua blocks.
     pub fn has_lua(self) -> bool {
-        self == SaveGeneration::G2022
+        matches!(self, SaveGeneration::G2012 | SaveGeneration::G2022)
     }
 
     /// Whether the VM state has the label field.
     pub fn has_label(self) -> bool {
-        self != SaveGeneration::G2014
+        !matches!(self, SaveGeneration::G2012 | SaveGeneration::G2014)
     }
 
-    /// Parse `2014`, `2016`, `2018`, `2020`, `2022` or `g2014` and so on.
+    /// Length of the slot info record: 2012 has no flag word and no label.
+    pub fn info_len(self) -> usize {
+        match self {
+            SaveGeneration::G2012 => SLOT_INFO_LEN_2012,
+            _ => SLOT_INFO_LEN,
+        }
+    }
+
+    /// Parse `2012`, `2014`, `2016`, `2018`, `2020`, `2022` or `g2014` and so on.
     /// 2014, 2016 and 2018 are the no-label generation `G2014`.
     pub fn parse(s: &str) -> Option<SaveGeneration> {
         match s.trim_start_matches(['g', 'G']) {
+            "2012" => Some(SaveGeneration::G2012),
             "2014" | "2016" | "2018" => Some(SaveGeneration::G2014),
             "2020" => Some(SaveGeneration::G2020),
             "2022" => Some(SaveGeneration::G2022),
@@ -55,6 +68,7 @@ impl SaveGeneration {
 impl std::fmt::Display for SaveGeneration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            SaveGeneration::G2012 => "2012",
             SaveGeneration::G2014 => "2014-18",
             SaveGeneration::G2020 => "2020",
             SaveGeneration::G2022 => "2022+",
@@ -192,16 +206,26 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    fn tree(&mut self, what: &'static str) -> Result<Vec<TreeNode>> {
+    fn tables(&mut self, what: &'static str) -> Result<Vec<TableCells>> {
         let n = self.count(8, what)?;
         (0..n)
             .map(|_| {
-                let unknown = self.u32(what)?;
-                let c = self.count(8, what)?;
-                let pairs = (0..c)
-                    .map(|_| Ok([self.u32(what)?, self.u32(what)?]))
-                    .collect::<Result<_>>()?;
-                Ok(TreeNode { unknown, pairs })
+                let at = self.pos;
+                let (columns, rows) = (self.u32(what)?, self.u32(what)?);
+                let cells = (columns as usize)
+                    .checked_mul(rows as usize)
+                    .filter(|c| c.checked_mul(8).is_some_and(|b| b <= self.left()))
+                    .ok_or(Error::Truncated { what, offset: at })?;
+                let values = self
+                    .take(cells * 8, what)?
+                    .chunks_exact(8)
+                    .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+                    .collect();
+                Ok(TableCells {
+                    columns,
+                    rows,
+                    values,
+                })
             })
             .collect()
     }
@@ -257,21 +281,20 @@ impl Writer {
             self.u32(*x);
         }
     }
-    fn tree(&mut self, t: &[TreeNode]) {
+    fn tables(&mut self, t: &[TableCells]) {
         self.u32(t.len() as u32);
         for n in t {
-            self.u32(n.unknown);
-            self.u32(n.pairs.len() as u32);
-            for p in &n.pairs {
-                self.u32(p[0]);
-                self.u32(p[1]);
+            self.u32(n.columns);
+            self.u32(n.rows);
+            for v in &n.values {
+                self.raw(&v.to_le_bytes());
             }
         }
     }
 }
 
 /// A Lua table written as source text by the engine's `OutputData`:
-/// a u32 length and that many narrow characters. The raw bytes are kept so
+/// a u32 length and that many bytes, in the encoding of the script. The raw bytes are kept so
 /// that writing gives the same file back.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LuaText {
@@ -285,22 +308,22 @@ impl LuaText {
         }
     }
 
-    /// The text; Shift-JIS is used when the bytes are not plain ASCII.
+    /// The text: UTF-8 when the bytes are that, else Shift-JIS.
     pub fn text(&self) -> String {
-        if self.raw.is_ascii() {
-            String::from_utf8_lossy(&self.raw).into_owned()
-        } else {
-            encoding_rs::SHIFT_JIS.decode(&self.raw).0.into_owned()
+        match std::str::from_utf8(&self.raw) {
+            Ok(t) => t.to_string(),
+            Err(_) => encoding_rs::SHIFT_JIS.decode(&self.raw).0.into_owned(),
         }
     }
 }
 
-/// A node of the optional config-tree blocks: an unknown u32, then pairs of
-/// u32. The layout was read from the program only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeNode {
-    pub unknown: u32,
-    pub pairs: Vec<[u32; 2]>,
+/// The cells of a data table (see [`crate::datadb`]), column by column. The
+/// layout was read from the program only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCells {
+    pub columns: u32,
+    pub rows: u32,
+    pub values: Vec<f64>,
 }
 
 /// An entry of the optional "unlock" block of `common.dat`: a narrow name
@@ -314,6 +337,9 @@ pub struct UnlockEntry {
 // ---------------------------------------------------------------------
 // common.dat
 
+/// The switch bytes of the 2012 `common.dat`.
+const SWITCHES_2012: usize = 10;
+
 /// What `common.dat` does not record about itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommonLayout {
@@ -324,9 +350,9 @@ pub struct CommonLayout {
     pub voice_chars: usize,
     /// Item 33: bytes of the window manager block (no count in file).
     pub windows: usize,
-    /// Item 18: the "common" config tree block is present. Read from the
-    /// program only; never seen in a file, so unverified.
-    pub tree_common: bool,
+    /// Item 18: the cells of the common data tables are present: always in
+    /// 2012, else when the game has data tables (read from the program only).
+    pub tables: bool,
     /// Item 19: the "unlock" block is present (read from the program only).
     pub unlock: bool,
 }
@@ -338,7 +364,7 @@ impl CommonLayout {
             option_types: 2,
             voice_chars: 5,
             windows: 3,
-            tree_common: false,
+            tables: generation == SaveGeneration::G2012,
             unlock: false,
         }
     }
@@ -346,7 +372,8 @@ impl CommonLayout {
     /// Find the layout whose parse ends exactly at the end of `data`.
     ///
     /// Tries `G2022` (Lua blob present) and the no-Lua form, option types
-    /// 0 to 16, voice characters 0 to 32, windows 0 to 8, tree blocks off.
+    /// 0 to 16, voice characters 0 to 32, windows 0 to 8, data tables off;
+    /// then `G2012` with 2 option types, data tables and up to 16 windows.
     /// A layout is only accepted when the flag table is empty and every
     /// voice map key is two printable ASCII characters. The no-Lua form is
     /// reported as `G2014`, the older name: `common.dat` has no label field,
@@ -363,29 +390,41 @@ impl CommonLayout {
     /// achievement database loads.
     pub fn guess_with_unlock(data: &[u8], unlock: bool) -> Result<CommonLayout> {
         let mut found: Vec<(CommonLayout, CommonSave)> = Vec::new();
+        let mut attempt = |l: CommonLayout| {
+            if let Ok(s) = CommonSave::read(data, &l) {
+                let keys_ok = s
+                    .voice_map
+                    .iter()
+                    .all(|(k, _, _)| k.iter().all(|&u| (0x20..0x7f).contains(&u)));
+                if s.flag_table.count == 0 && keys_ok {
+                    found.push((l, s));
+                }
+            }
+        };
         for generation in [SaveGeneration::G2022, SaveGeneration::G2014] {
             for option_types in 0..=16 {
                 for voice_chars in 0..=32 {
                     for windows in 0..=8 {
-                        let l = CommonLayout {
+                        attempt(CommonLayout {
                             generation,
                             option_types,
                             voice_chars,
                             windows,
-                            tree_common: false,
+                            tables: false,
                             unlock,
-                        };
-                        if let Ok(s) = CommonSave::read(data, &l) {
-                            let keys_ok = s
-                                .voice_map
-                                .iter()
-                                .all(|(k, _, _)| k.iter().all(|&u| (0x20..0x7f).contains(&u)));
-                            if s.flag_table.count == 0 && keys_ok {
-                                found.push((l, s));
-                            }
-                        }
+                        });
                     }
                 }
+            }
+        }
+        for voice_chars in 0..=32 {
+            for windows in 0..=16 {
+                attempt(CommonLayout {
+                    voice_chars,
+                    windows,
+                    unlock,
+                    ..CommonLayout::new(SaveGeneration::G2012)
+                });
             }
         }
         match found.len() {
@@ -437,6 +476,11 @@ pub struct CommonSave {
     pub message_bg_color: u32,
     /// 11: layer action mask, one bit per kind.
     pub layer_actions: u32,
+    /// 12 to 14 in `G2012`: single bytes for blink, parts animation, cut-in
+    /// animation, cut-in, auto mode, steam, the master switch of the effects,
+    /// cease skip, skip unread and the voice mode (0 to 3). The three fields
+    /// below are not in the file then. Empty in the other generations.
+    pub switches: Vec<u8>,
     /// 12: effect switches (bit 31 gates others).
     pub option_flags: u32,
     /// 13: auto mode on, cease skip, skip unread, voice mode (0 to 3).
@@ -449,8 +493,8 @@ pub struct CommonSave {
     /// 16, 17: per character costume table, byte 0 ("costume seen ever") of
     /// every element (one element per costume number, 0 = all costumes).
     pub costume_seen: Vec<Vec<u8>>,
-    /// 18: optional "common" tree block (unverified).
-    pub tree: Option<Vec<TreeNode>>,
+    /// 18: the cells of the common data tables.
+    pub tables: Option<Vec<TableCells>>,
     /// 19: optional "unlock" block.
     pub unlock: Option<Vec<UnlockEntry>>,
     /// 20: pick count of each choice, saturating at 255.
@@ -463,7 +507,7 @@ pub struct CommonSave {
     pub cg_seen: Vec<u8>,
     /// 24: one byte per `scene.dat` entry.
     pub scene_seen: Vec<u8>,
-    /// 25: Lua `StoreCommonData` text, `G2022` only.
+    /// 25: Lua `StoreCommonData` text, `G2012` and `G2022`.
     pub lua: Option<LuaText>,
     /// 26: the master volume (0 to 1).
     pub master_volume: f32,
@@ -485,7 +529,7 @@ pub struct CommonSave {
     /// [`MuseumItem`]). All ten lists are playlists; no sample file has an
     /// item.
     pub museum: Vec<Vec<MuseumItem>>,
-    /// 35: flag table.
+    /// 35: flag table, not in `G2012`.
     pub flag_table: FlagTable,
 }
 
@@ -535,16 +579,24 @@ impl CommonSave {
         let auto_speed = r.f32("common 0x848")?;
         let message_bg_color = r.u32("message colour")?;
         let layer_actions = r.u32("common 0x850")?;
-        let option_flags = r.u32("option flags")?;
-        let mode_bytes = r.array::<4>("common 0x858")?;
-        let bgm_selector = r.u32("bgm selector")?;
+        let old = layout.generation == SaveGeneration::G2012;
+        let (switches, option_flags, mode_bytes, bgm_selector) = if old {
+            (r.take(SWITCHES_2012, "switches")?.to_vec(), 0, [0; 4], 0)
+        } else {
+            (
+                Vec::new(),
+                r.u32("option flags")?,
+                r.array::<4>("common 0x858")?,
+                r.u32("bgm selector")?,
+            )
+        };
         let option_types = r.take(layout.option_types, "option types")?.to_vec();
         let ng = r.count(4, "costume tables")?;
         let costume_seen = (0..ng)
             .map(|_| r.bytes_vec("costume table"))
             .collect::<Result<Vec<_>>>()?;
-        let tree = if layout.tree_common {
-            Some(r.tree("common tree")?)
+        let tables = if layout.tables {
+            Some(r.tables("common tables")?)
         } else {
             None
         };
@@ -599,7 +651,7 @@ impl CommonSave {
                     .collect()
             })
             .collect::<Result<Vec<Vec<_>>>>()?;
-        let count = r.u32("flag table")?;
+        let count = if old { 0 } else { r.u32("flag table")? };
         let rest = if count == 0 {
             Vec::new()
         } else {
@@ -624,12 +676,13 @@ impl CommonSave {
             auto_speed,
             message_bg_color,
             layer_actions,
+            switches,
             option_flags,
             mode_bytes,
             bgm_selector,
             option_types,
             costume_seen,
-            tree,
+            tables,
             unlock,
             choice_flags,
             read_flags,
@@ -660,7 +713,7 @@ impl CommonSave {
             option_types: self.option_types.len(),
             voice_chars: self.voice_map.len(),
             windows: self.window_flags.len(),
-            tree_common: self.tree.is_some(),
+            tables: self.tables.is_some(),
             unlock: self.unlock.is_some(),
         }
     }
@@ -679,16 +732,23 @@ impl CommonSave {
         w.f32(self.auto_speed);
         w.u32(self.message_bg_color);
         w.u32(self.layer_actions);
-        w.u32(self.option_flags);
-        w.raw(&self.mode_bytes);
-        w.u32(self.bgm_selector);
+        let old = self.generation == SaveGeneration::G2012;
+        if old {
+            let mut b = self.switches.clone();
+            b.resize(SWITCHES_2012, 0);
+            w.raw(&b);
+        } else {
+            w.u32(self.option_flags);
+            w.raw(&self.mode_bytes);
+            w.u32(self.bgm_selector);
+        }
         w.raw(&self.option_types);
         w.u32(self.costume_seen.len() as u32);
         for g in &self.costume_seen {
             w.bytes_vec(g);
         }
-        if let Some(t) = &self.tree {
-            w.tree(t);
+        if let Some(t) = &self.tables {
+            w.tables(t);
         }
         if let Some(u) = &self.unlock {
             w.u32(u.len() as u32);
@@ -731,8 +791,10 @@ impl CommonSave {
                 w.u32(i.extra);
             }
         }
-        w.u32(self.flag_table.count);
-        w.raw(&self.flag_table.rest);
+        if !old {
+            w.u32(self.flag_table.count);
+            w.raw(&self.flag_table.rest);
+        }
         w.0
     }
 }
@@ -744,9 +806,9 @@ impl CommonSave {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SlotLayout {
     pub generation: SaveGeneration,
-    /// The optional "private" config tree block in the sys state; the same
-    /// flag as item 18 of `common.dat` (unverified).
-    pub tree_common: bool,
+    /// The cells of the private data tables are in the system state; the
+    /// same flag as item 18 of `common.dat`.
+    pub tables: bool,
     /// Number of windows after the object list (no count in the file).
     pub windows: usize,
     /// Index of the extra window, whose record is not a single state word.
@@ -772,15 +834,15 @@ impl SlotLayout {
     pub fn new(generation: SaveGeneration) -> SlotLayout {
         SlotLayout {
             generation,
-            tree_common: false,
+            tables: generation == SaveGeneration::G2012,
             windows: 3,
             extra_window: None,
             extra_kind: ExtraWindowKind::Level,
         }
     }
 
-    /// Detected: the first of `G2022`, `G2020`, `G2014` (tree block off, 3
-    /// windows) whose body reads, whose sound lists look sane (the BGM index
+    /// Detected: the first of `G2022`, `G2020`, `G2014` (data tables off, 3
+    /// windows) and `G2012` (with data tables, 2 to 16 windows) whose body reads, whose sound lists look sane (the BGM index
     /// is -1 or small) and whose object list decodes to the end of the
     /// file; failing that, the first that reads at all. Weak: give the
     /// generation when you know it.
@@ -799,6 +861,15 @@ impl SlotLayout {
                 {
                     return Ok(l);
                 }
+            }
+        }
+        for windows in 2..=16 {
+            let l = SlotLayout {
+                windows,
+                ..SlotLayout::new(SaveGeneration::G2012)
+            };
+            if SlotSave::read(data, &l).is_ok_and(|s| s.layers.is_some()) {
+                return Ok(l);
             }
         }
         // Nothing decodes the layers: take the first that reads at all.
@@ -821,6 +892,9 @@ impl SlotLayout {
 /// Size of the info record of a slot.
 pub const SLOT_INFO_LEN: usize = 0x250;
 
+/// The same for 2012, where the text follows the two registers.
+pub const SLOT_INFO_LEN_2012: usize = 0x248;
+
 /// The 0x250-byte record the data screen reads. The raw bytes are kept and
 /// used for writing; decoded fields that differ from what `raw` holds are
 /// written over them.
@@ -839,6 +913,7 @@ pub struct SlotInfo {
     /// +0x4C: index of the script label that was running (the current label of the VM); names the scene caption of the slot list.
     pub label: u32,
     /// Message text for the slot list, wchar[256] at +0x50, up to its NUL.
+    /// (0x248 byte records have no flags and no label, and the text at +0x48.)
     pub text: String,
     /// The whole record as read.
     pub raw: Vec<u8>,
@@ -862,23 +937,28 @@ fn put_wchars(dst: &mut [u8], s: &str) {
 }
 
 impl SlotInfo {
-    fn decode(raw: &[u8]) -> SlotInfo {
+    /// Reads a record of 0x248 (2012) or 0x250 bytes.
+    pub fn decode(raw: &[u8]) -> SlotInfo {
         let u = |at: usize| u32::from_le_bytes([raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]);
+        let short = raw.len() == SLOT_INFO_LEN_2012;
         SlotInfo {
             date: wchars(&raw[0..0x20]),
             time: wchars(&raw[0x20..0x40]),
             register0: u(0x40),
             register1: u(0x44),
-            flags: u(0x48),
-            label: u(0x4C),
-            text: wchars(&raw[0x50..0x250]),
+            flags: if short { u32::MAX } else { u(0x48) },
+            label: if short { 0 } else { u(0x4C) },
+            text: wchars(&raw[raw.len() - 0x200..]),
             raw: raw.to_vec(),
         }
     }
 
     fn encode(&self) -> Vec<u8> {
         let mut out = self.raw.clone();
-        out.resize(SLOT_INFO_LEN, 0);
+        let short = out.len() == SLOT_INFO_LEN_2012;
+        if !short {
+            out.resize(SLOT_INFO_LEN, 0);
+        }
         let old = SlotInfo::decode(&out);
         if self.date != old.date {
             put_wchars(&mut out[0..0x20], &self.date);
@@ -892,12 +972,13 @@ impl SlotInfo {
             (0x48, self.flags, old.flags),
             (0x4C, self.label, old.label),
         ] {
-            if new != was {
+            if new != was && !(short && at >= 0x48) {
                 out[at..at + 4].copy_from_slice(&new.to_le_bytes());
             }
         }
         if self.text != old.text {
-            put_wchars(&mut out[0x50..0x250], &self.text);
+            let at = out.len() - 0x200;
+            put_wchars(&mut out[at..], &self.text);
         }
         out
     }
@@ -926,7 +1007,7 @@ pub struct VmState {
     /// `[unknown, id, kind, value, target, extra]`. See [`choice_words`].
     pub choices: Vec<[u8; 24]>,
     pub select_operand: i32,
-    /// Absent in `G2014`.
+    /// Absent in `G2012` and `G2014`.
     pub label: Option<i32>,
     /// Offset set by 0x07 and 0x08, and the byte that goes with it.
     pub pending: (u32, u8),
@@ -963,7 +1044,8 @@ pub struct SlotSave {
     /// Thumbnail pixels (length is the u32 size minus 0x250).
     pub thumbnail: Vec<u8>,
     pub info: SlotInfo,
-    /// Play-time block, every generation: 9 u32 (two are elapsed ms).
+    /// Play-time block: 9 u32 (two are elapsed ms); 6 in `G2012`, which
+    /// leaves the last three 0.
     pub play_time: [u32; 9],
     pub ui_mode: u32,
     /// The unknown wide string (UTF-16 units).
@@ -975,10 +1057,10 @@ pub struct SlotSave {
     /// Per character costume table, byte 2 ("dress stage chosen for this
     /// playthrough") of each element; element 0 is the all-costumes entry.
     pub costume_stage: Vec<Vec<u8>>,
-    /// Optional private tree block (unverified).
-    pub tree: Option<Vec<TreeNode>>,
+    /// The cells of the private data tables.
+    pub tables: Option<Vec<TableCells>>,
     pub vm: VmState,
-    /// Lua `StorePrivateData` text, `G2022` only.
+    /// Lua `StorePrivateData` text, `G2012` and `G2022`.
     pub lua: Option<LuaText>,
     /// Item 6, unknown small counter.
     pub unknown_6d04: u8,
@@ -993,6 +1075,8 @@ pub struct SlotSave {
     /// decode to exactly the end of the file.
     pub layers: Option<LayerState>,
     /// The bytes of items 11 to 13 when `layers` is `None`; empty otherwise.
+    /// They start with the 17 bytes of the colour adjustment, which `G2012`
+    /// has in its system state.
     pub raw_rest: Vec<u8>,
 }
 
@@ -1002,25 +1086,37 @@ impl SlotSave {
         let mut r = Reader::new(data);
         let hash = r.array::<32>("save hash")?;
         let sz = r.u32("slot size")? as usize;
-        let thumb_len = sz.checked_sub(SLOT_INFO_LEN).ok_or_else(|| {
+        let thumb_len = sz.checked_sub(g.info_len()).ok_or_else(|| {
             Error::Invalid(format!("slot size {sz:#x} is smaller than the info record"))
         })?;
         let thumbnail = r.take(thumb_len, "thumbnail")?.to_vec();
-        let info = SlotInfo::decode(r.take(SLOT_INFO_LEN, "slot info")?);
+        let info = SlotInfo::decode(r.take(g.info_len(), "slot info")?);
         let mut play_time = [0u32; 9];
-        for v in &mut play_time {
+        let old = g == SaveGeneration::G2012;
+        for v in play_time.iter_mut().take(if old { 6 } else { 9 }) {
             *v = r.u32("play time")?;
         }
         let ui_mode = r.u32("UI mode")?;
+        let three = |r: &mut Reader| -> Result<[u32; 3]> {
+            Ok([r.u32("counter")?, r.u32("counter")?, r.u32("counter")?])
+        };
+        let mut counters = [0; 3];
+        let mut colour = &[][..];
+        if old {
+            counters = three(&mut r)?;
+            colour = r.take(17, "colour adjustment")?;
+        }
         let unknown_text = r.wstring("sys text")?;
         let unknown_byte = r.u8("sys byte")?;
-        let counters = [r.u32("counter")?, r.u32("counter")?, r.u32("counter")?];
+        if !old {
+            counters = three(&mut r)?;
+        }
         let ng = r.count(4, "costume tables")?;
         let costume_stage = (0..ng)
             .map(|_| r.bytes_vec("costume table"))
             .collect::<Result<Vec<_>>>()?;
-        let tree = if layout.tree_common {
-            Some(r.tree("private tree")?)
+        let tables = if layout.tables {
+            Some(r.tables("private tables")?)
         } else {
             None
         };
@@ -1076,10 +1172,10 @@ impl SlotSave {
         let looping_se = r.u32_vec("looping SE")?;
         let looping_voices = r.pair_vec("looping voices")?;
         let pan_map = r.pair_vec("pan map")?;
-        let rest = r.take(r.left(), "layers")?;
-        let (layers, raw_rest) = match LayerState::parse(rest, layout) {
+        let rest = [colour, r.take(r.left(), "layers")?].concat();
+        let (layers, raw_rest) = match LayerState::parse(&rest, layout) {
             Some(l) => (Some(l), Vec::new()),
-            None => (None, rest.to_vec()),
+            None => (None, rest),
         };
         Ok(SlotSave {
             generation: g,
@@ -1092,7 +1188,7 @@ impl SlotSave {
             unknown_byte,
             counters,
             costume_stage,
-            tree,
+            tables,
             vm,
             lua,
             unknown_6d04,
@@ -1124,7 +1220,7 @@ impl SlotSave {
         };
         SlotLayout {
             generation: self.generation,
-            tree_common: self.tree.is_some(),
+            tables: self.tables.is_some(),
             windows: self.layers.as_ref().map_or(3, |l| l.windows.len()),
             extra_window,
             extra_kind,
@@ -1134,20 +1230,35 @@ impl SlotSave {
     pub fn write(&self) -> Vec<u8> {
         let mut w = Writer::default();
         w.raw(&self.hash);
-        w.u32((SLOT_INFO_LEN + self.thumbnail.len()) as u32);
+        let old = self.generation == SaveGeneration::G2012;
+        let mut rest = Writer::default();
+        match &self.layers {
+            Some(l) => l.write(&mut rest, !old),
+            None => rest.raw(&self.raw_rest),
+        }
+        let (colour, rest) = rest.0.split_at(if old { 17.min(rest.0.len()) } else { 0 });
+        let info = self.info.encode();
+        w.u32((info.len() + self.thumbnail.len()) as u32);
         w.raw(&self.thumbnail);
-        w.raw(&self.info.encode());
-        self.play_time.iter().for_each(|&v| w.u32(v));
+        w.raw(&info);
+        let times = if old { 6 } else { 9 };
+        self.play_time[..times].iter().for_each(|&v| w.u32(v));
         w.u32(self.ui_mode);
+        if old {
+            self.counters.iter().for_each(|&v| w.u32(v));
+            w.raw(colour);
+        }
         w.wstring(&self.unknown_text);
         w.u8(self.unknown_byte);
-        self.counters.iter().for_each(|&v| w.u32(v));
+        if !old {
+            self.counters.iter().for_each(|&v| w.u32(v));
+        }
         w.u32(self.costume_stage.len() as u32);
         for g in &self.costume_stage {
             w.bytes_vec(g);
         }
-        if let Some(t) = &self.tree {
-            w.tree(t);
+        if let Some(t) = &self.tables {
+            w.tables(t);
         }
         let vm = &self.vm;
         w.u32(vm.pc);
@@ -1175,10 +1286,7 @@ impl SlotSave {
         w.u32_vec(&self.looping_se);
         w.pair_vec(&self.looping_voices);
         w.pair_vec(&self.pan_map);
-        match &self.layers {
-            Some(l) => l.write(&mut w),
-            None => w.raw(&self.raw_rest),
-        }
+        w.raw(rest);
         w.0
     }
 }
@@ -1350,7 +1458,8 @@ pub struct LayerState {
     pub colour: ColourAdjust,
     pub objects: Vec<SlotObject>,
     pub windows: Vec<WindowState>,
-    /// The two u32 before the flag table (game globals, not known).
+    /// The two u32 before the flag table: the chart's current page and block.
+    /// `G2012` has neither them nor the table.
     pub flag_words: [u32; 2],
     /// The flag table; the bytes after a non-zero count are raw.
     pub flag_table: FlagTable,
@@ -1589,6 +1698,9 @@ impl LayerState {
             }
             windows.push(WindowState { state, extra });
         }
+        if layout.generation == SaveGeneration::G2012 {
+            return (r.left() == 0).then(|| (windows, [0, 0], FlagTable::default()));
+        }
         let flag_words = [r.u32("flag word").ok()?, r.u32("flag word").ok()?];
         let count = r.u32("flag table").ok()?;
         let rest = if count == 0 {
@@ -1602,7 +1714,7 @@ impl LayerState {
         Some((windows, flag_words, FlagTable { count, rest }))
     }
 
-    fn write(&self, w: &mut Writer) {
+    fn write(&self, w: &mut Writer, flags: bool) {
         w.raw(&self.colour.to_bytes());
         for o in &self.objects {
             w.u32(o.kind);
@@ -1621,6 +1733,9 @@ impl LayerState {
                 w.u32(st);
             }
             win.extra.iter().for_each(|&e| w.u32(e));
+        }
+        if !flags {
+            return;
         }
         self.flag_words.iter().for_each(|&v| w.u32(v));
         w.u32(self.flag_table.count);

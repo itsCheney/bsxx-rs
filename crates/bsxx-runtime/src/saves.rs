@@ -10,12 +10,15 @@
 use crate::layers::{is_effect_kind, State};
 use crate::picture::{BLEND_ALPHA, BLEND_MAX};
 use crate::screens::{SlotRequest, SlotsView};
-use crate::session::{Result, Session, UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL, UI_MODE_PLAIN_MAP};
+use crate::session::{
+    Result, Session, UI_MODE_CUSTOM_MAP, UI_MODE_NORMAL, UI_MODE_PLAIN_MAP, UI_MODE_STATE,
+};
 use bsxx_audio::SoundState;
+use bsxx_format::datadb::DataDb;
 use bsxx_format::save::{
     choice_bytes, choice_words, ColourAdjust, CommonSave, FlagTable, LayerState, LuaText,
     MuseumItem, ObjectBase, ObjectExtra, ObjectPayload, SaveGeneration, SlotInfo, SlotObject,
-    SlotSave, UnlockEntry, VmState, WindowState, SLOT_INFO_LEN,
+    SlotSave, UnlockEntry, VmState, WindowState,
 };
 use bsxx_format::script::CONSTANT_TABLE;
 use bsxx_vm::{Choice, Error};
@@ -23,6 +26,9 @@ use std::collections::BTreeMap;
 
 /// Lists in the museum item of the common file (Read from the samples).
 const MUSEUM_LISTS: usize = 10;
+
+/// The windows of the engine itself: message, game menu, information.
+const OWN_WINDOWS: usize = 3;
 
 /// Colour adjustment of a new object manager: on, no colours.
 const MANAGER_COLOUR: ColourAdjust = ColourAdjust {
@@ -98,6 +104,17 @@ pub(crate) struct SaveRest {
     /// `reserved` nodes of the loaded slot by list position (the session
     /// has an empty slot there).
     reserved: BTreeMap<usize, SlotObject>,
+    /// What the scripts stored last (see `collect_lua`): the common and the
+    /// private data.
+    lua: [Option<LuaText>; 2],
+}
+
+/// The save layout the runtime writes for a script without a file to go by.
+pub(crate) fn generation_of(script: &bsxx_format::script::Script) -> SaveGeneration {
+    match script.version.0 {
+        2 => SaveGeneration::G2012,
+        _ => SaveGeneration::G2022,
+    }
 }
 
 impl SaveRest {
@@ -223,6 +240,14 @@ impl Session {
                 )));
             }
         }
+        if save
+            .tables
+            .as_ref()
+            .is_some_and(|t| !DataDb::cells_fit(&self.db.private, t))
+        {
+            return Err(err("the slot file has data tables of another size"));
+        }
+        let old = save.generation == SaveGeneration::G2012;
         self.vm.pc = v.pc as usize;
         self.vm.sp = v.sp as usize;
         self.vm.stack.clone_from(&v.stack);
@@ -233,6 +258,14 @@ impl Session {
         self.vm.select_operand = v.select_operand;
         self.vm.label = v.label.unwrap_or(-1);
         self.vm.pending = (v.pending.0, v.pending.1 != 0);
+
+        if let Some(t) = &save.tables {
+            DataDb::set_cells(&mut self.db.private, t);
+        }
+        self.set_lua_sys_button(save.unknown_byte != 0);
+        if let Some(t) = &save.lua {
+            self.lua_restore("RestorePrivateData", &stream_bytes(t));
+        }
 
         let state = self.sound_state_of(save);
         if let Some(snd) = self.sound_mut() {
@@ -266,11 +299,17 @@ impl Session {
         self.commit(0, 0, None);
         self.saves.slot = Some(save.clone());
         // Windows come back in their saved states, then the last message.
-        let states: Vec<u32> = save
+        let mut states: Vec<u32> = save
             .layers
             .as_ref()
             .map(|l| l.windows.iter().map(|w| w.state.unwrap_or(0)).collect())
             .unwrap_or_default();
+        if old {
+            // Read: the custom windows follow the three of the engine.
+            let own = states.split_off(states.len().min(OWN_WINDOWS));
+            self.info_windows_mut()
+                .set_shown(own.into_iter().map(|s| s == 0));
+        }
         if self.gauge_for_slot(save.generation).is_some() {
             let rows: Vec<(i32, i32)> = save
                 .layers
@@ -291,6 +330,11 @@ impl Session {
             self.begin_map_phase();
         } else if save.ui_mode == UI_MODE_PLAIN_MAP {
             self.plain_map_after_load();
+        } else if save.ui_mode == UI_MODE_STATE {
+            // Read: the custom state the slot was saved in opens again.
+            self.close_screens();
+            let name = String::from_utf16_lossy(&save.unknown_text);
+            self.open_named(&format!("state {name}"));
         }
         Ok(())
     }
@@ -472,30 +516,25 @@ impl Session {
     }
 
     fn blank_slot(&self) -> SlotSave {
-        let g = SaveGeneration::G2022;
-        let mut raw = vec![0u8; SLOT_INFO_LEN];
-        raw[0x48..0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
+        let g = generation_of(self.vm.script());
+        let old = g == SaveGeneration::G2012;
+        let mut raw = vec![0u8; g.info_len()];
+        if !old {
+            raw[0x48..0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        let windows = OWN_WINDOWS + self.info_windows().shown().len();
         SlotSave {
             generation: g,
             hash: self.vm.script().save_hash(),
             thumbnail: Vec::new(),
-            info: SlotInfo {
-                date: String::new(),
-                time: String::new(),
-                register0: 0,
-                register1: 0,
-                flags: u32::MAX,
-                label: 0,
-                text: String::new(),
-                raw,
-            },
+            info: SlotInfo::decode(&raw),
             play_time: [0; 9],
             ui_mode: UI_MODE_NORMAL,
             unknown_text: Vec::new(),
             unknown_byte: 1,
             counters: [0; 3],
             costume_stage: Vec::new(),
-            tree: None,
+            tables: old.then(Vec::new),
             vm: VmState {
                 pc: 0,
                 sp: 0,
@@ -508,7 +547,7 @@ impl Session {
                 message_ring: [-1; 50],
                 choices: Vec::new(),
                 select_operand: -1,
-                label: Some(-1),
+                label: g.has_label().then_some(-1),
                 pending: (0, 0),
             },
             lua: Some(LuaText::from_text("{}")),
@@ -525,7 +564,7 @@ impl Session {
                         state: Some(0),
                         extra: Vec::new()
                     };
-                    3
+                    windows
                 ],
                 flag_words: [0, 0],
                 flag_table: FlagTable::default(),
@@ -549,13 +588,30 @@ impl Session {
         s.ui_mode = match (self.map_active(), self.plain_map_active(), s.ui_mode) {
             (true, _, _) => UI_MODE_CUSTOM_MAP,
             (false, true, _) => UI_MODE_PLAIN_MAP,
-            (false, false, UI_MODE_CUSTOM_MAP | UI_MODE_PLAIN_MAP) => UI_MODE_NORMAL,
+            (false, false, UI_MODE_CUSTOM_MAP | UI_MODE_PLAIN_MAP | UI_MODE_STATE) => {
+                UI_MODE_NORMAL
+            }
             (false, false, m) => m,
         };
+        // 10 while a custom state is open, with its name (Read).
+        if let Some(name) = self.open_state() {
+            s.ui_mode = UI_MODE_STATE;
+            s.unknown_text = name.encode_utf16().collect();
+        }
+        if let Some(on) = self.lua_sys_button() {
+            s.unknown_byte = u8::from(on);
+        }
+        if let (Some(t), Some(live)) = (&mut s.lua, &self.saves.lua[1]) {
+            t.clone_from(live);
+        }
+        let old = s.generation == SaveGeneration::G2012;
+        if let Some(t) = &mut s.tables {
+            *t = DataDb::cells(&self.db.private);
+        }
         if self.vm.label >= 0 {
             s.info.label = self.vm.label as u32;
         }
-        let old = s.vm.clone();
+        let was = s.vm.clone();
         let v = &mut s.vm;
         v.pc = self.vm.pc as u32;
         v.sp = self.vm.sp as u32;
@@ -565,7 +621,7 @@ impl Session {
         // The ring, choices and pending byte keep their stored form while
         // they still mean the same thing.
         let live_ring: Vec<usize> = self.vm.message_ring.iter().copied().collect();
-        if ring_from_save(&old) != live_ring {
+        if ring_from_save(&was) != live_ring {
             v.message_ring = [-1; 50];
             for (i, &pc) in live_ring.iter().rev().take(50).rev().enumerate() {
                 v.message_ring[i] = pc as i32;
@@ -580,7 +636,7 @@ impl Session {
             .choices
             .iter()
             .enumerate()
-            .map(|(i, c)| match old.choices.get(i) {
+            .map(|(i, c)| match was.choices.get(i) {
                 Some(r) if choice_from_raw(r) == *c => *r,
                 _ => choice_to_raw(c),
             })
@@ -589,7 +645,7 @@ impl Session {
         if v.label.is_some() {
             v.label = Some(self.vm.label);
         }
-        if (old.pending.1 != 0) != self.vm.pending.1 || old.pending.0 != self.vm.pending.0 {
+        if (was.pending.1 != 0) != self.vm.pending.1 || was.pending.0 != self.vm.pending.0 {
             v.pending = (self.vm.pending.0, self.vm.pending.1 as u8);
         }
 
@@ -646,7 +702,10 @@ impl Session {
             // Read: a shown window is state 0, one hidden by the script 1
             // (bit 0 of the state word; bit 1 is the temporary hide of the
             // right button, which a save does not meet).
-            for (w, &on) in l.windows.iter_mut().zip(&self.windows) {
+            let engine = if old { OWN_WINDOWS } else { self.windows.len() };
+            let own = self.info_windows().shown().filter(|_| old);
+            let live = self.windows[..engine].iter().copied().chain(own);
+            for (w, on) in l.windows.iter_mut().zip(live) {
                 let shown = w.state == Some(0);
                 if w.state.is_some() && shown != on {
                     w.state = Some(u32::from(!on));
@@ -693,6 +752,14 @@ impl Session {
             )));
         }
         self.vm.globals.clone_from(&common.globals);
+        if let Some(t) = &common.tables {
+            if !DataDb::set_cells(&mut self.db.common, t) {
+                self.report("common.dat: data tables of another size");
+            }
+        }
+        if let Some(t) = &common.lua {
+            self.lua_restore("RestoreCommonData", &stream_bytes(t));
+        }
         self.picks = common
             .choice_flags
             .iter()
@@ -810,16 +877,15 @@ impl Session {
             (argb >> 24) as u8,
         ];
         o.layer_actions = c.layer_actions;
-        if is_switch_tail(c) {
-            let b = switch_tail(c);
+        if let Some((b, at)) = switches(c) {
             let on = |i: usize| b[i] != 0;
-            for (i, bit) in SWITCH_FX {
+            for &(i, bit) in at.fx {
                 o.effects = o.effects & !bit | if on(i) { bit } else { 0 };
             }
-            self.auto = on(4);
-            o.cease_skip = on(9);
-            o.skip_unread = on(10);
-            o.voice_mode = b[11].min(3);
+            self.auto = on(at.auto);
+            o.cease_skip = on(at.cease);
+            o.skip_unread = on(at.cease + 1);
+            o.voice_mode = b[at.cease + 2].min(3);
             return;
         }
         o.effects = c.option_flags;
@@ -852,19 +918,19 @@ impl Session {
         let [r, g, b, a] = o.window_color.map(u32::from);
         c.message_bg_color = a << 24 | r << 16 | g << 8 | b;
         c.layer_actions = o.layer_actions;
-        if is_switch_tail(c) {
-            let mut b = switch_tail(c);
+        if let Some((mut b, at)) = switches(c) {
             let keep = |old: u8, on: bool| if (old != 0) == on { old } else { u8::from(on) };
-            for (i, bit) in SWITCH_FX {
+            for &(i, bit) in at.fx {
                 b[i] = keep(b[i], o.effects & bit != 0);
             }
-            b[4] = keep(b[4], self.auto);
-            b[9] = keep(b[9], o.cease_skip);
-            b[10] = keep(b[10], o.skip_unread);
-            if b[11].min(3) != o.voice_mode {
-                b[11] = o.voice_mode;
+            b[at.auto] = keep(b[at.auto], self.auto);
+            b[at.cease] = keep(b[at.cease], o.cease_skip);
+            b[at.cease + 1] = keep(b[at.cease + 1], o.skip_unread);
+            let voice = &mut b[at.cease + 2];
+            if (*voice).min(3) != o.voice_mode {
+                *voice = o.voice_mode;
             }
-            set_switch_tail(c, b);
+            set_switches(c, &b);
             return;
         }
         c.option_flags = o.effects;
@@ -884,14 +950,46 @@ impl Session {
         };
         std::fs::create_dir_all(&dir).map_err(|e| err(e.to_string()))?;
         self.ensure_common();
+        self.collect_lua();
         std::fs::write(dir.join("common.dat"), self.save_common().write())
             .map_err(|e| err(e.to_string()))
     }
 
+    /// Asks the scripts for the data they keep in the save files.
+    fn collect_lua(&mut self) {
+        for (i, func) in ["StoreCommonData", "StorePrivateData"].iter().enumerate() {
+            self.saves.lua[i] = stream_text(&self.lua_store(func));
+        }
+    }
+
+    /// The entries of the voice map: one per `voiceNN` key of `[config
+    /// screen]` (Read), the five of the known files without any.
+    fn voice_keys(&self) -> Vec<[u16; 2]> {
+        let sec = self.game_cfg().and_then(|c| c.section("config screen"));
+        let keys: Vec<[u16; 2]> = (1..100)
+            .map_while(|n| sec?.get(&format!("voice{n:02}")))
+            .filter_map(|v| {
+                let mut u = v.trim().encode_utf16();
+                Some([u.next()?, u.next()?])
+            })
+            .collect();
+        if keys.is_empty() {
+            return (1..=5)
+                .map(|n| [u16::from(b'0'), u16::from(b'0') + n])
+                .collect();
+        }
+        keys
+    }
+
     fn blank_common(&self) -> CommonSave {
         let sc = self.vm.script();
+        let generation = generation_of(sc);
+        let old = generation == SaveGeneration::G2012;
+        let mut window_flags = vec![0; OWN_WINDOWS];
+        // Read: a custom window keeps its hold switch, which starts on.
+        window_flags.extend(self.info_windows().shown().filter(|_| old).map(|_| 1));
         CommonSave {
-            generation: SaveGeneration::G2022,
+            generation,
             hash: sc.save_hash(),
             last_slot: 0,
             slot_sort: 0,
@@ -903,12 +1001,13 @@ impl Session {
             auto_speed: 0.5,
             message_bg_color: 0xFF00_0000,
             layer_actions: 0xFFFF_FFFF,
+            switches: vec![0; if old { 10 } else { 0 }],
             option_flags: 0,
             mode_bytes: [0; 4],
             bgm_selector: 0,
             option_types: vec![0; 2],
             costume_seen: Vec::new(),
-            tree: None,
+            tables: old.then(Vec::new),
             unlock: None,
             choice_flags: vec![0; sc.choices as usize],
             read_flags: vec![0; sc.messages as usize],
@@ -924,15 +1023,9 @@ impl Session {
             voice_volume: 1.0,
             bgv_volume: 1.0,
             unknown_voice_68: -1,
-            voice_map: (1..=5)
-                .map(|n| {
-                    let k = format!("{n:02}");
-                    let u: Vec<u16> = k.encode_utf16().collect();
-                    ([u[0], u[1]], 1.0, 1.0)
-                })
-                .collect(),
+            voice_map: self.voice_keys().iter().map(|&k| (k, 1.0, 1.0)).collect(),
             unknown_voice_70: [1.0, 1.0],
-            window_flags: vec![0; 3],
+            window_flags,
             museum: vec![Vec::new(); MUSEUM_LISTS],
             flag_table: FlagTable::default(),
         }
@@ -948,6 +1041,12 @@ impl Session {
         };
         c.hash = self.vm.script().save_hash();
         c.globals.clone_from(&self.vm.globals);
+        if let Some(t) = &mut c.tables {
+            *t = DataDb::cells(&self.db.common);
+        }
+        if let (Some(t), Some(live)) = (&mut c.lua, &self.saves.lua[0]) {
+            t.clone_from(live);
+        }
         for (i, &b) in self.read_flags().iter().enumerate() {
             match c.read_flags.get_mut(i) {
                 Some(f) => *f |= b,
@@ -1101,6 +1200,7 @@ impl Session {
     ) -> Result<()> {
         std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
         self.ensure_common();
+        self.collect_lua();
         std::fs::write(dir.join("common.dat"), self.save_common().write())
             .map_err(|e| err(e.to_string()))?;
         let mut s = self.save_slot();
@@ -1200,7 +1300,9 @@ impl Session {
         if let (Some(c), Some(slot)) = (&mut self.saves.common, last) {
             c.last_slot = slot;
         }
-        self.close_screens();
+        if save.ui_mode != UI_MODE_STATE {
+            self.close_screens();
+        }
         Ok(())
     }
 
@@ -1245,6 +1347,60 @@ fn set_switch_tail(c: &mut CommonSave, b: [u8; 12]) {
     c.mode_bytes = [b[4], b[5], b[6], b[7]];
     c.bgm_selector = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
 }
+
+/// Where the single switch bytes of the 2012 and the first 2014 build are.
+/// Skip unread and the voice mode follow cease skip.
+struct SwitchPlaces {
+    fx: &'static [(usize, u32)],
+    auto: usize,
+    cease: usize,
+}
+
+/// The switch bytes of a file that has them, and their places.
+fn switches(c: &CommonSave) -> Option<(Vec<u8>, SwitchPlaces)> {
+    if c.generation == SaveGeneration::G2012 {
+        let mut b = c.switches.clone();
+        b.resize(10, 0);
+        let (fx, auto, cease) = (&SWITCH_FX_2012[..], 4, 7);
+        return Some((b, SwitchPlaces { fx, auto, cease }));
+    }
+    is_switch_tail(c).then(|| {
+        let (fx, auto, cease) = (&SWITCH_FX[..], 4, 9);
+        (switch_tail(c).to_vec(), SwitchPlaces { fx, auto, cease })
+    })
+}
+
+fn set_switches(c: &mut CommonSave, b: &[u8]) {
+    match <[u8; 12]>::try_from(b) {
+        Ok(b) => set_switch_tail(c, b),
+        Err(_) => c.switches = b.to_vec(),
+    }
+}
+
+/// The text of a stream the scripts wrote: a length and that many bytes.
+fn stream_text(b: &[u8]) -> Option<LuaText> {
+    let (len, text) = b.split_first_chunk::<4>()?;
+    let raw = text.get(..u32::from_le_bytes(*len) as usize)?.to_vec();
+    Some(LuaText { raw })
+}
+
+/// The same as the scripts read it.
+fn stream_bytes(t: &LuaText) -> Vec<u8> {
+    [&(t.raw.len() as u32).to_le_bytes()[..], &t.raw].concat()
+}
+
+/// The effect bits of the switch bytes of 2012.
+const SWITCH_FX_2012: [(usize, u32); 6] = {
+    use crate::screens::config::*;
+    [
+        (0, FX_BLINK),
+        (1, FX_PARTS_ANIME),
+        (2, FX_CUTIN_ANIME),
+        (3, FX_CUTIN),
+        (5, FX_STEAM),
+        (6, FX_ALL),
+    ]
+};
 
 /// The effect bits of `Options::effects` that the switch bytes hold, by
 /// index in `switch_tail`. The ahe and jerk bits have no byte.

@@ -20,7 +20,7 @@ The header has no float variables, so fields after 0x20 sit earlier than in 3.x;
 | Data tables | `[main window] db name` lists tables that the script and Lua share; the 2014 program has no such key. See below. |
 | Lua | Lua 5.2.0 is built in, `boot` is run at start-up, 0x41 runs its string as Lua and `state <name>` opens a Lua screen. The programs of 2014 to 2020 have none of this. |
 | Windows | `mesg`, `game` and `info`. There is no `[follow window view]`: `window_show` sets only the window it names. |
-| `common.dat` | The settings block has 10 switch bytes in a row (12 in `kk.exe`, with other fields around them), so neither known layout fits. Not supported yet: the player keeps the file as `common.dat.bak` and starts its own. |
+| Save files | `common.dat` has 10 switch bytes in a row (12 in `kk.exe`), the data tables and the Lua data; the slots have a shorter info record and system state. See [../saves.md](../saves.md#2012). |
 
 (Read)
 
@@ -59,5 +59,8 @@ A state screen has the methods `initialize`, `draw`, `update`, `doaction` (a cli
 | Named commands (0x37) | 0x416460 |
 | Common file: write, read | 0x41AEC0, 0x41B0D0 |
 | System object part of `common.dat`: write, read | 0x446360, 0x446800 |
+| Slot file: write | 0x41B330 |
+| System state of a slot: write | 0x446D60 |
+| VM state: write, read | 0x4422F0, 0x4424C0 |
 | Run a Lua string | 0x439FF0 |
 | cfg start-up reader | 0x443FC0 |
