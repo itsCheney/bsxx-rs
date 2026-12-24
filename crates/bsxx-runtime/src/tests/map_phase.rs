@@ -155,7 +155,7 @@ fn the_old_programs_take_a_button_missing_from_the_cfg_as_value_zero() {
     // Script 3.1 (2014 and 2016): no error, value 0, two frames.
     let cfg = "[button object]\nother = 9\n\n[custom map phase]\nresult = #select_value\n";
     let mut script = script().build();
-    script.minor = 1;
+    script.version = (3, 1);
     let mut s = Session::new(Vm::new(script).unwrap(), Box::new(assets(cfg)), config());
     s.vm.variables = vec![0; 4];
     assert_eq!(s.run_until_blocked(1000).unwrap(), Stop::Map);
@@ -172,7 +172,7 @@ fn script_three_two_fails_a_button_missing_from_the_cfg() {
     // reports it, so 3.2 is not taken as the old case.
     let cfg = "[button object]\nother = 9\n\n[custom map phase]\nresult = #select_value\n";
     let mut script = script().build();
-    script.minor = 2;
+    script.version = (3, 2);
     let mut s = Session::new(Vm::new(script).unwrap(), Box::new(assets(cfg)), config());
     s.vm.variables = vec![0; 4];
     s.run_until_blocked(1000).unwrap();

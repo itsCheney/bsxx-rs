@@ -22,7 +22,7 @@
 | 屈辱3 (`ktjk3.exe`) | 2021 | 3.3 | Disc image (UDF only); all archives, pictures and the script read; run check: title, story, load and config draw, nothing reported missing |
 | しりこん☆まじっく (`slie.exe`) | 2021 | 3.3 | Disc image whose long file names are only in its UDF tree; all archives, pictures and the script read; run check: title, story, load, config and the map draw; the cfg names `item0_head` and `item0_foot` window pictures the game does not ship |
 | 恥辱の制服2 (`cs2dl.exe`) | 2022 | 3.3 | All archives, pictures and the script read; run check: script runs 3M opcodes without error, title, story, load and config draw, nothing reported missing |
-| 特別授業3SLG (`tjslg.exe`) | 2012 | 2.0 | Not supported: the script is `BSXScript 2.0`, an older format than any other game here |
+| 特別授業3SLG (`tjslg.exe`) | 2012 | 2.0 | The script format is implemented from the program and the header of `bsxx.dat`; not run yet. Lua screens and original saves are not supported; see [engine-2012](builds/engine-2012.md) |
 
 "Read" means `bsxx-tool check` opens every archive and decodes every picture and script without errors. A "run check" is `bsxx-tool snap` started from the title and clicked 200 times, plus the load and config screens opened directly; "missing" lists what the runtime reported as unsupported.
 

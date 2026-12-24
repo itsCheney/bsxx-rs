@@ -33,7 +33,7 @@ The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at
 
 Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed pictures pack each channel on its own: run-length (signed count bytes), or LZ with a control byte followed by a delta pass. The x and y offsets place the picture on its canvas.
 
-## BSXScript 3.x (`script.rs`)
+## BSXScript 2.0 and 3.x (`script.rs`)
 
 | Part | How sure |
 | --- | --- |
@@ -45,6 +45,7 @@ Header fields are listed at the top of `bsg.rs`. Rows are bottom-up. Compressed 
 | Entries after the header (count at 0x28) | Register aliases: u16 id, u16 kind, u32 index; kind 0x103 is a `#` variable (ids 0, 1, 2, 10, 1000, 100 to 104 seen in two games, mapped to `#` variables 0 to 9). The engine reads ids 0 and 1 for the info record of a save slot. Other kinds not known |
 | Operands and opcodes | Exe, see [vm.md](vm.md) |
 | Version 3.0 | Public |
+| Version 2.0: header fields, tables and entries | Exe (2012, see [builds/engine-2012.md](builds/engine-2012.md)) and the header of the script of 特別授業3SLG, whose tables add up to the file size |
 
 The script is one file, `bsxx.dat`, next to the archives. The engine accepts only its own script version, and also a file with every byte inverted. Header fields are listed at the top of `script.rs`. Each header table is (list offset, list size, block offset, block size):
 
@@ -59,6 +60,8 @@ The script is one file, `bsxx.dat`, next to the archives. The engine accepts onl
 | 6 | Messages |
 
 The u32 at 0x18 is the number of choice flags and the u32 at 0x34 the number of messages (one read flag each); both size arrays in the [save files](saves.md). The u32 fields at 0x1C, 0x20 and 0x24 are the entry counts of tables 2, 3 and 4. Strings are zero-terminated UTF-16LE; a table's list holds u32 offsets, in UTF-16 units, into its block. The engine ignores the block size (Read), so a size past the end of the file is cut to the data. The message instruction (0x1D) carries a kind byte, a message index and, for kinds 1 to 3, a name index.
+
+Version 2.0 has no float variables, so the count at 0x24 and table 4 are not in its header and later fields sit earlier: entry count at 0x24, code at 0x28, message count at 0x30, tables 0 to 3, 5 and 6 from 0x34, entries from 0x94. The byte code is the same. (Read)
 
 Opcodes are described in [vm.md](vm.md).
 

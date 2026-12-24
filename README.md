@@ -9,7 +9,7 @@ A reimplementation of BISHOP's BSXX engine in Rust. It reads the original game f
 
 ## Status
 
-The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript 3.x` scripts (header, tables, labels, instruction lengths). The script VM runs scripts headless and logs the engine opcodes (`bsxx-tool run`). The runtime draws the layers, transitions, windows and the engine screens (title, config, save and load, backlog, museum, map, dress, status), mixes the sound, and reads and writes the original save files; `bsxx-tool snap` runs a game and writes the screen as a PNG. Per-game status is in [docs/games.md](docs/games.md).
+The format readers cover `BSAr` archives, `BSS-Graphics` images and `BSS-Composition` containers, and the layout of `BSXScript` 2.0 / 3.x scripts (header, tables, labels, instruction lengths). The script VM runs scripts headless and logs the engine opcodes (`bsxx-tool run`). The runtime draws the layers, transitions, windows and the engine screens (title, config, save and load, backlog, museum, map, dress, status), mixes the sound, and reads and writes the original save files; `bsxx-tool snap` runs a game and writes the screen as a PNG. Per-game status is in [docs/games.md](docs/games.md).
 
 ## Getting started
 

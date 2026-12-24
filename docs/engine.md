@@ -1,6 +1,6 @@
 # Engine and games
 
-What every BSXX game shares, and what changes between them. Read from the engine programs of ten titles, 2014 to 2025 (see [games.md](games.md)).
+What every BSXX game shares, and what changes between them. Read from the engine programs of eleven titles, 2012 to 2025 (see [games.md](games.md)).
 
 ## One engine, three generations
 
@@ -8,6 +8,7 @@ The games do not add their own commands. The script opcodes are the same in ever
 
 | Generation | Titles | Named commands |
 | --- | --- | --- |
+| 2012 | 特別授業3SLG | The names below without `達成率`, `get scene` and `set scene`, and without the `open` screens `cg`, `scene` and `strip`; Lua is built in (see [builds/engine-2012.md](builds/engine-2012.md)) |
 | 2014 to 2016 | 黒の教室, 牝教師4, 放課後3 | 22 names: `auto save`, `custom map`, `title`, `staffroll`, `map`, `op`, `forced LayerAction`, `ActionType`, `is animeted`, `sync`, `state`, `open` (screens: `save`, `load`, `config`, `backlog` or `log`, `status`, `dress`, `freesight`, `cg`, `scene`, `strip`), `random`, `random bg`, `store flags`, `restore flags`, `get scene`, `set scene`, `color adjustment`, `pan`, `実績解除`, `達成率` |
 | 2016 (放課後3) | 放課後3 | The 22 above plus `desire` (updates the extra window's gauge; Read in the decompile, see [builds/engine-2014-20.md](builds/engine-2014-20.md)) |
 | 2018 | 支配の教壇 | The 22 above plus `finish custom anime`, `movie`, `pts`, `pcall`, `set levelmeter` (27) |

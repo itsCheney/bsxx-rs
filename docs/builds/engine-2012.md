@@ -1,0 +1,38 @@
+# Engine of 2012 (特別授業3SLG)
+
+Static comparison of `tjslg.exe` with `kk.exe` (黒の教室, 2014, see [engine-2014-20.md](engine-2014-20.md)), from the Ghidra decompile of both. The program was not run.
+
+| Exe | Game | Size | SHA-256 (first 16) | Script it accepts |
+| --- | --- | --- | --- | --- |
+| `tjslg.exe` | 特別授業3SLG | 1,475,072 | `39d5b1872d806343` | `BSXScript 2.0` |
+
+It is 32-bit, image base 0x400000, not packed. Like the later programs it takes only its own script version, stored plain or with every byte inverted. (Read)
+
+## Script
+
+The header has no float variables, so fields after 0x20 sit earlier than in 3.x; see [../formats.md](../formats.md). The byte code is that of 3.x: the VM half has the same opcodes, lengths and operand kinds (without 0x106, the float variable), and the engine half takes 0x1D to 0x41 with the same arguments. (Read)
+
+## What differs from 2014
+
+| Part | 2012 |
+| --- | --- |
+| Named commands (0x37) | The names of 2014 without `達成率`, `get scene`, `set scene`, and without the `open` screens `cg`, `scene` and `strip`. |
+| Lua | Lua 5.2.0 is built in, `boot` is run at start-up, 0x41 runs its string as Lua and `state <name>` opens a Lua screen. The programs of 2014 to 2020 have none of this. |
+| Windows | `mesg`, `game` and `info`. There is no `[follow window view]`: `window_show` sets only the window it names. |
+| `common.dat` | The settings block has 10 switch bytes in a row (12 in `kk.exe`, with other fields around them), so neither known layout fits. Not supported yet: the player keeps the file as `common.dat.bak` and starts its own. |
+
+(Read)
+
+## Addresses
+
+| What | Address |
+| --- | --- |
+| Script loader | 0x4406B0 |
+| VM reset | 0x440C00 |
+| VM fetch loop | 0x440CB0 |
+| Engine step | 0x415010 |
+| Named commands (0x37) | 0x416460 |
+| Common file: write, read | 0x41AEC0, 0x41B0D0 |
+| System object part of `common.dat`: write, read | 0x446360, 0x446800 |
+| Run a Lua string | 0x439FF0 |
+| cfg start-up reader | 0x443FC0 |

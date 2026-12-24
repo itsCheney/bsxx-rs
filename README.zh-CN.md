@@ -9,7 +9,7 @@
 
 ## 进度
 
-格式读取部分支持 `BSAr` 封包、`BSS-Graphics` 图像和 `BSS-Composition` 容器，以及 `BSXScript 3.x` 脚本的结构（文件头、各表、标签、指令长度）。脚本虚拟机可无界面运行脚本并记录引擎指令（`bsxx-tool run`）。运行时负责绘制图层、转场、窗口和引擎画面（标题、设置、存读档、回想、鉴赏、地图、换装、状态），混音，并读写原版存档；`bsxx-tool snap` 运行游戏并把画面输出为 PNG。各游戏的进度见 [docs/games.md](docs/games.md)（英文）。
+格式读取部分支持 `BSAr` 封包、`BSS-Graphics` 图像和 `BSS-Composition` 容器，以及 `BSXScript` 2.0 / 3.x 脚本的结构（文件头、各表、标签、指令长度）。脚本虚拟机可无界面运行脚本并记录引擎指令（`bsxx-tool run`）。运行时负责绘制图层、转场、窗口和引擎画面（标题、设置、存读档、回想、鉴赏、地图、换装、状态），混音，并读写原版存档；`bsxx-tool snap` 运行游戏并把画面输出为 PNG。各游戏的进度见 [docs/games.md](docs/games.md)（英文）。
 
 ## 开始使用
 

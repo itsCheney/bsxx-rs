@@ -7,7 +7,7 @@
 //! - [`chart`]: `chart.db`, the scene chart of 館.
 //! - [`mapdat`]: `map.dat`, the places and characters of the plain map phase.
 //! - [`scenedat`]: `scene.dat`, the scene list of the museum.
-//! - [`script`]: compiled `BSXScript 3.x` scripts.
+//! - [`script`]: compiled `BSXScript` 2.0 and 3.x scripts.
 //! - [`ini`]: `bsxx.ini`, the game id, title and the hero's names.
 //! - [`iso`]: ISO 9660 disc images, read in place.
 //! - [`cfg`], [`layout`], [`anime`], [`link`]: the text files (`bsxx.cfg`,

@@ -1,7 +1,7 @@
-//! Compiled `BSXScript 3.x` scripts.
+//! Compiled `BSXScript` scripts, versions 2.0 and 3.0 to 3.3.
 //!
-//! The file starts with a 16-byte signature, `BSXScript 3.0` to `3.3`
-//! padded with zeros, then u32 header fields. A file whose every byte is
+//! The file starts with a 16-byte signature, `BSXScript 3.0` to `3.3` (or
+//! `2.0`, see below) padded with zeros, then u32 header fields. A file whose every byte is
 //! inverted (bitwise not) is read the same way once turned back; the
 //! engine accepts both.
 //!
@@ -25,6 +25,20 @@
 //! | 4 | names of float variables |
 //! | 5 | character names |
 //! | 6 | messages |
+//!
+//! Version 2.0 has no float variables: the count at 0x24 and table 4 are
+//! missing, and everything behind them moves up.
+//!
+//! | Offset in 2.0 | Field |
+//! | --- | --- |
+//! | 0x10 to 0x20 | as above |
+//! | 0x24 | number of entries after the header, which start at 0x94 |
+//! | 0x28 | code offset, u32 code size |
+//! | 0x30 | size of a byte array, one per message |
+//! | 0x34 + 0x10 * n | the tables 0, 1, 2, 3, 5 and 6, in this order |
+//!
+//! The byte code is the same in both. [`Script`] numbers the tables as in
+//! 3.x; table 4 of a 2.0 script is empty.
 //!
 //! Tables 1 to 6 are lists of u32 offsets, in UTF-16 units, into their
 //! block of zero-terminated UTF-16LE strings. Opcode 0x38 marks where label
@@ -51,13 +65,60 @@ pub const VARIABLE_TABLE: usize = 3;
 pub const NAME_TABLE: usize = 5;
 /// Table of message text.
 pub const MESSAGE_TABLE: usize = 6;
-/// Size of the fixed header.
-const HEADER_LEN: usize = 0xA8;
 /// Table of float variable names.
 pub const FLOAT_TABLE: usize = 4;
 
+/// Where the header fields that moved between versions 2.0 and 3.x sit.
+struct Layout {
+    /// Size of the fixed header; the entries follow it.
+    len: usize,
+    /// Number of float variables.
+    floats: Option<usize>,
+    entries: usize,
+    code: usize,
+    messages: usize,
+    first_table: usize,
+    /// Which table each header record is.
+    tables: &'static [usize],
+}
+
+const LAYOUT_2: Layout = Layout {
+    len: 0x94,
+    floats: None,
+    entries: 0x24,
+    code: 0x28,
+    messages: 0x30,
+    first_table: 0x34,
+    tables: &[
+        LABEL_TABLE,
+        CONSTANT_TABLE,
+        GLOBAL_TABLE,
+        VARIABLE_TABLE,
+        NAME_TABLE,
+        MESSAGE_TABLE,
+    ],
+};
+
+const LAYOUT_3: Layout = Layout {
+    len: 0xA8,
+    floats: Some(0x24),
+    entries: 0x28,
+    code: 0x2C,
+    messages: 0x34,
+    first_table: 0x38,
+    tables: &[
+        LABEL_TABLE,
+        CONSTANT_TABLE,
+        GLOBAL_TABLE,
+        VARIABLE_TABLE,
+        FLOAT_TABLE,
+        NAME_TABLE,
+        MESSAGE_TABLE,
+    ],
+};
+
 /// One header table: a list of entries and the block they point into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Table {
     pub list_offset: usize,
     pub list_size: usize,
@@ -69,8 +130,8 @@ pub struct Table {
 #[derive(Debug, Clone)]
 pub struct Script {
     data: Vec<u8>,
-    /// Minor version: 0 to 3 for `BSXScript 3.0` to `3.3`.
-    pub minor: u8,
+    /// Major and minor version: (2, 0) or (3, 0) to (3, 3).
+    pub version: (u8, u8),
     /// Whether the file was stored inverted.
     pub inverted: bool,
     pub stack_size: u32,
@@ -78,6 +139,10 @@ pub struct Script {
     pub globals: u32,
     pub variables: u32,
     pub floats: u32,
+    /// Number of choices, one flag each in the save files.
+    pub choices: u32,
+    /// Number of messages, one read flag each in the save files.
+    pub messages: u32,
     pub code_offset: usize,
     pub code_size: usize,
     pub tables: [Table; TABLES],
@@ -87,32 +152,29 @@ pub struct Script {
 
 impl Script {
     pub fn parse(mut data: Vec<u8>) -> Result<Script> {
-        let inverted = minor_version(&data).is_none() && {
+        let inverted = version(&data).is_none() && {
             let head: Vec<u8> = data.iter().take(16).map(|b| !b).collect();
-            minor_version(&head).is_some()
+            version(&head).is_some()
         };
         if inverted {
             data.iter_mut().for_each(|b| *b = !*b);
         }
-        let minor = minor_version(&data).ok_or(Error::Signature("BSXScript 3.x"))?;
-        if data.len() < HEADER_LEN {
+        let version = version(&data).ok_or(Error::Signature("BSXScript 2.0 or 3.x"))?;
+        let layout = if version.0 == 2 { LAYOUT_2 } else { LAYOUT_3 };
+        if data.len() < layout.len {
             return Err(Error::Truncated {
                 what: "BSXScript header",
                 offset: data.len(),
             });
         }
         let word = |at: usize| u32_at(&data, at, "BSXScript header").map(|v| v as usize);
-        let code_offset = word(0x2C)?;
-        let code_size = word(0x30)?;
+        let code_offset = word(layout.code)?;
+        let code_size = word(layout.code + 4)?;
         slice(&data, code_offset, code_size, "BSXScript code")?;
-        let mut tables = [Table {
-            list_offset: 0,
-            list_size: 0,
-            block_offset: 0,
-            block_size: 0,
-        }; TABLES];
-        for (n, t) in tables.iter_mut().enumerate() {
-            let at = 0x38 + 0x10 * n;
+        let mut tables = [Table::default(); TABLES];
+        for (n, &table) in layout.tables.iter().enumerate() {
+            let at = layout.first_table + 0x10 * n;
+            let t = &mut tables[table];
             *t = Table {
                 list_offset: word(at)?,
                 list_size: word(at + 4)?,
@@ -131,13 +193,13 @@ impl Script {
             // their own offsets against the block.
             t.block_size = t.block_size.min(data.len() - t.block_offset);
         }
-        let entries = word(0x28)?;
-        slice(&data, HEADER_LEN, entries * 8, "BSXScript header entries")?;
+        let entries = word(layout.entries)?;
+        slice(&data, layout.len, entries * 8, "BSXScript header entries")?;
         let header_entries = (0..entries)
             .map(|i| {
                 (
-                    word(HEADER_LEN + i * 8).unwrap() as u32,
-                    word(HEADER_LEN + i * 8 + 4).unwrap() as u32,
+                    word(layout.len + i * 8).unwrap() as u32,
+                    word(layout.len + i * 8 + 4).unwrap() as u32,
                 )
             })
             .collect();
@@ -147,10 +209,12 @@ impl Script {
             registers: word(0x14)? as u32,
             globals: word(0x1C)? as u32,
             variables: word(0x20)? as u32,
-            floats: word(0x24)? as u32,
+            floats: layout.floats.map_or(Ok(0), &word)? as u32,
+            choices: word(0x18)? as u32,
+            messages: word(layout.messages)? as u32,
             header_entries,
             data,
-            minor,
+            version,
             code_offset,
             code_size,
             tables,
@@ -237,14 +301,16 @@ impl Script {
     }
 }
 
-/// The minor version from the signature, if this is a script.
-pub fn minor_version(data: &[u8]) -> Option<u8> {
+/// The major and minor version from the signature, if this is a script of
+/// a version read here.
+pub fn version(data: &[u8]) -> Option<(u8, u8)> {
     let sig = data.get(..16)?;
-    if &sig[..12] != b"BSXScript 3." || sig[13..].iter().any(|&b| b != 0) {
+    if &sig[..10] != b"BSXScript " || sig[13..].iter().any(|&b| b != 0) {
         return None;
     }
-    match sig[12] {
-        c @ b'0'..=b'3' => Some(c - b'0'),
+    match &sig[10..13] {
+        b"2.0" => Some((2, 0)),
+        [b'3', b'.', c @ b'0'..=b'3'] => Some((3, c - b'0')),
         _ => None,
     }
 }
@@ -278,7 +344,8 @@ impl Instruction<'_> {
 /// included. `None` for an opcode not known yet.
 ///
 /// The same lengths walk every script of versions 3.1, 3.2 and 3.3 seen
-/// so far; 3.0 is not checked.
+/// so far, and the 2012 engine reads 2.0 with the same ones; 3.0 is not
+/// checked.
 pub fn instruction_len(code: &[u8]) -> Option<usize> {
     let op = *code.first()?;
     let u32_op = |at: usize| u32_at(code, at, "operand").ok().map(|v| v as usize);
@@ -345,15 +412,25 @@ mod tests {
 
     /// A script with the given code, names and messages.
     fn build(code: &[u8], names: &[&str], messages: &[&str]) -> Vec<u8> {
-        let mut out = vec![0u8; HEADER_LEN];
-        out[..16].copy_from_slice(b"BSXScript 3.1\0\0\0");
+        build_as(&LAYOUT_3, b"BSXScript 3.1\0\0\0", code, names, messages)
+    }
+
+    fn build_as(
+        layout: &Layout,
+        signature: &[u8; 16],
+        code: &[u8],
+        names: &[&str],
+        messages: &[&str],
+    ) -> Vec<u8> {
+        let mut out = vec![0u8; layout.len];
+        out[..16].copy_from_slice(signature);
         let set = |out: &mut Vec<u8>, at: usize, v: usize| {
             out[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes())
         };
         let code_at = out.len();
         out.extend_from_slice(code);
-        set(&mut out, 0x2C, code_at);
-        set(&mut out, 0x30, code.len());
+        set(&mut out, layout.code, code_at);
+        set(&mut out, layout.code + 4, code.len());
         for (table, strings) in [(NAME_TABLE, names), (MESSAGE_TABLE, messages)] {
             let mut list = Vec::new();
             let mut block = Vec::new();
@@ -361,7 +438,8 @@ mod tests {
                 list.extend_from_slice(&((block.len() / 2) as u32).to_le_bytes());
                 block.extend_from_slice(&utf16z(s));
             }
-            let hdr = 0x38 + 0x10 * table;
+            let record = layout.tables.iter().position(|&t| t == table).unwrap();
+            let hdr = layout.first_table + 0x10 * record;
             let list_at = out.len();
             set(&mut out, hdr, list_at);
             set(&mut out, hdr + 4, list.len());
@@ -381,7 +459,7 @@ mod tests {
         code.extend_from_slice(&[0x1D, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
         code.push(0x0A);
         let s = Script::parse(build(&code, &["名前"], &["一行目", "二行目"])).unwrap();
-        assert_eq!(s.minor, 1);
+        assert_eq!(s.version, (3, 1));
         assert_eq!(s.message(1).unwrap(), "二行目");
         assert_eq!(s.name(0).unwrap(), "名前");
         assert!(s.message(2).is_err());
@@ -391,6 +469,41 @@ mod tests {
         assert_eq!(ins[1].operands, [7, 0, 0, 0]);
         assert_eq!(ins[2].message(), Some((1, 1, Some(0))));
         assert_eq!(ins[3].offset, code.len() - 1);
+    }
+
+    /// The 2.0 header has no float fields: every later one sits earlier.
+    #[test]
+    fn version_2_header() {
+        let mut data = build_as(
+            &LAYOUT_2,
+            b"BSXScript 2.0\0\0\0",
+            &[0x0B, 0x0A],
+            &["名前"],
+            &["一行目", "二行目"],
+        );
+        // One entry after the header, in front of the code.
+        data.splice(0x94..0x94, [0xE8, 3, 3, 1, 4, 0, 0, 0]);
+        for at in [0x28].into_iter().chain((0x34..0x94).step_by(8)) {
+            let v = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+            data[at..at + 4].copy_from_slice(&(v + 8).to_le_bytes());
+        }
+        for (at, v) in [(0x18, 6u32), (0x1C, 3), (0x20, 7), (0x24, 1), (0x30, 2)] {
+            data[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let check = |s: Script| {
+            assert_eq!(s.version, (2, 0));
+            assert_eq!((s.globals, s.variables, s.floats), (3, 7, 0));
+            assert_eq!((s.choices, s.messages), (6, 2));
+            assert_eq!(s.header_entries, [(0x0103_03E8, 4)]);
+            assert_eq!(s.code(), [0x0B, 0x0A]);
+            assert_eq!(s.name(0).unwrap(), "名前");
+            assert_eq!(s.message(1).unwrap(), "二行目");
+            assert_eq!(s.tables[FLOAT_TABLE], Table::default());
+        };
+        check(Script::parse(data.clone()).unwrap());
+        check(Script::parse(data.iter().map(|b| !b).collect()).unwrap());
+        data.truncate(0x90);
+        assert!(Script::parse(data).is_err());
     }
 
     #[test]
@@ -437,9 +550,11 @@ mod tests {
 
     #[test]
     fn signature() {
-        assert_eq!(minor_version(b"BSXScript 3.3\0\0\0"), Some(3));
-        assert_eq!(minor_version(b"BSXScript 3.4\0\0\0"), None);
-        assert_eq!(minor_version(b"BSXScript 3.0\0\0x"), None);
+        assert_eq!(version(b"BSXScript 3.3\0\0\0"), Some((3, 3)));
+        assert_eq!(version(b"BSXScript 2.0\0\0\0"), Some((2, 0)));
+        assert_eq!(version(b"BSXScript 2.1\0\0\0"), None);
+        assert_eq!(version(b"BSXScript 3.4\0\0\0"), None);
+        assert_eq!(version(b"BSXScript 3.0\0\0x"), None);
         assert!(Script::parse(b"BSXScript 3.0\0\0\0".to_vec()).is_err());
     }
 }

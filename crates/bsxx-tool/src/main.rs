@@ -235,7 +235,7 @@ fn load_script(file: &Path) -> Result<script::Script, Box<dyn std::error::Error>
 
 fn script_info(file: &Path) -> Res {
     let s = load_script(file)?;
-    out!("BSXScript 3.{}", s.minor);
+    out!("BSXScript {}.{}", s.version.0, s.version.1);
     outp!("header 0x10..0x38:");
     for at in (0x10..0x38).step_by(4) {
         outp!(" {:x}", s.header_field(at).unwrap_or(0));
@@ -329,7 +329,7 @@ struct Tally {
     files: usize,
     images: usize,
     scripts: usize,
-    script_versions: BTreeMap<u8, usize>,
+    script_versions: BTreeMap<(u8, u8), usize>,
     archive_versions: BTreeMap<u16, usize>,
     image_kinds: BTreeMap<String, usize>,
     empty_compositions: usize,
@@ -363,7 +363,7 @@ fn check(dir: &Path) -> Res {
                 }
                 Err(e) => t.errors.push(format!("{name}: {e}")),
             }
-        } else if bsg::is_bsg(&head) || script::minor_version(&head).is_some() {
+        } else if bsg::is_bsg(&head) || script::version(&head).is_some() {
             check_data(&mut t, &name, &game.read(&name)?);
         }
     }
@@ -411,9 +411,9 @@ fn check_data(t: &mut Tally, name: &str, data: &[u8]) {
         if let Err(e) = res {
             t.errors.push(format!("{name}: {e}"));
         }
-    } else if let Some(minor) = script::minor_version(data) {
+    } else if let Some(version) = script::version(data) {
         t.scripts += 1;
-        *t.script_versions.entry(minor).or_default() += 1;
+        *t.script_versions.entry(version).or_default() += 1;
         let res = script::Script::parse(data.to_vec()).and_then(|s| {
             let labels = s.labels()?;
             t.labels += labels.len();

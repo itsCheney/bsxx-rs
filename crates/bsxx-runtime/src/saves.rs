@@ -905,7 +905,6 @@ impl Session {
 
     fn blank_common(&self) -> CommonSave {
         let sc = self.vm.script();
-        let size = |at| sc.header_field(at).unwrap_or(0) as usize;
         CommonSave {
             generation: SaveGeneration::G2022,
             hash: sc.save_hash(),
@@ -926,8 +925,8 @@ impl Session {
             costume_seen: Vec::new(),
             tree: None,
             unlock: None,
-            choice_flags: vec![0; size(0x18)],
-            read_flags: vec![0; size(0x34)],
+            choice_flags: vec![0; sc.choices as usize],
+            read_flags: vec![0; sc.messages as usize],
             globals: Vec::new(),
             cg_seen: Vec::new(),
             scene_seen: Vec::new(),
@@ -1058,6 +1057,16 @@ impl Session {
         if let Some(c) = &from_disk {
             self.options.dress.apply_seen(&c.costume_seen, true);
             self.load_seen_flags(c, true);
+        }
+        // A file that cannot be read is about to be replaced: keep a copy of
+        // the first one.
+        if let (None, Some(d)) = (&from_disk, &self.options.save_dir) {
+            let (old, copy) = (d.join("common.dat"), d.join("common.dat.bak"));
+            if old.exists() && !copy.exists() {
+                if let Err(e) = std::fs::copy(&old, &copy) {
+                    self.report(format!("common.dat: no copy kept: {e}"));
+                }
+            }
         }
         let c = from_disk.unwrap_or_else(|| self.blank_common());
         self.saves.common = Some(c);

@@ -3639,6 +3639,23 @@ radio button = lamp\nauto only = auto\n";
         s
     }
 
+    /// A common file that does not read is copied before it is replaced.
+    #[test]
+    fn unreadable_common_is_kept() {
+        let dir = std::env::temp_dir().join(format!("bsxx-common-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("common.dat"), b"another layout").unwrap();
+        new_session(&dir).write_common().unwrap();
+        let kept = || std::fs::read(dir.join("common.dat.bak")).unwrap();
+        assert_eq!(kept(), b"another layout");
+        assert_ne!(std::fs::read(dir.join("common.dat")).unwrap(), kept());
+        // The file written now reads, so the copy stays the first one.
+        new_session(&dir).write_common().unwrap();
+        assert_eq!(kept(), b"another layout");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn click(s: &mut Session, x: i32, y: i32) {
         s.input(Input::Move(x, y));
         s.input(Input::Down(x, y));
