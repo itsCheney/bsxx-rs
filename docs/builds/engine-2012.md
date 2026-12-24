@@ -36,6 +36,18 @@ A 0x37 string that is none of the named commands is an assignment, such as `#a =
 
 (Read) All 626 assignments of the game's script are read.
 
+## Lua
+
+Lua 5.2.0 with its standard library. `boot` of the `embed` archive runs at start-up. These parts of the game are Lua classes, a global table each, in a script of the same name that is loaded when the table is first needed: (Read)
+
+| Part | How it opens |
+| --- | --- |
+| Training, territory and day result | `state training`, `state territory`, `state day_result` |
+| Status screen | the status command, `[status screen] script name` |
+| Custom information windows | windows whose name is `*` and three characters (`*cs1`, `*mdt`), shown with `window_show` |
+
+A state screen has the methods `initialize`, `draw`, `update`, `doaction` (a click, cancel or the wheel) and `rebuild`. A slot saved while one is open keeps its name, and loading the slot opens it again. (Read)
+
 ## Addresses
 
 | What | Address |

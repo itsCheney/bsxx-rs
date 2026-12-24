@@ -1,6 +1,6 @@
 # Third-party references
 
-One third-party library is included (below). These were read for file layouts:
+The included libraries are listed below. These were read for file layouts:
 
 - [GARbro](https://github.com/morkt/GARbro) by morkt (MIT): `ArcFormats/Bishop/ArcBSA.cs`, `ArcBSC.cs` and `ImageBSG.cs` for the `BSAr` archive, `BSS-Composition` and `BSS-Graphics` layouts and their two compressions.
 - [BSXScript_Tool](https://github.com/crskycode/BSXScript_Tool) by crskycode: the `BSXScript 3.x` header fields of the name and message tables, and the instruction lengths of `BSXScript 3.0`. Only facts about the format were taken.
@@ -31,4 +31,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+- [Lua 5.2](https://www.lua.org/) by Lua.org, PUC-Rio (MIT), built from the sources that the `lua-src` crate carries, and [mlua](https://github.com/mlua-rs/mlua) (MIT), its Rust side. They run the Lua scripts of the games. The text of the licence is the one above, with these notices:
+
+```
+Copyright (C) 1994-2015 Lua.org, PUC-Rio.
+
+Copyright (c) 2019-2021 A. Orlenko
+Copyright (c) 2017 rlua
 ```

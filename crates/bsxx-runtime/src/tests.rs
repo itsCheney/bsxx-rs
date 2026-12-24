@@ -13,6 +13,7 @@ mod desire;
 mod dress;
 mod gaps;
 mod hide;
+mod lua;
 mod map_phase;
 mod menu;
 mod plain_map;

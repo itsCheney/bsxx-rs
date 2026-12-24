@@ -8,6 +8,7 @@ use crate::compose::{compose_slots_where, Canvas};
 use crate::layers::{is_effect_kind, Layers, Slot, State};
 use crate::picture::{load_picture, Assets, Picture};
 use crate::screens::config::FX_UNDER_HAIR;
+use crate::screens::LuaPart;
 use crate::screens::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep};
 use crate::trace::{trace_args, trace_call};
 use crate::transition;
@@ -24,6 +25,7 @@ use std::rc::Rc;
 mod dress;
 mod gaps;
 mod hide;
+mod lua;
 mod map;
 mod menu;
 mod plainmap;
@@ -466,6 +468,8 @@ pub struct Session {
     /// The movie that plays, and what opens one (see `session/gaps.rs`).
     pub(crate) movie: Option<crate::movie::Playing>,
     pub(crate) movie_loader: Option<crate::movie::MovieLoader>,
+    /// The Lua scripts of the 2012 engine.
+    lua: lua::LuaSide,
 }
 
 /// A scene replay: the script runs from the label of a scene while the
@@ -580,6 +584,7 @@ impl Session {
             colour: Default::default(),
             movie: None,
             movie_loader: crate::movie::default_loader(),
+            lua: Default::default(),
             config,
         };
         s.chart = s.load_chart();
@@ -611,6 +616,7 @@ impl Session {
             .game_cfg
             .as_ref()
             .and_then(|c| crate::notice::Notices::load(c, s.assets.as_mut(), s.config.width));
+        s.start_lua();
         s
     }
 
@@ -629,6 +635,7 @@ impl Session {
         self.map = None;
         self.pmap = None;
         self.buttons.clear();
+        self.lua.held = false;
         if let Some(ui) = &mut self.ui {
             ui.clear_message();
             ui.clear_select();
@@ -853,7 +860,7 @@ impl Session {
     /// transition), without a flash.
     fn current_display(&self) -> Canvas {
         match &self.transition {
-            None if self.live => self.compose_committed(Some(&self.display)),
+            None if self.live && !self.lua.held => self.compose_committed(Some(&self.display)),
             None => self.display.clone(),
             Some(t) => t.out.clone(),
         }
@@ -919,6 +926,11 @@ impl Session {
         if self.pmap.is_some() {
             c = self.pmap_canvas(c);
         }
+        if !windows_hidden {
+            if let Some(p) = self.lua.windows.picture() {
+                c = p;
+            }
+        }
         if let Some(ui) = self.ui.as_ref().filter(|_| !windows_hidden) {
             let revealing = self.ui_revealing();
             let frames = self.menu_frames();
@@ -982,6 +994,7 @@ impl Session {
     /// one; returns whether it did.
     pub fn open_named(&mut self, cmd: &str) -> bool {
         self.seen_lists();
+        self.lua_scene();
         self.options.dress.live = self
             .layers
             .slots
@@ -995,6 +1008,7 @@ impl Session {
             let r = crate::screens::open_for(cmd, &mut ctx);
             (r, ctx.take_notes())
         };
+        self.apply_lua_requests();
         for n in notes {
             self.report(n);
         }
@@ -1029,6 +1043,13 @@ impl Session {
             &mut self.vm,
         );
         ctx.slots = slots;
+        ctx.lua = self.lua.host.as_mut().map(|host| LuaPart {
+            host,
+            db: &mut self.db,
+            unlocked: &self.achievements,
+            pointer: self.lua.pointer.unwrap_or((-1, -1)),
+            mouse_down: self.lua.mouse_down,
+        });
         ctx
     }
 
@@ -1052,6 +1073,7 @@ impl Session {
     /// up and PageUp: while a message or a choice waits they open the
     /// backlog (Read).
     pub fn input(&mut self, ev: Input) {
+        self.lua_input(ev);
         // Escape never reaches a screen: the window procedure turns it into
         // a close request, which asks "quit?" over whatever is shown (Read).
         // A box that is already open answers it as No.
@@ -1239,6 +1261,13 @@ impl Session {
             &mut self.vm,
         );
         ctx.slots = slots;
+        ctx.lua = self.lua.host.as_mut().map(|host| LuaPart {
+            host,
+            db: &mut self.db,
+            unlocked: &self.achievements,
+            pointer: self.lua.pointer.unwrap_or((-1, -1)),
+            mouse_down: self.lua.mouse_down,
+        });
         let step = f(top.as_mut(), &mut ctx);
         let notes = ctx.take_notes();
         // A request made through the context (from `input`) is taken by `f`;
@@ -1249,6 +1278,7 @@ impl Session {
         };
         let slot_request = ctx.take_slot_request();
         self.screens.push(top);
+        self.apply_lua_requests();
         for n in notes {
             self.report(n);
         }
@@ -1264,7 +1294,14 @@ impl Session {
             ScreenStep::Continue => {}
             ScreenStep::Push(n) => self.push_screen(n),
             ScreenStep::Close(r) => {
-                self.screens.pop();
+                let left = self.screens.pop().and_then(|mut s| s.leftover());
+                if let Some(c) = left {
+                    self.display = c;
+                    self.transition = None;
+                    self.live = false;
+                    self.lua.held = true;
+                }
+                self.lua_dirty();
                 match r {
                     ScreenResult::Resume => {}
                     ScreenResult::Open(n) => self.push_screen(n),
@@ -1348,6 +1385,7 @@ impl Session {
     /// standing right behind the last message of the ring as that state and
     /// waits instead of running on into the next message.
     pub fn after_load(&mut self, window_states: &[u32]) {
+        self.lua_dirty();
         if !window_states.is_empty() {
             for i in 0..3 {
                 self.windows[i] = window_states.get(i).is_none_or(|&st| st == 0);
@@ -1529,6 +1567,9 @@ impl Session {
 
     /// Draws the committed layers again with the current view offset.
     fn recompose(&mut self) {
+        if self.lua.held {
+            return;
+        }
         match &self.transition {
             Some(t) => {
                 let new = self.compose_committed(Some(&t.old));
@@ -1547,7 +1588,7 @@ impl Session {
     /// Read: the original marks the whole screen dirty on every frame while
     /// an afterimage slot is shown, so the trail keeps building between
     /// commits. Draws the committed layers again each frame then.
-    fn step_afterimage(&mut self) {
+    fn step_afterimage(&mut self) -> bool {
         let shown = |s: &Slot| {
             s.state == State::Visible
                 && s.effect
@@ -1565,6 +1606,7 @@ impl Session {
         if on {
             self.recompose();
         }
+        on
     }
 
     /// One step of the view, at most once in `view_step_ms`: the chase
@@ -1725,6 +1767,7 @@ impl Session {
             .collect();
         self.live = false;
         let new = self.compose_committed(Some(&old));
+        self.lua.held = false;
         // A number without a kernel ends the transition at once, as the
         // original does.
         if !transition::is_supported(id) && !self.skip {
@@ -2535,7 +2578,9 @@ impl Session {
         self.movie_step();
         self.notice_step();
         if self.screen_open() {
-            // The scene and the script stand still under a screen.
+            // The scene and the script stand still under a screen, but for
+            // a custom state that asked for the objects to move on.
+            self.step_under_state();
             if let Some(step) = self.with_top(|sc, ctx| sc.frame(ctx)) {
                 self.apply_step(step);
             }
@@ -2543,17 +2588,7 @@ impl Session {
             return Ok(!self.quit);
         }
         self.effects_after();
-        self.step_transition();
-        self.tasks.step(&mut self.layers, self.now_ms);
-        let blinked = self.step_blinks();
-        if std::mem::take(&mut self.tasks.dirty) || blinked {
-            self.live = true;
-        }
-        for n in std::mem::take(&mut self.tasks.notes) {
-            self.report(n);
-        }
-        self.step_view();
-        self.step_afterimage();
+        self.step_scene();
         if self.wait == Wait::Map {
             self.map_hover();
             self.pmap_frame();
@@ -2593,7 +2628,51 @@ impl Session {
         if self.wait == Wait::None && self.flash.is_none() {
             self.engine_step()?;
         }
+        self.info_window_step();
         Ok(!self.quit)
+    }
+
+    /// Moves the transition, the layer actions, the eyes and the view on to
+    /// the clock. Returns whether the picture changed.
+    fn step_scene(&mut self) -> bool {
+        let progress = |s: &Session| s.transition.as_ref().map(|t| t.p);
+        let before = (progress(self), self.view.cur);
+        self.step_transition();
+        self.tasks.step(&mut self.layers, self.now_ms);
+        let blinked = self.step_blinks();
+        let dirty = std::mem::take(&mut self.tasks.dirty) || blinked;
+        if dirty {
+            self.live = true;
+        }
+        for n in std::mem::take(&mut self.tasks.notes) {
+            self.report(n);
+        }
+        self.step_view();
+        let trailing = self.step_afterimage();
+        dirty || trailing || before != (progress(self), self.view.cur)
+    }
+
+    /// While a custom state is on top and its last `update` called
+    /// `UpdateObject`, the scene moves on for it.
+    fn step_under_state(&mut self) {
+        if self.screens.last().is_none_or(|s| s.name() != "state") {
+            return;
+        }
+        let asked = self
+            .lua
+            .host
+            .as_mut()
+            .is_some_and(|h| std::mem::take(&mut h.state.update_used));
+        if !asked {
+            return;
+        }
+        let changed = self.step_scene();
+        if changed {
+            self.lua_scene();
+        }
+        if let Some(h) = &mut self.lua.host {
+            h.state.objects_changed = changed;
+        }
     }
 
     /// Jumps the clock over a stretch where nothing can happen.
@@ -2871,6 +2950,9 @@ impl Session {
             }
             0x26 => {
                 let (w, on) = (self.vm.arg(1)?, self.vm.arg(2)?);
+                if self.lua.windows.show(w, on != 0) {
+                    return Ok(());
+                }
                 match usize::try_from(w).ok().filter(|&w| w < 4) {
                     Some(w) => self.set_window(w, on != 0),
                     None => self.report(format!("window_show({w}, {on})")),
@@ -3001,7 +3083,12 @@ impl Session {
                     if self.open_named(&cmd) {
                         return Ok(());
                     }
+                    // A custom state that did not open was reported.
+                    if self.lua.host.is_some() && crate::screens::state_name(&cmd).is_some() {
+                        return Ok(());
+                    }
                     if crate::expr::assign(&mut self.vm, &mut self.db, &cmd) {
+                        self.lua_dirty();
                         return Ok(());
                     }
                     let handled = match self.host.as_mut() {
@@ -3024,7 +3111,9 @@ impl Session {
             }
             0x41 => {
                 if let Some(s) = self.arg_text(1)? {
-                    self.events.push(Event::Lua(s));
+                    self.events.push(Event::Lua(s.clone()));
+                    self.with_lua(|h, c| h.run(c, &s));
+                    self.lua_dirty();
                 }
             }
             op => self.report(format!("engine opcode {op:#04x}")),

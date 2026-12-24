@@ -22,6 +22,7 @@ pub mod expr;
 pub mod kernels;
 pub mod keyframes;
 pub mod layers;
+pub mod lua;
 pub mod movie;
 pub mod names;
 pub mod notice;

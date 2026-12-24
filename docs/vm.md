@@ -14,7 +14,7 @@ The engine splits the opcodes in two. The VM half (arithmetic, moves, jumps, cal
 
 There is no table of engine functions called by number: the engine opcodes are fixed, 0x1D to 0x41, and are the same set in every game read so far. Menus and other screens are not built in script; the script calls them by name through opcode 0x37 (`system`), for example `title` or `staffroll`. (Read, Scripts)
 
-The engine of 2022 and later builds also runs Lua 5.2: `boot.lua` from `embed.bsa` at start-up, Lua screens through the `state` command, and opcode 0x41. See [engine.md](engine.md). (Read)
+The engine of 2012 and of 2022 and later builds also runs Lua 5.2: `boot.lua` from `embed.bsa` at start-up, Lua screens through the `state` command, and opcode 0x41. See [engine.md](engine.md). (Read)
 
 ## State
 

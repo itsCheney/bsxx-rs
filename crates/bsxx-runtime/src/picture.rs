@@ -121,6 +121,13 @@ pub trait Assets {
         None
     }
 
+    /// The bytes of an embedded Lua script (`embed*.bsa`), by its name
+    /// without extension.
+    fn embed(&mut self, name: &str) -> Option<Vec<u8>> {
+        let _ = name;
+        None
+    }
+
     /// A loose file of the game folder by name (`bsxx.cfg`, a font file).
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         let _ = name;
@@ -198,6 +205,8 @@ pub struct MemAssets {
     pub files: HashMap<String, Vec<u8>>,
     pub masks: HashMap<String, HitMask>,
     pub index_maps: HashMap<String, IndexMap>,
+    /// Embedded Lua scripts.
+    pub embeds: HashMap<String, Vec<u8>>,
 }
 
 impl MemAssets {
@@ -227,6 +236,10 @@ impl Assets for MemAssets {
 
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.files.get(name).cloned()
+    }
+
+    fn embed(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.embeds.get(name).cloned()
     }
 
     fn hit_mask(&mut self, name: &str) -> Option<HitMask> {
@@ -353,6 +366,8 @@ pub struct GameAssets {
     index: Option<StemIndex>,
     /// Keyframe scripts by lower-case file name; built on first use.
     scripts: Option<HashMap<String, Place>>,
+    /// Embedded scripts by lower-case stem; built on first use.
+    embeds: Option<HashMap<String, Place>>,
 }
 
 /// Whether a file name is an archive of keyframe scripts: `anm*` or
@@ -373,6 +388,7 @@ impl GameAssets {
             game,
             index: None,
             scripts: None,
+            embeds: None,
         }
     }
 
@@ -442,7 +458,51 @@ impl GameAssets {
     }
 }
 
+impl GameAssets {
+    /// The stems of the `embed*.bsa` archives; a stem seen again later
+    /// replaces the earlier one. Loose folders are not searched.
+    fn build_embeds(&self) -> HashMap<String, Place> {
+        let mut map = HashMap::new();
+        let Ok(files) = self.game.files() else {
+            return map;
+        };
+        let mut paths: Vec<String> = files
+            .into_iter()
+            .map(|f| f.path)
+            .filter(|p| {
+                let file = p
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(p)
+                    .to_ascii_lowercase();
+                file.starts_with("embed") && file.ends_with(".bsa")
+            })
+            .collect();
+        paths.sort_by_key(|p| p.to_ascii_lowercase());
+        for path in paths {
+            let Ok(archive) = self.game.archive(&path) else {
+                continue;
+            };
+            for e in archive.entries() {
+                let place = (path.clone(), e.path.clone());
+                map.insert(entry_stem(&e.path).to_ascii_lowercase(), place);
+            }
+        }
+        map
+    }
+}
+
 impl Assets for GameAssets {
+    fn embed(&mut self, name: &str) -> Option<Vec<u8>> {
+        if self.embeds.is_none() {
+            self.embeds = Some(self.build_embeds());
+        }
+        // A leniency: the case of names is not looked at.
+        let (arc, path) = self.embeds.as_ref()?.get(&name.to_ascii_lowercase())?;
+        let mut archive = self.game.archive(arc).ok()?;
+        archive.read_path(path).ok()?
+    }
+
     fn script(&mut self, name: &str) -> Option<Vec<u8>> {
         if self.scripts.is_none() {
             self.scripts = Some(self.build_scripts());

@@ -428,7 +428,7 @@ impl Session {
     /// yet shows its name in the notice window and gets its flag set (the
     /// flags are the "unlock" list of `common.dat`, see docs/saves.md);
     /// one that is unlocked, or an id that is not there, does nothing.
-    fn unlock_achievement(&mut self, id: &str) {
+    pub(super) fn unlock_achievement(&mut self, id: &str) {
         let id = id.trim();
         let Some(name) = self.achievement_name(id) else {
             return;
@@ -460,16 +460,31 @@ impl Session {
     /// The achievement database as a tree, `None` when the game has none
     /// (`[main window] achievement db` missing or not loadable).
     fn achievement_db(&mut self) -> Option<bsxx_format::layout::Value> {
+        let data = self.achievement_file()?;
+        bsxx_format::layout::parse(&replace_bool_words(&data, b"1", b"0")).ok()
+    }
+
+    /// The entries of the achievement database as the scripts see them, with
+    /// its truth words kept apart from numbers.
+    pub(super) fn achievement_entries(&mut self) -> Vec<(String, bsxx_format::layout::Value)> {
+        let quoted = |m: &str| format!("\"{m}\"").into_bytes();
+        let yes = quoted(crate::lua::TRUE_MARK);
+        let no = quoted(crate::lua::FALSE_MARK);
+        self.achievement_file()
+            .and_then(|d| bsxx_format::layout::parse(&replace_bool_words(&d, &yes, &no)).ok())
+            .and_then(|root| Some(root.as_map()?.to_vec()))
+            .unwrap_or_default()
+    }
+
+    fn achievement_file(&mut self) -> Option<Vec<u8>> {
         let key = self
             .game_cfg()?
             .get("main window", "achievement db")?
             .trim()
             .to_string();
-        let data = self
-            .assets
+        self.assets
             .script(&key)
-            .or_else(|| self.assets.script(&format!("{key}.db")))?;
-        bsxx_format::layout::parse(&bool_words_to_numbers(&data)).ok()
+            .or_else(|| self.assets.script(&format!("{key}.db")))
     }
 
     /// The BGM selector table: mode 0 name to mode 1 name, from the db
@@ -633,6 +648,10 @@ impl Session {
             ui.gauge_finish();
         }
         self.view = View::default();
+        self.lua.windows.hide_all();
+        if let Some(h) = &mut self.lua.host {
+            h.state.sys_button = true;
+        }
         self.db.reset_private();
         if let Some(side) = &mut self.sound {
             side.sound.reset();
@@ -674,9 +693,9 @@ fn parse_leading_int(s: &str) -> i64 {
 }
 
 /// The databases write truth values as the bare words `TRUE` and `FALSE`,
-/// which the brace reader does not know: outside of quotes they become 1
-/// and 0.
-fn bool_words_to_numbers(data: &[u8]) -> Vec<u8> {
+/// which the brace reader does not know: outside of quotes they become
+/// `yes` and `no`.
+fn replace_bool_words(data: &[u8], yes: &[u8], no: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     let mut quote = None;
     let mut i = 0;
@@ -706,12 +725,12 @@ fn bool_words_to_numbers(data: &[u8]) -> Vec<u8> {
                         && (i == 0 || !(data[i - 1].is_ascii_alphanumeric() || data[i - 1] == b'_'))
                 };
                 if word(b"true") {
-                    out.push(b'1');
+                    out.extend_from_slice(yes);
                     i += 4;
                     continue;
                 }
                 if word(b"false") {
-                    out.push(b'0');
+                    out.extend_from_slice(no);
                     i += 5;
                     continue;
                 }

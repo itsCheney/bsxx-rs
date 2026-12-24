@@ -16,6 +16,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 TARGET=aarch64-apple-ios
 export IPHONEOS_DEPLOYMENT_TARGET=14.0
+export CFLAGS_aarch64_apple_ios="-include $HERE/no-system.h"
 
 (cd "$ROOT" && cargo build --release --locked -p bsxx-player --bin bsxx-player --target "$TARGET")
 

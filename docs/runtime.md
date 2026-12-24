@@ -172,9 +172,17 @@ Read in the 2023 build.
 
 ## Events
 
-The runtime does not play sounds or show text. It hands them to the caller as events: sound opcodes with their arguments, messages (name and text), choices, `system`, `system2` and Lua strings that no host handled, scene marks and seen-picture marks, and quit. Anything not done yet is an `Unsupported` event, once per distinct text.
+The runtime does not play sounds or show text. It hands them to the caller as events: sound opcodes with their arguments, messages (name and text), choices, `system` and `system2` strings that no host handled, Lua strings, scene marks and seen-picture marks, and quit. Anything not done yet is an `Unsupported` event, once per distinct text.
 
 Sound is optional. `Session::set_sound` gives the session a `bsxx_audio::Sound`; the sound opcodes 0x2C to 0x32 then also drive it (0x32 is dropped while skipping, Read; 0x3E is only an event), and a script reset stops all sound. Every `frame` renders the mixer up to the virtual clock, so it follows idle skips too and no wall clock is read. `capture_audio` and `take_audio` keep the mixed 16-bit stereo samples for a caller that wants a file (`bsxx-tool snap --wav`). The voices of a message start by themselves (see [Skip and the mouse](#skip-and-the-mouse)); `play_message_voice` is only for a host that wants one more. The sound events are still sent with or without a sound side.
+
+## Lua
+
+A game with a `boot` script in its `embed` archive gets a Lua 5.2 state (`lua::LuaHost`): `boot` runs when the session starts, opcode 0x41 runs its string in the same state, and `state <name>` opens a screen whose methods are those of the global table `name`. `lua/host.rs` has the functions the engine gives the scripts: variables and labels, data tables, cfg keys, achievements, sound effects and the picture and text calls (`lua/dib.rs`, on the CPU like the compositor). `lua/screens.rs` drives the `state` screens and the status screen (`[status screen] script name`), `lua/windows.rs` the custom information windows, whose names start with `*`. Functions reach the session through a `LuaCtx` that lives only for one call; what cannot be done inside the call (an achievement notice, a scene mark, a report) is queued and done after it. An error in a script is reported and the call ends, as in the original.
+
+Numbers that the engine takes as integers are rounded to the nearest, a half to the even one (Read).
+
+Not done: hold and automatic hiding of the custom windows.
 
 ## Saves
 
@@ -372,4 +380,4 @@ Named `system` commands that only the older engine builds have (`session/gaps.rs
 - Character pictures: the position database offsets, and the extra face variants.
 - Loose picture folders and archives other than the graphics archives are not searched.
 - Named `system` commands other than `title`, `config`, `custom map`, `map`, `auto save`, `op`, `staffroll`, `達成率`, `random`, `random bg`, `store flags`, `restore flags`, `実績解除`, `color adjustment`, `is animeted`, `set scene`, `get scene`, `museum`, `open save`, `open load`, `open backlog`, `open dress`, `open status` and `open freesight` (the plain `map` among the others; a caller can supply a host); the bu mode's voice setting, message editing and data store, the scene mode's route select overlay; picking the voice of a message by itself.
-- Saves: the unknown `common.dat` fields are kept as loaded and not used (the player settings and volumes are applied, see saves.md); screen-effect layers are not written. Lua. Sound: the 0x3E preload, voice-end handling on a click.
+- Saves: the unknown `common.dat` fields are kept as loaded and not used (the player settings and volumes are applied, see saves.md); screen-effect layers are not written. Sound: the 0x3E preload, voice-end handling on a click.

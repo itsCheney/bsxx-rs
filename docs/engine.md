@@ -29,13 +29,13 @@ The title, map, save and load, config, backlog, gallery (museum), status, dress 
 
 So a game needs no code of its own here: the work is to port each engine screen once, reading its setup from the game's files. (Read; layouts seen in 侵蝕's files.)
 
-## Lua (2022 and later)
+## Lua (2012, and 2022 and later)
 
-The newer engine runs Lua 5.2. At start-up it runs `boot.lua` from `embed.bsa`. Lua can read and write script variables, call labels, keep its own saved tables, unlock achievements, and draw custom screens: the `state <name>` command opens a screen whose logic is the Lua class `name`, and opcode 0x41 runs a line of Lua. Lua scripts ship with each game in `embed*` archives, so they are game data too. 侵蝕 ships only `boot.lua` and opens no Lua screen. (Read, Files)
+The engine of 2012 and the newer one run Lua 5.2. At start-up it runs `boot.lua` from `embed.bsa`. Lua can read and write script variables, call labels, keep its own saved tables, unlock achievements, and draw custom screens: the `state <name>` command opens a screen whose logic is the Lua class `name`, and opcode 0x41 runs a line of Lua. Lua scripts ship with each game in `embed*` archives, so they are game data too. 侵蝕 ships only `boot.lua` and opens no Lua screen. (Read, Files)
 
 ## What this means for the port
 
 - One shared engine, no per-game modules unless a later title proves otherwise.
 - An engine profile per generation (and per build where the programs differ), chosen from the program's hash, as with silky-rs. Commands a build lacks are reported, never run.
 - No game constants in code: screen positions, names and variables come from `bsxx.cfg` and the layout files.
-- A Lua 5.2 interpreter for the newer generation, with the engine functions listed in the address page of the build.
+- A Lua 5.2 interpreter for the generations that have one, with the engine functions listed in the address page of the build.
