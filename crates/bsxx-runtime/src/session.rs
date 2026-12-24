@@ -12,6 +12,7 @@ use crate::trace::{trace_args, trace_call};
 use crate::transition;
 use crate::windows::{DrawState, Windows};
 use bsxx_format::cgdat::CgDat;
+use bsxx_format::datadb::DataDb;
 use bsxx_format::scenedat::SceneDat;
 use bsxx_trace::{Arg, Call};
 use bsxx_vm::{opcodes, Choice, Error, Fetched, Vm};
@@ -420,6 +421,8 @@ pub struct Session {
     achievements: Vec<String>,
     /// The ids of the achievement database's entries in file order.
     achievement_order: Option<Vec<String>>,
+    /// The game's data tables (2012 engine); empty without them.
+    pub(crate) db: DataDb,
     auto_deadline: Option<u64>,
     /// How long the current message waits in auto mode, in ms.
     auto_wait: u64,
@@ -550,6 +553,7 @@ impl Session {
             achievements: Vec::new(),
             notices: None,
             achievement_order: None,
+            db: DataDb::default(),
             auto_deadline: None,
             auto_wait: 0,
             calls: Vec::new(),
@@ -594,6 +598,7 @@ impl Session {
             s.report(n);
         }
         s.load_achievement_ids();
+        s.load_data_db();
         s.notices = s
             .game_cfg
             .as_ref()
@@ -2924,6 +2929,9 @@ impl Session {
                         return Ok(());
                     }
                     if self.open_named(&cmd) {
+                        return Ok(());
+                    }
+                    if crate::expr::assign(&mut self.vm, &mut self.db, &cmd) {
                         return Ok(());
                     }
                     let handled = match self.host.as_mut() {

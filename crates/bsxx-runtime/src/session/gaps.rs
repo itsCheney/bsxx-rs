@@ -549,6 +549,29 @@ impl Session {
             .and_then(|root| Some(root.as_map()?.iter().map(|(k, _)| k.clone()).collect()));
     }
 
+    /// Reads the data tables named by `[main window] db name`, once at
+    /// start-up.
+    pub(super) fn load_data_db(&mut self) {
+        let Some(name) = self
+            .game_cfg()
+            .and_then(|c| c.get("main window", "db name"))
+            .map(|n| n.trim().to_string())
+        else {
+            return;
+        };
+        let Some(list) = self.assets.script(&name) else {
+            self.report(format!("data tables: no {name}"));
+            return;
+        };
+        let assets = &mut self.assets;
+        let db = bsxx_format::layout::parse(&list)
+            .and_then(|l| bsxx_format::datadb::DataDb::load(&l, |n| assets.script(n)));
+        match db {
+            Ok(db) => self.db = db,
+            Err(e) => self.report(format!("data tables: {e}")),
+        }
+    }
+
     /// The ids of the database entries in file order; `None` when the game
     /// has no achievement database.
     pub fn achievement_ids(&self) -> Option<&[String]> {
@@ -610,6 +633,7 @@ impl Session {
             ui.gauge_finish();
         }
         self.view = View::default();
+        self.db.reset_private();
         if let Some(side) = &mut self.sound {
             side.sound.reset();
         }

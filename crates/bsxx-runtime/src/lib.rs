@@ -18,6 +18,7 @@ pub mod clock;
 pub mod compose;
 pub mod dress;
 pub mod effects;
+pub mod expr;
 pub mod kernels;
 pub mod keyframes;
 pub mod layers;

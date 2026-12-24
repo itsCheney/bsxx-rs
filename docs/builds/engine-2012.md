@@ -17,11 +17,24 @@ The header has no float variables, so fields after 0x20 sit earlier than in 3.x;
 | Part | 2012 |
 | --- | --- |
 | Named commands (0x37) | The names of 2014 without `達成率`, `get scene`, `set scene`, and without the `open` screens `cg`, `scene` and `strip`. |
+| Data tables | `[main window] db name` lists tables that the script and Lua share; the 2014 program has no such key. See below. |
 | Lua | Lua 5.2.0 is built in, `boot` is run at start-up, 0x41 runs its string as Lua and `state <name>` opens a Lua screen. The programs of 2014 to 2020 have none of this. |
 | Windows | `mesg`, `game` and `info`. There is no `[follow window view]`: `window_show` sets only the window it names. |
 | `common.dat` | The settings block has 10 switch bytes in a row (12 in `kk.exe`, with other fields around them), so neither known layout fits. Not supported yet: the player keeps the file as `common.dat.bak` and starts its own. |
 
 (Read)
+
+## Data tables
+
+`db name` names a brace file with two groups, `common` and `private`. Each entry gives an id and the name of a CSV file: the first line has the table's name and the column names, every other line a row name and its numbers. Common tables belong to `common.dat`, private ones to a save slot; a reset sets the private tables back to the values of the files. (Read)
+
+A 0x37 string that is none of the named commands is an assignment, such as `#a = $#ID_BP[0,'key'] * 10 / 100`:
+
+- The target is a variable (`#name`, `@name`) or a table cell, the operator `=`, `+=`, `-=`, `|=` or `&=`.
+- A cell is `$#TABLE[column,row]` (private) or `$@TABLE[column,row]` (common). The table goes by its id or its name, a column or row by its number from 0 or its name, with or without single quotes. One index alone is the row of column 0.
+- Cells are doubles. They are rounded down when read, and all arithmetic is on 32-bit integers. A division by zero ends the statement without a store.
+
+(Read) All 626 assignments of the game's script are read.
 
 ## Addresses
 

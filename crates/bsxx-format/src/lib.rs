@@ -25,6 +25,7 @@ mod bytes;
 pub mod cfg;
 pub mod cgdat;
 pub mod chart;
+pub mod datadb;
 mod expr;
 pub mod game;
 pub mod ini;
