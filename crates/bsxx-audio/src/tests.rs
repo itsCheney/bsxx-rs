@@ -645,3 +645,31 @@ fn a_loud_mix_bends_instead_of_cutting() {
     let out = render_ms(&mut m, 10);
     assert!(out[0] > 0.95 && out[0] < 1.0);
 }
+
+#[test]
+fn a_voice_pan_silences_the_far_side() {
+    let mut s = sound();
+    let prefix = Sound::voice_prefix("01_001");
+    s.set_voice_pan(prefix, -1.0);
+    assert!(s.voice_play("01_001", None));
+    let peaks = |s: &mut Sound| {
+        let mut out = vec![0.0f32; 44100 / 10 * 2];
+        s.render(&mut out);
+        let peak = |side: usize| {
+            out[side..]
+                .iter()
+                .step_by(2)
+                .fold(0.0f32, |m, v| m.max(v.abs()))
+        };
+        (peak(0), peak(1))
+    };
+    let (l, r) = peaks(&mut s);
+    assert!(l > 0.0 && r == 0.0, "{l} {r}");
+    // A change reaches the voice that plays.
+    s.set_voice_pan(prefix, 1.0);
+    let (l, r) = peaks(&mut s);
+    assert!(l == 0.0 && r > 0.0, "{l} {r}");
+    s.clear_voice_pans();
+    let (l, r) = peaks(&mut s);
+    assert!(l > 0.0 && l == r, "{l} {r}");
+}

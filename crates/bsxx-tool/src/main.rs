@@ -872,7 +872,7 @@ fn save_command(a: &[&str]) -> Res {
         }
         out!(
             "core byte {}, bgm index {}, looping se {:?}, looping voices {}, pan {}",
-            s.unknown_6d04,
+            s.sync_messages,
             s.bgm_index,
             s.looping_se,
             s.looping_voices.len(),

@@ -305,6 +305,20 @@ impl Expr {
     }
 }
 
+/// The value of an expression, or None for text that is none.
+pub fn value(vm: &Vm, db: &DataDb, text: &str) -> Option<i32> {
+    let mut p = Parser {
+        s: text.as_bytes(),
+        at: 0,
+        vm,
+        neg: false,
+    };
+    let e = p.bin(0)?;
+    p.skip();
+    (p.at == p.s.len()).then_some(())?;
+    e.value(vm, db).map(|v| v as i32)
+}
+
 /// Runs an assignment: `=`, `+=`, `-=`, `|=` or `&=` to a variable or a
 /// table cell. `false` when the text is not one or names something that does
 /// not exist; nothing is changed then.

@@ -1062,14 +1062,16 @@ pub struct SlotSave {
     pub vm: VmState,
     /// Lua `StorePrivateData` text, `G2012` and `G2022`.
     pub lua: Option<LuaText>,
-    /// Item 6, unknown small counter.
-    pub unknown_6d04: u8,
+    /// Item 6: how many messages a `sync` group on the screen has, 0
+    /// without one.
+    pub sync_messages: u8,
     /// Current BGM string index, -1 for none.
     pub bgm_index: i32,
     pub looping_se: Vec<u32>,
     /// Looping voices: character prefix and string index.
     pub looping_voices: Vec<([u16; 2], u32)>,
-    /// Pan settings: character prefix and an unknown value.
+    /// Pan settings: character prefix and the bits of a float, -1 for left
+    /// and 1 for right.
     pub pan_map: Vec<([u16; 2], u32)>,
     /// Object manager, windows and flag table (items 11 to 13), when they
     /// decode to exactly the end of the file.
@@ -1167,7 +1169,7 @@ impl SlotSave {
         } else {
             None
         };
-        let unknown_6d04 = r.u8("core 0x6d04")?;
+        let sync_messages = r.u8("core 0x6d04")?;
         let bgm_index = r.i32("BGM index")?;
         let looping_se = r.u32_vec("looping SE")?;
         let looping_voices = r.pair_vec("looping voices")?;
@@ -1191,7 +1193,7 @@ impl SlotSave {
             tables,
             vm,
             lua,
-            unknown_6d04,
+            sync_messages,
             bgm_index,
             looping_se,
             looping_voices,
@@ -1281,7 +1283,7 @@ impl SlotSave {
         if let Some(l) = &self.lua {
             w.bytes_vec(&l.raw);
         }
-        w.u8(self.unknown_6d04);
+        w.u8(self.sync_messages);
         w.i32(self.bgm_index);
         w.u32_vec(&self.looping_se);
         w.pair_vec(&self.looping_voices);

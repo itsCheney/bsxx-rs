@@ -25,7 +25,7 @@ pub enum State {
 pub struct Slot {
     /// Stays with the slot while it moves in the list; tasks refer to it.
     pub id: u64,
-    /// 0 is a free slot.
+    /// 0 is an empty placeholder.
     pub kind: u32,
     pub name: String,
     pub state: State,
@@ -117,7 +117,7 @@ impl Layers {
         let i = if n >= 0 {
             n as i64
         } else {
-            // Read: free slots count in the numbering.
+            // Read: placeholders count in the numbering.
             len + n as i64
         };
         (0..len).contains(&i).then_some(i as usize)
@@ -139,22 +139,7 @@ impl Layers {
             .position(|s| !s.is_free() && s.name == name)
     }
 
-    /// A new visible slot: the first free one in list order, else at the
-    /// tail. Returns its position.
-    pub fn alloc(&mut self, kind: u32, name: &str) -> usize {
-        let id = self.fresh_id();
-        let pos = match self.slots.iter().position(Slot::is_free) {
-            Some(p) => p,
-            None => {
-                self.slots.push(Slot::free(id));
-                self.slots.len() - 1
-            }
-        };
-        self.fill(pos, id, kind, name);
-        pos
-    }
-
-    /// A new slot at the tail, never reusing a free one.
+    /// A new visible slot at the tail. Returns its position.
     pub fn push(&mut self, kind: u32, name: &str) -> usize {
         let id = self.fresh_id();
         self.slots.push(Slot::free(id));
@@ -177,8 +162,14 @@ impl Layers {
         self.slots[pos] = s;
     }
 
-    /// Frees a slot; it keeps its place in the list and its number.
-    pub fn free(&mut self, pos: usize) {
+    /// Takes a slot out of the list; the slots after it move down by one.
+    pub fn remove(&mut self, pos: usize) {
+        self.slots.remove(pos);
+    }
+
+    /// Makes a slot an empty placeholder that keeps its place in the list
+    /// and its number.
+    pub fn blank(&mut self, pos: usize) {
         let id = self.fresh_id();
         self.slots[pos] = Slot::free(id);
     }

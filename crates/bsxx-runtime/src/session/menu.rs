@@ -10,14 +10,14 @@ use crate::screens::config::{FX_ALL, FX_CUTIN};
 
 /// How long the lamp of a used button stays lit.
 const LAMP_MS: u64 = 1000;
-/// Name of the option flag of the hold button.
-const HOLD_FLAG: &str = "hold menu";
 
 /// Pointer state of the game menu.
 #[derive(Default)]
 pub(super) struct MenuState {
     /// The button under the pointer.
     hover: Option<usize>,
+    /// The last place of the pointer.
+    pointer: (i32, i32),
     /// The button the left press began on.
     press: Option<usize>,
     /// Buttons that show the fired frame until the time.
@@ -27,6 +27,12 @@ pub(super) struct MenuState {
     /// The variables of the information window (day count, time of day),
     /// looked up once.
     info_vars: std::cell::OnceCell<(Option<map::Var>, Option<map::Var>)>,
+    /// The variables of the message window's counters.
+    counter_vars: std::cell::OnceCell<Vec<Option<map::Var>>>,
+    /// Windows that went away because the pointer left their area.
+    away: [bool; 4],
+    /// When each window last came back.
+    back_ms: [u64; 4],
 }
 
 /// What a button does.
@@ -92,7 +98,7 @@ impl Session {
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, b)| b.window().is_some_and(|w| self.windows[w]) && b.hit(x, y))
+            .find(|(_, b)| b.window().is_some_and(|w| self.window_seen(w)) && b.hit(x, y))
             .map(|(i, _)| i)
     }
 
@@ -159,9 +165,58 @@ impl Session {
         }
     }
 
-    fn hold_on(&self) -> bool {
-        // Read: the window's hold byte is set to 1 when the window is made.
-        self.options.flags.get(HOLD_FLAG).copied().unwrap_or(true)
+    /// Whether the window is on and not away.
+    pub(super) fn window_seen(&self, w: usize) -> bool {
+        self.windows[w] && !self.menu.away[w]
+    }
+
+    /// One frame of the windows that hide by themselves (Read): with its
+    /// hold switch off a window goes once the pointer is outside `show
+    /// area` and `auto hide` ms have passed since it came back. The pointer
+    /// in the area brings it back at once, whatever the switch says.
+    pub(super) fn auto_hide_step(&mut self) {
+        let Some(ui) = &self.ui else { return };
+        let (x, y) = self.menu.pointer;
+        for w in 1..4 {
+            if !self.windows[w] {
+                continue;
+            }
+            let c = ui.cfg.auto_hide(w);
+            if c.contains(x, y) {
+                if std::mem::take(&mut self.menu.away[w]) {
+                    self.menu.back_ms[w] = self.now_ms;
+                }
+            } else if !self.options.hold[w]
+                && self.now_ms.saturating_sub(self.menu.back_ms[w]) >= c.after_ms as u64
+            {
+                self.menu.away[w] = true;
+            }
+        }
+    }
+
+    /// The windows as the hold switches of a loaded `common.dat` leave
+    /// them: one without hold starts away (Read).
+    pub(crate) fn holds_loaded(&mut self) {
+        self.menu.away = self.options.hold.map(|on| !on);
+    }
+
+    /// The values of the message window's counters, None for one whose
+    /// effect switch is off.
+    pub(super) fn counter_values(&self) -> Vec<Option<i32>> {
+        let Some(ui) = &self.ui else {
+            return Vec::new();
+        };
+        let list = &ui.cfg.message.counters;
+        let vars = self
+            .menu
+            .counter_vars
+            .get_or_init(|| list.iter().map(|c| self.find_var(&c.variable)).collect());
+        let fx = self.options.effects;
+        let on = |bit: u32| fx & FX_ALL != 0 && fx & bit != 0;
+        list.iter()
+            .zip(vars)
+            .map(|(c, v)| v.filter(|_| on(c.effect)).and_then(|v| self.var_get(v)))
+            .collect()
     }
 
     /// The frames of the system buttons (0 normal, 1 hover, 2 fired or on,
@@ -221,12 +276,11 @@ impl Session {
         )
     }
 
-    /// The frames of the auto, cut-in and hold lamps of the game menu.
-    pub(crate) fn menu_lamps(&self) -> [u8; 3] {
+    /// The frames of the auto and cut-in lamps.
+    pub(crate) fn menu_lamps(&self) -> [u8; 2] {
         [
             u8::from(self.auto),
             u8::from(self.options.effects & (FX_ALL | FX_CUTIN) == (FX_ALL | FX_CUTIN)),
-            u8::from(self.hold_on()),
         ]
     }
 
@@ -240,6 +294,10 @@ impl Session {
     /// a button took the event (a press on a button must not reach the
     /// map or the script).
     pub(super) fn menu_input(&mut self, ev: Input) -> bool {
+        if let Input::Move(x, y) | Input::Down(x, y) = ev {
+            self.menu.pointer = (x, y);
+            self.auto_hide_step();
+        }
         match ev {
             Input::Move(x, y) => {
                 let at = self.button_at(x, y);
@@ -271,7 +329,8 @@ impl Session {
     /// A button was pressed and released: do its action, and light its lamp.
     fn fire(&mut self, i: usize) {
         let a = self.button_action(i);
-        if self.run_action(a) {
+        let window = self.ui.as_ref().and_then(|ui| ui.buttons()[i].window());
+        if self.run_action(a, window) {
             self.menu
                 .lit
                 .retain(|&(b, until)| b != i && until > self.now_ms);
@@ -281,9 +340,9 @@ impl Session {
         }
     }
 
-    /// Does an action, with the sound of a taken or refused click. Returns
-    /// whether it was taken.
-    fn run_action(&mut self, a: Action) -> bool {
+    /// Does an action of a button in `window` (None: the game menu), with
+    /// the sound of a taken or refused click. Returns whether it was taken.
+    fn run_action(&mut self, a: Action, window: Option<usize>) -> bool {
         if !self.button_usable(a) {
             self.play_sys("cancel");
             return false;
@@ -331,8 +390,9 @@ impl Session {
                 true
             }
             Action::Hold => {
-                let on = !self.hold_on();
-                self.options.flags.insert(HOLD_FLAG.to_string(), on);
+                // The switch of the window the button sits in.
+                let hold = &mut self.options.hold[window.unwrap_or(1)];
+                *hold = !*hold;
                 true
             }
             Action::View(n) => {
@@ -363,7 +423,7 @@ impl Session {
     /// Does what a click on that button of the game menu does, for a host
     /// with buttons of its own. Returns whether it was taken.
     pub fn command(&mut self, key: &str) -> bool {
-        self.has_command(key) && self.run_action(action(key))
+        self.has_command(key) && self.run_action(action(key), None)
     }
 
     /// Whether skip runs.

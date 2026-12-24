@@ -26,6 +26,8 @@ pub const FX_UNDER_HAIR: u32 = 0x20;
 pub const FX_AHE: u32 = 0x40;
 pub const FX_STEAM: u32 = 0x80;
 pub const FX_JERK: u32 = 0x100;
+/// The first of three bits for `ex counter1` to `ex counter3`.
+pub const FX_EX_COUNTER: u32 = 0x400;
 /// The master switch of the effects.
 pub const FX_ALL: u32 = 0x8000_0000;
 

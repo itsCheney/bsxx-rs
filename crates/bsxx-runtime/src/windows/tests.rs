@@ -74,7 +74,9 @@ fn state(now: u64, waiting: bool, auto: bool, shown: [bool; 4]) -> DrawState<'st
         auto,
         shown,
         buttons: &[],
-        lamps: [auto as u8, 0, 0],
+        lamps: [auto as u8, 0],
+        hold: [false; 4],
+        counters: &[],
         day: None,
         time: None,
         window_color: [255; 4],
@@ -555,4 +557,51 @@ fn the_window_colour_tints_the_base_and_scales_its_alpha() {
     let mut c2 = Canvas::new(64, 48);
     w.draw(&mut c2, &st);
     assert_eq!(px(&c2, 2, 20), [0; 4]);
+}
+
+#[test]
+fn counters_show_the_frame_of_their_value() {
+    let mut a = MemAssets::new();
+    let cfg = "[message window]\nbase window = base\nbase pos = 0, 0\n\
+        x point counter = cnt, 2, 3, 1\nx point variable = #x\n\
+        ex counter = #y\nex counter1 = cnt, 2, 20, 1\n";
+    a.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+    a.add("base", Picture::solid(40, 20, RED));
+    a.add("cnt", strip(4, 4, &[GREEN, BLUE]));
+    let (w, _) = Windows::load(&mut a, (64, 48), Vec::new()).unwrap();
+    let c = &w.cfg.message.counters;
+    assert_eq!((c[0].effect, c[1].effect), (0x10, 0x400));
+    let shown = [true, false, false, false];
+    let mut st = state(0, false, false, shown);
+    let values = [Some(1), Some(0)];
+    st.counters = &values;
+    let c = draw(&w, &st);
+    assert!(is(px(&c, 4, 2), BLUE));
+    assert!(is(px(&c, 21, 2), GREEN));
+    // Past the strip and switched off: nothing.
+    let values = [Some(2), None];
+    st.counters = &values;
+    let c = draw(&w, &st);
+    assert!(is(px(&c, 4, 2), RED));
+    assert!(is(px(&c, 21, 2), RED));
+}
+
+#[test]
+fn group_messages_take_the_slots_in_order() {
+    let mut w = windows();
+    w.cfg.message.multi.slots = 2;
+    w.set_group_message(0, Some("n"), "ab", 0, 1.0, false);
+    w.set_group_message(1, None, "c", 0, 1.0, false);
+    assert_eq!(w.group.len(), 2);
+    assert!(w.message.is_none() && w.revealing());
+    w.flush(5);
+    assert_eq!(w.revealed_at(), Some(5));
+    // A slot the window does not have is a plain message.
+    w.set_group_message(2, None, "d", 0, 1.0, false);
+    assert!(w.group.is_empty() && w.message.is_some());
+    // The first one starts over.
+    w.set_group_message(0, None, "e", 0, 1.0, false);
+    assert_eq!(w.group.len(), 1);
+    w.clear_message();
+    assert!(!w.revealing());
 }

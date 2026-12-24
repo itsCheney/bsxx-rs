@@ -147,6 +147,9 @@ pub struct Options {
     pub actor_voice_on: [bool; 6],
     pub actor_voice: [f32; 6],
     pub actor_bgv: [f32; 6],
+    /// The hold switch of each window (message, game, information, extra):
+    /// off lets the window hide by itself. Read: on when a window is made.
+    pub hold: [bool; 4],
     /// Named on/off options (a screen picks its own names).
     pub flags: BTreeMap<String, bool>,
     /// Folder of the save files (`common.dat`, `no000`...). Saving and
@@ -199,6 +202,7 @@ impl Options {
             actor_voice_on: [true; 6],
             actor_voice: [1.0; 6],
             actor_bgv: [1.0; 6],
+            hold: [true; 4],
             flags: BTreeMap::new(),
             save_dir: None,
             save_time: None,
@@ -425,6 +429,12 @@ pub struct Session {
     seen_lists: Option<Rc<SeenLists>>,
     /// Skip and auto as `store flags` left them.
     flags_stored: (bool, bool),
+    /// The `sync` group: how many messages it has and how many are still
+    /// to come after the next one. 0 and 0 without one.
+    pub(crate) sync: (u8, i32),
+    /// The voice pan of `pan`: the characters' two digits, and -1 for left
+    /// or 1 for right.
+    pub(crate) pans: Vec<([u16; 2], f32)>,
     /// The achievements unlocked by `実績解除`, in order.
     achievements: Vec<String>,
     /// The ids of the achievement database's entries in file order.
@@ -561,6 +571,8 @@ impl Session {
             bg_list: None,
             seen_lists: None,
             flags_stored: (false, false),
+            sync: (0, 0),
+            pans: Vec::new(),
             achievements: Vec::new(),
             notices: None,
             achievement_order: None,
@@ -937,14 +949,17 @@ impl Session {
             let revealing = self.ui_revealing();
             let frames = self.menu_frames();
             let (day, time) = self.info_values();
+            let counters = self.counter_values();
             let st = DrawState {
                 now_ms: self.now_ms,
                 waiting_click: self.wait == Wait::Message && !revealing,
                 selecting: self.wait == Wait::Select,
                 auto: self.auto,
-                shown: self.windows,
+                shown: std::array::from_fn(|w| self.window_seen(w)),
                 buttons: &frames,
                 lamps: self.menu_lamps(),
+                hold: self.options.hold,
+                counters: &counters,
                 day,
                 time,
                 window_color: self.options.window_color,
@@ -1401,9 +1416,24 @@ impl Session {
         if !self.windows[0] {
             return;
         }
-        let Some(&at) = self.vm.message_ring.back() else {
+        // Read: the messages of a `sync` group all come back.
+        let ring = &self.vm.message_ring;
+        let count = usize::from(self.sync.0).min(ring.len());
+        let group: Vec<usize> = ring.iter().skip(ring.len() - count).copied().collect();
+        let Some(&last) = ring.back() else {
             return;
         };
+        for (slot, &at) in group.iter().enumerate() {
+            self.message_again(at, Some(slot));
+        }
+        if group.is_empty() {
+            self.message_again(last, None);
+        }
+    }
+
+    /// Shows the message whose opcode stands at `at` again, all of it at
+    /// once, and waits when the script stands right behind it.
+    fn message_again(&mut self, at: usize, slot: Option<usize>) {
         let sc = self.vm.script();
         let Some(ins) = sc
             .instructions()
@@ -1431,7 +1461,11 @@ impl Session {
         self.message = Some((name.clone(), text.clone()));
         if let Some(ui) = &mut self.ui {
             // Speed factor 0 shows all of the text at once.
-            let notes = ui.set_message(name.as_deref(), &text, self.now_ms, 0.0, true);
+            let (name, now) = (name.as_deref(), self.now_ms);
+            let notes = match slot {
+                Some(n) => ui.set_group_message(n, name, &text, now, 0.0, true),
+                None => ui.set_message(name, &text, now, 0.0, true),
+            };
             for n in notes {
                 self.report(n);
             }
@@ -1740,6 +1774,7 @@ impl Session {
     pub(crate) fn commit(&mut self, id: i32, time: i32, rule: Option<Canvas>) {
         // Read: the commit sets the action level back to 0.
         self.action_level = 0;
+        self.sync = (0, 0);
         // Read: with skip on, or the wipe switch off, the transition step
         // finishes at once.
         let id = if self.skip || !self.wipe_on() { 0 } else { id };
@@ -1946,7 +1981,8 @@ impl Session {
     fn free_slot(&mut self, pos: usize) {
         let id = self.layers.slots[pos].id;
         self.tasks.drop_slot(id);
-        self.layers.free(pos);
+        self.layers.remove(pos);
+        self.saves.layer_removed(pos);
     }
 
     /// Makes sure there is a slot at list position `idx` and resets it to
@@ -2020,7 +2056,7 @@ impl Session {
                 self.tasks.clear();
                 self.layers.clear();
                 self.colour.background = crate::tint::of_background(self.game_cfg(), name);
-                let p = self.layers.alloc(kind, name);
+                let p = self.layers.push(kind, name);
                 self.set_picture(p, name);
             }
             2 | 0xB | 0xF | 0x10 | 0x11 | 0x12 => {
@@ -2041,7 +2077,7 @@ impl Session {
                     self.set_picture(p, name);
                     self.layers.move_to_tail(p)
                 } else {
-                    let p = self.layers.alloc(kind, name);
+                    let p = self.layers.push(kind, name);
                     if name != "reserved" {
                         self.set_picture(p, name);
                     }
@@ -2068,7 +2104,7 @@ impl Session {
                         self.layers.slots[p].name = name.to_string();
                         p
                     }
-                    None => self.layers.alloc(3, name),
+                    None => self.layers.push(3, name),
                 };
                 self.set_picture(p, name);
             }
@@ -2077,7 +2113,7 @@ impl Session {
                 // A button is found by name first; loading it again moves it.
                 let p = match self.layers.find_name(name) {
                     Some(p) => p,
-                    None => self.layers.alloc(kind, name),
+                    None => self.layers.push(kind, name),
                 };
                 self.set_picture(p, name);
                 let s = &mut self.layers.slots[p];
@@ -2085,7 +2121,7 @@ impl Session {
             }
             _ => {
                 self.report(format!("picture kind {kind:#x}: handled like kind 2"));
-                let p = self.layers.alloc(kind, name);
+                let p = self.layers.push(kind, name);
                 self.set_picture(p, name);
             }
         }
@@ -2373,6 +2409,7 @@ impl Session {
         }
         self.tasks.finish_all(&mut self.layers);
         if self.wait == Wait::Message {
+            self.sync = (0, 0);
             // Read: the end of a message stops its voices.
             if let Some(side) = &mut self.sound {
                 side.sound.stop_voices();
@@ -2575,6 +2612,7 @@ impl Session {
             return Ok(false);
         }
         self.now_ms += self.config.frame_ms.max(1) as u64;
+        self.auto_hide_step();
         self.sound_sync();
         self.skip_poll();
         self.movie_step();
@@ -2824,17 +2862,32 @@ impl Session {
                     self.set_window(0, true);
                 }
                 self.note_message(m.message as usize);
+                // Read: `sync` shows the next messages together. All but
+                // the last let the script go on; the auto wait is the
+                // longest of the group.
+                let (count, left) = self.sync;
+                let slot = (count > 0).then(|| (count as i32 - left - 1).max(0) as usize);
+                let last = left <= 0;
+                self.sync = if last && self.skip {
+                    (0, 0)
+                } else {
+                    (count, left - 1)
+                };
                 let voice_ms = self.start_voices(&voices);
-                self.auto_wait = self.auto_wait_ms(&text, voice_ms);
+                let wait = self.auto_wait_ms(&text, voice_ms);
+                self.auto_wait = match slot {
+                    Some(1..) => self.auto_wait.max(wait),
+                    _ => wait,
+                };
                 self.message = Some((name.clone(), text.clone()));
+                let (now, speed, skip) = (self.now_ms, self.options.text_speed, self.skip);
                 let notes = match &mut self.ui {
-                    Some(ui) => ui.set_message(
-                        name.as_deref(),
-                        &text,
-                        self.now_ms,
-                        self.options.text_speed,
-                        self.skip,
-                    ),
+                    Some(ui) => match slot {
+                        Some(n) => {
+                            ui.set_group_message(n, name.as_deref(), &text, now, speed, skip)
+                        }
+                        None => ui.set_message(name.as_deref(), &text, now, speed, skip),
+                    },
                     None => Vec::new(),
                 };
                 for n in notes {
@@ -2842,7 +2895,7 @@ impl Session {
                 }
                 self.show_face(face.as_deref());
                 self.events.push(Event::Message { name, text });
-                if !self.skip {
+                if !self.skip && last {
                     self.wait = Wait::Message;
                     if !self.ui_revealing() {
                         self.set_auto_deadline();

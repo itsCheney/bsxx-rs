@@ -291,3 +291,95 @@ fn a_background_colours_the_characters() {
         assert_eq!(run(&a).0, [200, 100, 50, 255]);
     }
 }
+
+#[test]
+fn sync_shows_messages_together() {
+    let mut a = Asm::new();
+    a.engine(0x37, &[S("sync 2")]);
+    a.message("one");
+    a.message("two");
+    a.message("three");
+    let mut s = session(&a, assets());
+    s.run_until_blocked(1000).unwrap();
+    // The first does not wait; the group waits at its last.
+    let texts = |s: &mut Session| -> Vec<String> {
+        s.take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Message { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(texts(&mut s), ["one", "two"]);
+    assert_eq!(s.wait, Wait::Message);
+    s.click();
+    s.run_until_blocked(1000).unwrap();
+    assert_eq!(texts(&mut s), ["three"]);
+    assert_eq!(s.wait, Wait::Message);
+}
+
+#[test]
+fn layer_count_and_clear_commands() {
+    let mut a = Asm::new();
+    a.variables.push("r".into());
+    a.engine(0x1E, &[S("bg"), I(1)]);
+    a.engine(0x24, &[I(0), I(0), I(0)]);
+    a.engine(0x24, &[I(1), I(0), I(0)]);
+    a.engine(0x37, &[S("get object count #r")]);
+    a.engine(0x37, &[S("clear object 2 - 1")]);
+    a.engine(0x37, &[S("clear object 0")]);
+    a.engine(0x37, &[S("forced LayerAction")]);
+    a.message("m");
+    let mut s = session(&a, assets());
+    s.vm.variables = vec![-1; 4];
+    s.run_until_blocked(1000).unwrap();
+    assert_eq!(s.vm.variables[0], 3);
+    assert_eq!(s.layers.len(), 1);
+    assert_eq!(s.action_level, 1);
+}
+
+#[test]
+fn pcall_gives_a_label_its_values() {
+    let mut a = Asm::new();
+    a.variables.push("r".into());
+    a.engine(0x37, &[S("pcall sub 2 + 3")]);
+    a.message("back");
+    a.quit();
+    a.label("sub");
+    a.message("called");
+    a.code.push(0x0A);
+    let mut m = assets();
+    let cfg = "[pcall parameter]\nsub = #r\n";
+    m.files.insert("bsxx.cfg".into(), cfg.as_bytes().to_vec());
+    let mut s = session(&a, m);
+    s.vm.variables = vec![-1; 4];
+    s.run_until_blocked(1000).unwrap();
+    assert_eq!(s.vm.variables[0], 5);
+    assert_eq!(s.message.as_ref().unwrap().1, "called");
+    s.click();
+    s.run_until_blocked(1000).unwrap();
+    assert_eq!(s.message.as_ref().unwrap().1, "back");
+}
+
+#[test]
+fn pan_keeps_one_side_per_character() {
+    let mut a = Asm::new();
+    a.engine(0x37, &[S("pan L02")]);
+    a.engine(0x37, &[S("pan R01")]);
+    a.engine(0x37, &[S("pan R02")]);
+    a.engine(0x37, &[S("pan X02")]);
+    a.message("m");
+    a.engine(0x37, &[S("pan off")]);
+    a.message("n");
+    let mut s = session(&a, assets());
+    s.run_until_blocked(1000).unwrap();
+    let key = |t: &str| {
+        let u: Vec<u16> = t.encode_utf16().collect();
+        [u[0], u[1]]
+    };
+    assert_eq!(s.pans, [(key("01"), 1.0), (key("02"), 1.0)]);
+    s.click();
+    s.run_until_blocked(1000).unwrap();
+    assert!(s.pans.is_empty());
+}

@@ -173,14 +173,16 @@ impl Session {
             // Read: the text after the name is read like `wcstol` and a
             // negative number is 0.
             let rest = cmd["ActionType".len()..].trim_start_matches([' ', '\t', ',']);
-            let end = rest
-                .char_indices()
-                .find(|&(i, c)| !(c.is_ascii_digit() || (i == 0 && (c == '-' || c == '+'))))
-                .map_or(rest.len(), |(i, _)| i);
-            self.action_level = rest[..end]
-                .parse::<i64>()
-                .unwrap_or(0)
-                .clamp(0, u32::MAX as i64) as u32;
+            self.action_level = parse_leading_int(rest).clamp(0, u32::MAX as i64) as u32;
+            return true;
+        }
+        if let Some(rest) = lower.strip_prefix("sync ") {
+            // Read: fewer than two messages count as two.
+            let n = parse_leading_int(rest).clamp(2, i32::MAX as i64) as i32;
+            self.sync = (n as u8, n - 1);
+            return true;
+        }
+        if self.engine_command(cmd, &lower) {
             return true;
         }
         if lower == "random bg" {
@@ -225,6 +227,163 @@ impl Session {
             return true;
         }
         false
+    }
+
+    /// Commands of the engine's table that none of the games checked calls
+    /// (Read).
+    fn engine_command(&mut self, cmd: &str, lower: &str) -> bool {
+        let (name, rest) = cmd.split_at(cmd.find([' ', '\t']).unwrap_or(cmd.len()));
+        let rest = rest.trim_start_matches([' ', '\t']);
+        match name.to_ascii_lowercase().as_str() {
+            "pan" => self.pan_command(rest),
+            "movie" if !rest.is_empty() => self.play_movie(rest),
+            "pcall" if !rest.is_empty() => self.pcall_command(rest),
+            "pts" => self.pts_command(rest),
+            _ if lower == "forced layeraction" => self.action_level = 1,
+            _ if lower == "finish custom anime" => {
+                let ids: Vec<u64> = self.layers.slots.iter().map(|s| s.id).collect();
+                for id in ids {
+                    if self.tasks.has_script(id) {
+                        self.tasks.finish_slot(&mut self.layers, id);
+                    }
+                }
+            }
+            _ if lower.starts_with("get object count") => {
+                let var = &cmd["get object count".len()..];
+                let count = self.layers.len() as i32;
+                if !self.set_var_named(var, count) {
+                    self.report(format!("get object count: no variable {:?}", var.trim()));
+                }
+            }
+            _ if lower.starts_with("clear object") => {
+                // The layers from the given number on go; layer 0 never does.
+                let text = &cmd["clear object".len()..];
+                match crate::expr::value(&self.vm, &self.db, text) {
+                    Some(n) if n >= 1 => {
+                        while self.layers.len() > n as usize {
+                            self.free_slot(self.layers.len() - 1);
+                        }
+                    }
+                    Some(_) => {}
+                    None => self.report(format!("clear object: {:?}", text.trim())),
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// `pan L01` and `pan R01` put the voices of character 01 on the left or
+    /// right, `pan off` puts all back.
+    fn pan_command(&mut self, rest: &str) {
+        if rest.eq_ignore_ascii_case("off") {
+            self.pans.clear();
+            if let Some(side) = &mut self.sound {
+                side.sound.clear_voice_pans();
+            }
+            return;
+        }
+        let c: Vec<char> = rest.chars().take(3).collect();
+        let [side @ ('L' | 'R'), a, b] = c[..] else {
+            self.report(format!("pan: {rest:?} is out of range"));
+            return;
+        };
+        if !a.is_ascii_digit() || !b.is_ascii_digit() {
+            self.report(format!("pan: {rest:?} is out of range"));
+            return;
+        }
+        let key = [a as u16, b as u16];
+        self.pans.retain(|(k, _)| *k != key);
+        self.pans.push((key, if side == 'L' { -1.0 } else { 1.0 }));
+        self.pans.sort_by_key(|(k, _)| *k);
+        self.push_pans();
+    }
+
+    /// Gives the pan settings to the sound side, unless `[system] disable
+    /// pan` is set.
+    pub(crate) fn push_pans(&mut self) {
+        let off = self
+            .game_cfg()
+            .and_then(|c| c.get("system", "disable pan"))
+            .is_some_and(|v| parse_leading_int(v) != 0);
+        let Some(side) = &mut self.sound else { return };
+        side.sound.clear_voice_pans();
+        if !off {
+            for (k, pan) in &self.pans {
+                let key = i32::from(k[0]) | i32::from(k[1]) << 16;
+                side.sound.set_voice_pan(key, *pan);
+            }
+        }
+    }
+
+    /// The variables `[pcall parameter]` lists for a label.
+    fn pcall_vars(&self, label: &str) -> Vec<String> {
+        self.game_cfg()
+            .and_then(|c| c.get("pcall parameter", label))
+            .map(|v| v.split(',').map(|n| n.trim().to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    fn call_label(&mut self, label: &str) -> bool {
+        let done = self.vm.call_named(label);
+        match &done {
+            Ok(true) => {}
+            Ok(false) => self.report(format!("no label {label:?} to call")),
+            Err(e) => self.report(format!("call of {label:?}: {e}")),
+        }
+        matches!(done, Ok(true))
+    }
+
+    /// `pcall LABEL a, b`: calls a label of the script with the values of
+    /// the expressions in the variables the settings list for it. One
+    /// without an expression becomes the smallest number.
+    fn pcall_command(&mut self, rest: &str) {
+        let (label, args) = rest.split_at(rest.find([' ', '\t']).unwrap_or(rest.len()));
+        let args = args.trim();
+        let mut args = args.split(',').filter(|_| !args.is_empty());
+        if !self.call_label(label) {
+            return;
+        }
+        for var in self.pcall_vars(label) {
+            let value = args
+                .next()
+                .and_then(|t| crate::expr::value(&self.vm, &self.db, t))
+                .unwrap_or(i32::MIN);
+            if !self.set_var_named(&var, value) {
+                self.report(format!("pcall: no variable {var:?}"));
+            }
+        }
+    }
+
+    /// `pts` and eight pairs of characters: calls `favo_report` with one
+    /// number for each pair, a sign and a digit from 0 to 5 (`/` in place
+    /// of the sign: the smallest number).
+    fn pts_command(&mut self, rest: &str) {
+        const LABEL: &str = "favo_report";
+        let c: Vec<char> = rest.chars().collect();
+        if c.len() != 16 {
+            self.report(format!("pts: {rest:?} does not have eight pairs"));
+            return;
+        }
+        if !self.call_label(LABEL) {
+            return;
+        }
+        let vars = self.pcall_vars(LABEL);
+        if vars.len() != 8 {
+            self.report("pts: [pcall parameter] does not list eight variables".to_string());
+            return;
+        }
+        for (var, p) in vars.iter().zip(c.chunks(2)) {
+            let n = p[1].to_digit(10).filter(|&n| n < 6).unwrap_or(0) as i32;
+            let value = match p[0] {
+                '/' => i32::MIN,
+                '-' => -n,
+                _ => n,
+            };
+            if !self.set_var_named(var, value) {
+                self.report(format!("pts: no variable {var:?}"));
+            }
+        }
     }
 
     /// `system "auto save"`: the screen as it will be shown goes into slot 0.

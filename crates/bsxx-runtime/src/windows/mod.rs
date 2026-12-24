@@ -105,8 +105,13 @@ pub struct DrawState<'a> {
     /// The frame of each system button, in the order of
     /// [`Windows::buttons`]; a missing entry is frame 0.
     pub buttons: &'a [u8],
-    /// The frames of the auto, cut-in and hold lamps of the game menu.
-    pub lamps: [u8; 3],
+    /// The frames of the auto and cut-in lamps.
+    pub lamps: [u8; 2],
+    /// The hold switch of each window, for its lamp.
+    pub hold: [bool; 4],
+    /// The values of the message window's counters, in the order of its
+    /// settings; None when a counter is off or its variable is missing.
+    pub counters: &'a [Option<i32>],
     /// The day count and the time of day the information window shows.
     pub day: Option<i32>,
     pub time: Option<i32>,
@@ -158,6 +163,14 @@ struct Message {
     done_ms: Option<u64>,
 }
 
+/// What the message window shows.
+#[derive(Clone, Copy)]
+enum Content<'a> {
+    One(Option<&'a Message>),
+    /// The messages of a `sync` group, one per slot.
+    Multi(&'a [Message]),
+}
+
 struct Select {
     items: Vec<Layout>,
     design: usize,
@@ -186,6 +199,8 @@ pub struct Windows {
     style: Style,
     text_ready: bool,
     message: Option<Message>,
+    /// The messages of a `sync` group, one per slot; empty otherwise.
+    group: Vec<Message>,
     select: Option<Select>,
     buttons: Vec<SysButton>,
     /// The `_hit` masks of the select window's item pictures, by item name.
@@ -295,6 +310,7 @@ impl Windows {
             style,
             text_ready,
             message: None,
+            group: Vec::new(),
             select: None,
             buttons: Vec::new(),
             select_masks: HashMap::new(),
@@ -309,6 +325,8 @@ impl Windows {
             let c = &w.cfg;
             names.push(c.message.base_window.clone());
             optional.extend(c.message.unagashi_icon.clone());
+            optional.extend(c.message.cut_in.iter().map(|i| i.name.clone()));
+            optional.extend(c.message.counters.iter().map(|k| k.strip.name.clone()));
             names.push(c.game.base.clone());
             for i in [&c.game.autoex, &c.game.cut_in, &c.game.hold, &c.info.hold]
                 .into_iter()
@@ -520,7 +538,36 @@ impl Windows {
             m.done_ms = Some(now_ms);
         }
         self.message = Some(m);
+        self.group.clear();
         notes
+    }
+
+    /// As [`Windows::set_message`] for message `slot` of a `sync` group.
+    /// The first one clears the window; a slot the settings do not have
+    /// shows as a single message (Read).
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_group_message(
+        &mut self,
+        slot: usize,
+        name: Option<&str>,
+        text_str: &str,
+        now_ms: u64,
+        speed_factor: f32,
+        skip: bool,
+    ) -> Vec<String> {
+        let before = std::mem::take(&mut self.group);
+        let notes = self.set_message(name, text_str, now_ms, speed_factor, skip);
+        if slot < self.cfg.message.multi.slots {
+            self.group = before;
+            self.group.truncate(slot);
+            self.group.extend(self.message.take());
+        }
+        notes
+    }
+
+    /// The messages the window holds.
+    fn messages(&self) -> impl Iterator<Item = &Message> {
+        self.message.iter().chain(&self.group)
     }
 
     /// Sets the face of the current message (a message without a face
@@ -534,13 +581,12 @@ impl Windows {
     /// The message window was switched off: its content goes.
     pub fn clear_message(&mut self) {
         self.message = None;
+        self.group.clear();
     }
 
     /// Whether glyphs are still to be revealed.
     pub fn revealing(&self) -> bool {
-        self.message
-            .as_ref()
-            .is_some_and(|m| m.revealed < m.text.glyphs.len())
+        self.messages().any(|m| m.revealed < m.text.glyphs.len())
     }
 
     fn interval(&self, factor: f32) -> u64 {
@@ -551,37 +597,38 @@ impl Windows {
             .round_ties_even() as u64
     }
 
-    /// One frame of the reveal: at most one glyph, once the time since the
-    /// last one is at least `round(speed * factor)` ms.
+    /// One frame of the reveal: at most one glyph of each message, once the
+    /// time since the last one is at least `round(speed * factor)` ms.
     pub fn step(&mut self, now_ms: u64, factor: f32, skip: bool) {
         let interval = self.interval(factor);
-        let Some(m) = &mut self.message else {
-            return;
-        };
-        let total = m.text.glyphs.len();
-        if m.revealed >= total {
-            return;
-        }
-        if skip || factor <= 0.0 {
-            m.revealed = total;
-        } else if now_ms.saturating_sub(m.last_tick) >= interval {
-            m.revealed += 1;
-            m.last_tick = now_ms;
-        }
-        if m.revealed >= total {
-            m.done_ms = Some(now_ms);
+        for m in self.message.iter_mut().chain(&mut self.group) {
+            let total = m.text.glyphs.len();
+            if m.revealed >= total {
+                continue;
+            }
+            if skip || factor <= 0.0 {
+                m.revealed = total;
+            } else if now_ms.saturating_sub(m.last_tick) >= interval {
+                m.revealed += 1;
+                m.last_tick = now_ms;
+            }
+            if m.revealed >= total {
+                m.done_ms = Some(now_ms);
+            }
         }
     }
 
     /// The time the next glyph may appear, while revealing.
     pub fn next_reveal_ms(&self, factor: f32) -> Option<u64> {
-        let m = self.message.as_ref()?;
-        (m.revealed < m.text.glyphs.len()).then(|| m.last_tick + self.interval(factor))
+        self.messages()
+            .filter(|m| m.revealed < m.text.glyphs.len())
+            .map(|m| m.last_tick + self.interval(factor))
+            .min()
     }
 
     /// Shows all the text now (a click during the reveal).
     pub fn flush(&mut self, now_ms: u64) {
-        if let Some(m) = &mut self.message {
+        for m in self.message.iter_mut().chain(&mut self.group) {
             m.revealed = m.text.glyphs.len();
             m.done_ms.get_or_insert(now_ms);
         }
@@ -589,7 +636,11 @@ impl Windows {
 
     /// When all text was shown.
     pub fn revealed_at(&self) -> Option<u64> {
-        self.message.as_ref().and_then(|m| m.done_ms)
+        let mut last = None;
+        for m in self.messages() {
+            last = last.max(Some(m.done_ms?));
+        }
+        last
     }
 
     // ---- select ----
@@ -803,13 +854,13 @@ impl Windows {
     }
 
     /// The message window, in the two passes the engine draws windows in:
-    /// the base (`content` false), then face, text, name and the click-wait
-    /// glyph (`content` true).
+    /// the base and the cut-in lamp (`content` false), then the counters,
+    /// face, text, name and the click-wait glyph (`content` true).
     fn draw_message(
         &self,
         canvas: &mut Canvas,
         st: &DrawState,
-        message: Option<&Message>,
+        message: Content<'_>,
         content: bool,
     ) {
         let c = &self.cfg.message;
@@ -819,9 +870,29 @@ impl Windows {
         let (bx, by) = self.base_pos(c.base_pos, base);
         if !content {
             blit_window_base(canvas, base, bx, by, st.window_color);
+            self.draw_icon_at(canvas, &c.cut_in, st.lamps[1] as i32, (bx, by));
             return;
         }
-        let Some(m) = message else { return };
+        // A value that is no frame of the strip draws nothing (Read).
+        for (k, v) in c.counters.iter().zip(st.counters) {
+            let s = &k.strip;
+            if let Some(v) = v.filter(|v| (0..s.frames).contains(v)) {
+                self.draw_strip(canvas, &s.name, s.frames, v, bx + s.pos.0, by + s.pos.1);
+            }
+        }
+        let m = match message {
+            Content::One(Some(m)) => m,
+            Content::One(None) | Content::Multi([]) => return,
+            Content::Multi(group) => {
+                self.draw_group(canvas, group, (bx, by));
+                let done = group.iter().all(|m| m.revealed >= m.text.glyphs.len());
+                if st.waiting_click && !st.auto && done {
+                    let since = group.iter().filter_map(|m| m.done_ms).max();
+                    self.draw_unagashi(canvas, st, (bx, by), since.unwrap_or(0));
+                }
+                return;
+            }
+        };
         // The face sits at the window's base position plus `face pos`,
         // under the text (Read).
         if let Some(f) = &m.face {
@@ -841,6 +912,33 @@ impl Windows {
         }
         if st.waiting_click && !st.auto && m.revealed >= m.text.glyphs.len() {
             self.draw_unagashi(canvas, st, (bx, by), m.done_ms.unwrap_or(0));
+        }
+    }
+
+    /// The messages of a `sync` group. All slots have the same place in the
+    /// settings; each starts below the text of the ones before it (Read).
+    fn draw_group(&self, canvas: &mut Canvas, group: &[Message], (bx, mut y): (i32, i32)) {
+        let c = &self.cfg.message.multi;
+        for m in group {
+            let t = self.text_bitmap(&m.text, c.text.w, c.text.h, (0, 0), m.revealed);
+            blit_bitmap(canvas, &t, bx + c.text.x, y + c.text.y);
+            let count = m.name.glyphs.len();
+            if count > 0 {
+                let f = &self.cfg.font;
+                let edge = if f.edge { 2 } else { 0 } + f.shadow;
+                let wide = self.style.width * count as i32;
+                let x = match c.name_align {
+                    1 => c.name.w / 2 - wide / 2 - edge,
+                    2 => c.name.w - wide - edge,
+                    _ => 0,
+                };
+                let mut n = self.text_bitmap(&m.name, c.name.w, c.name.h, (x, 0), count);
+                if c.name_color != 0 {
+                    n.tint_argb(c.name_color);
+                }
+                blit_bitmap(canvas, &n, bx + c.name.x, y + c.name.y);
+            }
+            y += m.text.height + c.interval;
         }
     }
 
@@ -967,12 +1065,13 @@ impl Windows {
         s.as_ref().is_some_and(|s| self.pics.contains_key(&s.name))
     }
 
-    fn draw_plain(&self, canvas: &mut Canvas, c: &PlainWindowCfg) {
+    fn draw_plain(&self, canvas: &mut Canvas, c: &PlainWindowCfg, hold: bool) {
+        let mut at = c.base_pos.unwrap_or((0, 0));
         if let Some(p) = self.pic(&c.base) {
-            let (x, y) = self.base_pos(c.base_pos, p);
-            crate::compose::blit(canvas, p, x, y, 255);
+            at = self.base_pos(c.base_pos, p);
+            crate::compose::blit(canvas, p, at.0, at.1, 255);
         }
-        self.draw_icon_at(canvas, &c.hold, 0, (0, 0));
+        self.draw_icon_at(canvas, &c.hold, hold as i32, at);
     }
 
     fn draw_select(&self, canvas: &mut Canvas, s: &Select) {
@@ -1021,15 +1120,20 @@ impl Windows {
             last_tick: 0,
             done_ms: None,
         };
-        self.draw_with(canvas, st, Some(&message));
+        self.draw_with(canvas, st, Content::One(Some(&message)));
     }
 
     /// Draws all windows that are on, in order, over `canvas`.
     pub fn draw(&self, canvas: &mut Canvas, st: &DrawState<'_>) {
-        self.draw_with(canvas, st, self.message.as_ref());
+        let content = if self.group.is_empty() {
+            Content::One(self.message.as_ref())
+        } else {
+            Content::Multi(&self.group)
+        };
+        self.draw_with(canvas, st, content);
     }
 
-    fn draw_with(&self, canvas: &mut Canvas, st: &DrawState<'_>, message: Option<&Message>) {
+    fn draw_with(&self, canvas: &mut Canvas, st: &DrawState<'_>, message: Content<'_>) {
         // Read: the engine draws every shown window's own picture first
         // (base and lamps or icons, in the order the windows were made), then
         // a second pass that draws what each window holds besides (the
@@ -1049,7 +1153,7 @@ impl Windows {
             let origin = self.button_origin(1);
             self.draw_icon_at(canvas, &g.autoex, st.lamps[0] as i32, origin);
             self.draw_icon_at(canvas, &g.cut_in, st.lamps[1] as i32, origin);
-            self.draw_icon_at(canvas, &g.hold, st.lamps[2] as i32, origin);
+            self.draw_icon_at(canvas, &g.hold, st.hold[1] as i32, origin);
         }
         // Without its base picture the window is not made (the 2020 and 2023
         // builds log "unavailable" and go on; the 2014 build stops).
@@ -1057,13 +1161,13 @@ impl Windows {
             // The base and the hold icon need a day count of 0 or more; the
             // numbers and the time zone picture follow on their own.
             if st.day.is_some_and(|d| d >= 0) {
-                self.draw_plain(canvas, &self.cfg.info);
+                self.draw_plain(canvas, &self.cfg.info, st.hold[2]);
             }
             let origin = self.info_origin();
             self.draw_info(canvas, st, origin);
         }
         if st.shown[3] {
-            self.draw_plain(canvas, &self.cfg.extra);
+            self.draw_plain(canvas, &self.cfg.extra, st.hold[3]);
             self.draw_gauge_icons(canvas, st.now_ms);
         }
         if st.shown[0] {

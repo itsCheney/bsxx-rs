@@ -51,6 +51,8 @@ pub struct Placed {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layout {
     pub glyphs: Vec<Placed>,
+    /// Height of all lines in pixels.
+    pub height: i32,
     /// Constructs that were parsed and ignored, once each.
     pub reports: Vec<String>,
 }
@@ -138,6 +140,7 @@ pub fn layout(text: &str, style: &Style, base: [u8; 3]) -> Layout {
             }
         }
     }
+    out.height = (pen_y + style.height as f64 * scale) as i32;
     out
 }
 

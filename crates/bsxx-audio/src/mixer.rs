@@ -78,6 +78,8 @@ struct Track {
     /// The gain the track is mixed at now: it follows `amp` in a short ramp,
     /// so a step of the volume does not click.
     gain: f32,
+    /// Factors of the left and right side (the pan).
+    sides: [f32; 2],
 }
 
 /// Keeps a loud mix in range: below 0.95 it is left alone, above it bends
@@ -202,8 +204,8 @@ impl Track {
                     cubic(self.p[1], self.a[1], self.b[1], self.n[1], t),
                 )
             };
-            frame[0] += l * self.gain;
-            frame[1] += r * self.gain;
+            frame[0] += l * self.gain * self.sides[0];
+            frame[1] += r * self.gain * self.sides[1];
             self.phase = (self.phase & (ONE - 1)) + self.step;
             while self.phase >= ONE {
                 self.phase -= ONE;
@@ -365,6 +367,7 @@ impl Mixer {
             phase: 0,
             pad: 0,
             gain: 0.0,
+            sides: [1.0; 2],
         };
         t.prime();
         if fade_in_ms > FADE_STEP_MS {
@@ -443,6 +446,25 @@ impl Mixer {
         if let Some(t) = self.tracks.iter_mut().find(|t| t.id == id) {
             t.base = unit(base);
             t.refresh_amp(master);
+        }
+    }
+
+    /// Moves a track to the left (down to -1) or right (up to 1). The far
+    /// side loses 100 dB times the amount, so at -1 or 1 it is silent; the
+    /// near side keeps its level (Read: the buffer's own pan setting).
+    pub fn set_pan(&mut self, id: u64, pan: f32) {
+        let pan = pan.clamp(-1.0, 1.0);
+        let far = if pan.abs() >= 1.0 {
+            0.0
+        } else {
+            10f32.powf(-5.0 * pan.abs())
+        };
+        if let Some(t) = self.tracks.iter_mut().find(|t| t.id == id) {
+            t.sides = match pan {
+                p if p < 0.0 => [1.0, far],
+                p if p > 0.0 => [far, 1.0],
+                _ => [1.0; 2],
+            };
         }
     }
 

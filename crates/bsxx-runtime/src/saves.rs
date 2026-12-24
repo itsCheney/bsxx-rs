@@ -118,6 +118,16 @@ pub(crate) fn generation_of(script: &bsxx_format::script::Script) -> SaveGenerat
 }
 
 impl SaveRest {
+    /// The layer at `pos` left the list: the placeholders after it move
+    /// down with the other layers.
+    pub(crate) fn layer_removed(&mut self, pos: usize) {
+        self.reserved = std::mem::take(&mut self.reserved)
+            .into_iter()
+            .filter(|(at, _)| *at != pos)
+            .map(|(at, node)| (at - usize::from(at > pos), node))
+            .collect();
+    }
+
     /// The last slot and sort mode of the common file, for the data screen.
     pub(crate) fn view(&self) -> SlotsView {
         match &self.common {
@@ -324,7 +334,17 @@ impl Session {
                 .unwrap_or_default();
             self.set_gauge_row_values(&rows);
         }
+        self.sync = (save.sync_messages, -1);
+        self.pans = save
+            .pan_map
+            .iter()
+            .map(|&(k, v)| (k, f32::from_bits(v)))
+            .collect();
+        self.push_pans();
         self.after_load(&states);
+        if self.wait != crate::session::Wait::Message {
+            self.sync = (0, 0);
+        }
         // A slot saved in the map phase goes back into it, without a save.
         if save.ui_mode == UI_MODE_CUSTOM_MAP {
             self.begin_map_phase();
@@ -351,7 +371,7 @@ impl Session {
         }
         if o.kind == KIND_RESERVED && o.name == "reserved" {
             let pos = self.layers.push(KIND_RESERVED, &o.name);
-            self.layers.free(pos);
+            self.layers.blank(pos);
             self.saves.reserved.insert(pos, o.clone());
             return;
         }
@@ -391,7 +411,7 @@ impl Session {
         }
     }
 
-    /// One layer slot as a save node, or `None` for a free slot.
+    /// One layer slot as a save node, or `None` for a placeholder.
     fn node_of(&self, s: &crate::layers::Slot) -> SlotObject {
         let (w, h) = s.picture.as_ref().map_or((0, 0), |p| (p.width, p.height));
         let blend = s
@@ -469,8 +489,8 @@ impl Session {
         o
     }
 
-    /// The layer list as save nodes, in list order. Trailing free slots are
-    /// dropped; a free slot before a used one becomes a `reserved` node, as
+    /// The layer list as save nodes, in list order. Trailing placeholders are
+    /// dropped; one before a used one becomes a `reserved` node, as
     /// the engine pads a gap. Nodes that came from a loaded save keep
     /// their raw fields. Screen-effect slots are not written: the node
     /// shape of an effect is not settled.
@@ -551,7 +571,7 @@ impl Session {
                 pending: (0, 0),
             },
             lua: Some(LuaText::from_text("{}")),
-            unknown_6d04: 0,
+            sync_messages: 0,
             bgm_index: -1,
             looping_se: Vec::new(),
             looping_voices: Vec::new(),
@@ -674,6 +694,13 @@ impl Session {
                     .collect();
             }
         }
+
+        s.sync_messages = if self.wait == crate::session::Wait::Message {
+            self.sync.0
+        } else {
+            0
+        };
+        s.pan_map = self.pans.iter().map(|&(k, v)| (k, v.to_bits())).collect();
 
         // Read: the day and time values of the info record are the
         // variables the header names for register ids 0 and 1. A loaded
@@ -799,6 +826,7 @@ impl Session {
             o.master_volume = common.master_volume.clamp(0.0, 1.0);
         }
         self.apply_settings(common);
+        self.holds_loaded();
         let o = self.options.clone();
         if let Some(sound) = self.sound_mut() {
             crate::screens::config::push_volumes(&o, sound);
@@ -877,6 +905,17 @@ impl Session {
             (argb >> 24) as u8,
         ];
         o.layer_actions = c.layer_actions;
+        // The windows' hold switches. Nothing turns the message window's off,
+        // so a 0 there marks a file this program wrote before it knew them.
+        if c.window_flags.first().is_some_and(|&f| f != 0) {
+            for (hold, &f) in o
+                .hold
+                .iter_mut()
+                .zip(c.window_flags.iter().take(OWN_WINDOWS))
+            {
+                *hold = f != 0;
+            }
+        }
         if let Some((b, at)) = switches(c) {
             let on = |i: usize| b[i] != 0;
             for &(i, bit) in at.fx {
@@ -918,6 +957,9 @@ impl Session {
         let [r, g, b, a] = o.window_color.map(u32::from);
         c.message_bg_color = a << 24 | r << 16 | g << 8 | b;
         c.layer_actions = o.layer_actions;
+        for (f, &hold) in c.window_flags.iter_mut().take(OWN_WINDOWS).zip(&o.hold) {
+            *f = u8::from(hold);
+        }
         if let Some((mut b, at)) = switches(c) {
             let keep = |old: u8, on: bool| if (old != 0) == on { old } else { u8::from(on) };
             for &(i, bit) in at.fx {
@@ -985,8 +1027,8 @@ impl Session {
         let sc = self.vm.script();
         let generation = generation_of(sc);
         let old = generation == SaveGeneration::G2012;
-        let mut window_flags = vec![0; OWN_WINDOWS];
-        // Read: a custom window keeps its hold switch, which starts on.
+        // Read: every window keeps its hold switch, which starts on.
+        let mut window_flags = vec![1; OWN_WINDOWS];
         window_flags.extend(self.info_windows().shown().filter(|_| old).map(|_| 1));
         CommonSave {
             generation,

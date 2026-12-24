@@ -38,6 +38,8 @@ pub struct Sound {
     bgm_alt: bool,
     loop_se: Vec<String>,
     loop_voices: Vec<(String, i32)>,
+    /// Pan of the voices by name prefix, -1 left to 1 right.
+    voice_pans: HashMap<i32, f32>,
     log: Vec<String>,
 }
 
@@ -55,6 +57,7 @@ impl Sound {
             bgm_alt: false,
             loop_se: Vec::new(),
             loop_voices: Vec::new(),
+            voice_pans: HashMap::new(),
             log: Vec::new(),
         }
     }
@@ -117,7 +120,14 @@ impl Sound {
             .mixer
             .play(group, name, speaker, data, loops, base, fade_ms)
         {
-            Ok(id) => Some(id),
+            Ok(id) => {
+                if matches!(group, Group::Voice | Group::Bgv) {
+                    if let Some(&pan) = self.voice_pans.get(&Self::voice_prefix(name)) {
+                        self.mixer.set_pan(id, pan);
+                    }
+                }
+                Some(id)
+            }
             Err(e) => {
                 self.note(format!("error {} {name}: {e}", class.prefix()));
                 None
@@ -349,6 +359,29 @@ impl Sound {
                 self.loop_voices
                     .retain(|(x, _)| Self::voice_prefix(x) != key);
                 self.note(format!("loop_voice_stop {n}"));
+            }
+        }
+    }
+
+    /// Pans the message voices and looping voices whose names start with a
+    /// prefix, those that play now and later ones.
+    pub fn set_voice_pan(&mut self, prefix: i32, pan: f32) {
+        self.voice_pans.insert(prefix, pan);
+        self.pan_playing(|p| (p == prefix).then_some(pan));
+    }
+
+    /// Puts all voices back in the middle.
+    pub fn clear_voice_pans(&mut self) {
+        self.voice_pans.clear();
+        self.pan_playing(|_| Some(0.0));
+    }
+
+    fn pan_playing(&mut self, pan: impl Fn(i32) -> Option<f32>) {
+        for t in self.mixer.tracks() {
+            if matches!(t.group, Group::Voice | Group::Bgv) {
+                if let Some(p) = pan(Self::voice_prefix(&t.name)) {
+                    self.mixer.set_pan(t.id, p);
+                }
             }
         }
     }

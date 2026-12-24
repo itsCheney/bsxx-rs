@@ -304,6 +304,23 @@ impl Vm {
         self.script.string(t, i as usize).ok()
     }
 
+    /// Calls a label by its name from outside the script: the next return
+    /// comes back to where the script stands. `false` without such a label.
+    pub fn call_named(&mut self, name: &str) -> Result<bool> {
+        let Some(label) = self.script.find_label(name) else {
+            return Ok(false);
+        };
+        if self.sp + 1 >= self.stack.len() {
+            return Err(Error::StackOverflow { pc: self.pc });
+        }
+        let target = self.label_pc(label as i32)?;
+        self.stack[self.sp] = self.pc as i32;
+        self.stack[self.sp + 1] = self.label;
+        self.sp += 2;
+        self.pc = target;
+        Ok(true)
+    }
+
     fn label_pc(&self, n: i32) -> Result<usize> {
         let t = &self.script.tables[0];
         if n < 0 || n as usize >= t.list_size / 8 {

@@ -249,7 +249,7 @@ fn sample_slot(g: SaveGeneration) -> SlotSave {
             pending: (0, 0),
         },
         lua: g.has_lua().then(|| LuaText::from_text("{}")),
-        unknown_6d04: 2,
+        sync_messages: 2,
         bgm_index: -1,
         looping_se: vec![4, 5],
         looping_voices: vec![(['0' as u16, '1' as u16], 9)],

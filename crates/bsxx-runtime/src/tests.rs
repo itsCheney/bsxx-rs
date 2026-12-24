@@ -657,12 +657,12 @@ fn kind_two_reuse_moves_to_tail_and_kind_three_reloads_in_place() {
 }
 
 #[test]
-fn background_load_snaps_tasks_and_reuses_free_slots() {
+fn deleted_layer_ends_its_tasks_and_leaves_the_list() {
     let mut a = Asm::new();
     a.engine(0x1E, &[S("red"), I(2)]);
     a.engine(0x23, &[I(0), I(0), I(50), I(5), I(5)]);
-    a.engine(0x22, &[I(0), I(-1)]); // delete layer 0: a free slot stays
-    a.engine(0x1E, &[S("green"), I(1)]); // reuses the free slot
+    a.engine(0x22, &[I(0), I(-1)]); // delete layer 0
+    a.engine(0x1E, &[S("green"), I(1)]);
     let mut s = session(&a, white_assets());
     for _ in 0..4 {
         s.frame().unwrap();
@@ -670,6 +670,24 @@ fn background_load_snaps_tasks_and_reuses_free_slots() {
     assert_eq!(s.layers.len(), 1);
     assert_eq!(s.layers.slots[0].name, "green");
     assert!(!s.tasks.running());
+}
+
+#[test]
+fn layers_after_a_deleted_one_move_down() {
+    let mut a = Asm::new();
+    for name in ["red", "green", "white"] {
+        a.engine(0x1E, &[S(name), I(2)]);
+    }
+    a.engine(0x22, &[I(0), I(-1)]);
+    a.engine(0x22, &[I(0), I(0)]); // hides what was layer 1
+    a.engine(0x1E, &[S("red"), I(2)]);
+    let mut s = session(&a, white_assets());
+    for _ in 0..6 {
+        s.frame().unwrap();
+    }
+    let names: Vec<_> = s.layers.slots.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(names, ["green", "white", "red"]);
+    assert_eq!(s.layers.slots[0].state, crate::layers::State::Hidden);
 }
 
 #[test]
@@ -2832,12 +2850,12 @@ mod saves {
     fn layer_fields_round_trip() {
         let a = script();
         let mut s = running(&a);
-        // A free slot between two used ones, a free one at the end.
+        // A placeholder between two layers, another at the end.
         let p = s.layers.push(9, "x");
-        s.layers.free(p);
+        s.layers.blank(p);
         s.layers.swap(p, 1);
         let q = s.layers.push(0, "");
-        s.layers.free(q);
+        s.layers.blank(q);
         {
             let g = &mut s.layers.slots[2];
             assert_eq!(g.name, "green");
