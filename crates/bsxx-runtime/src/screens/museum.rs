@@ -392,7 +392,11 @@ impl Museum {
                     }),
                 );
             }
-        } else if let Some(Some(look)) = self.looks.get(self.mode) {
+        } else if let (false, Some(Some(look))) = (
+            // The scene page draws its base itself, frame by frame.
+            self.mode == MODE_SCENE && self.room.is_some(),
+            self.looks.get(self.mode),
+        ) {
             if let Some(b) = &look.base {
                 blit(canvas, b, 0, 0, 255);
             }
@@ -604,6 +608,46 @@ mod tests {
             ctx.take_request(),
             Some(ScreenStep::Close(ScreenResult::Resume))
         ));
+    }
+
+    #[test]
+    fn the_scene_page_shows_the_frames_of_its_scenes_only() {
+        let cfg = "[museum phase]\nmode state = @museum_state\n\
+            mode3 = m3, 4, 0, 50\nmode3 state = 0x8\n\
+            [museum phase - scene]\nbase = frames\n\
+            page icon0 = m0, 3, 0, 30\nthumb0 pos = 0, 0\nthumb1 pos = 20, 0\n";
+        let mut vm = vm_after(&[msg("x")], &["@museum_state"]);
+        vm.globals[0] = 0x8;
+        let mut r = Rig::new(vm, cfg, (100, 60));
+        r.options.museum.mode = MODE_SCENE;
+        r.assets.add("m0", strip_pic(10, 5, 3));
+        r.assets.add("m3", strip_pic(10, 5, 4));
+        // A frame for each of the two slots; the page has one scene.
+        let mut base = Picture::solid(10, 10, [0, 0, 200, 255]);
+        let mut second = base.parts[0].clone();
+        second.x = 20;
+        base.parts.push(second);
+        r.assets.add("frames", base);
+        r.assets
+            .files
+            .insert("scene.dat".into(), b"0,0,S1,,p,l\n".to_vec());
+        let mut ctx = r.ctx();
+        let m = Museum::open(&mut ctx).unwrap();
+        assert_eq!(m.mode(), MODE_SCENE);
+        let options = ctx.options.clone();
+        let dctx = DrawCtx {
+            now_ms: FADE_MS,
+            size: (100, 60),
+            cfg: None,
+            ui: None,
+            options: &options,
+            vm: &*ctx.vm,
+        };
+        let mut canvas = Canvas::new(100, 60);
+        m.draw(&dctx, &mut canvas);
+        let alpha = |x: usize| canvas.rgba[(5 * 100 + x) * 4 + 3];
+        assert!(alpha(5) > 200);
+        assert_eq!(alpha(25), 0);
     }
 
     #[test]

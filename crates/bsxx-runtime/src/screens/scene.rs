@@ -2,9 +2,8 @@
 //! the playlist of scenes to replay.
 //!
 //! The list comes from `scene.dat` (see `bsxx_format::scenedat`); which
-//! scenes are unlocked comes from the seen flags of `common.dat` (one byte
-//! per line of the list) plus the names the script marked since (opcode
-//! 0x36). A click on a scene either plays it now or adds it to the playlist,
+//! scenes are unlocked comes from the seen flags (one byte per line of the
+//! list), which the session keeps (see `Session::mark_scene`). A click on a scene either plays it now or adds it to the playlist,
 //! as the two switches at the top say. A replay is the ordinary script run
 //! from the label of the scene's name (the script has one such label for
 //! every line of `scene.dat`); the session does that (see
@@ -15,6 +14,7 @@ use super::cg::{draw_base, inside, picture_name, strip_entry, Placed, PAGE_ICONS
 use super::draw::{draw_number, fill, scale_box};
 use super::museum::Room;
 use super::{DrawCtx, ScreenCtx, ScreenResult};
+use crate::bustup;
 use crate::compose::{blit, blit_part, Canvas};
 use crate::picture::{load_picture, Part, Picture};
 use bsxx_format::scenedat::SceneDat;
@@ -38,28 +38,33 @@ const OV_CLOSE: u32 = 0x81;
 const OV_PAGE0: u32 = 0x90;
 const OV_SLOT0: u32 = 0x100;
 
-/// The seen flags: the saved bytes with the scenes marked since turned on.
-pub fn merged_seen(dat: &SceneDat, saved: &[u8], marked: &[String]) -> Vec<u8> {
-    let mut seen = saved.to_vec();
-    seen.resize(dat.scenes.len().max(seen.len()), 0);
-    for m in marked {
-        if let Some(i) = dat.find(m) {
-            seen[i] = 1;
-        }
-    }
-    seen
-}
-
 /// The pictures of a scene drawn over each other and scaled to a thumbnail.
 fn make_thumb(ctx: &mut ScreenCtx, images: &[String]) -> Option<Part> {
     let (w, h) = ctx.size;
     let mut canvas = Canvas::new(w, h);
     let mut any = false;
-    for name in images {
-        if let Some(p) = load_picture(ctx.assets, picture_name(name), w, h) {
+    for (n, name) in images.iter().enumerate() {
+        if bustup::is_bustup_name(name) {
+            // A character as the scene shows it (Read: loaded as kind 3).
+            let (eyes, stages) = bustup::cfg_counts(ctx.cfg);
+            let base = bustup::Options::default();
+            let opts = bustup::Options {
+                eye_frames: eyes.unwrap_or(base.eye_frames),
+                outfit_stages: stages.unwrap_or(base.outfit_stages),
+                start_stage: ctx.options.dress.start_stage(name),
+                ..base
+            };
+            if let Some(p) = bustup::load_bustup(ctx.assets, name, &opts) {
+                blit(&mut canvas, &p, 0, 0, 255);
+                any = true;
+            } else {
+                ctx.report(format!("scene picture not found: {name:?}"));
+            }
+        } else if let Some(p) = load_picture(ctx.assets, picture_name(name), w, h) {
             blit(&mut canvas, &p, 0, 0, 255);
             any = true;
-        } else {
+        } else if n + 1 < images.len() {
+            // The last one is the caption, which some games do not ship.
             ctx.report(format!("scene picture not found: {name:?}"));
         }
     }
@@ -113,7 +118,7 @@ impl SceneGallery {
                 return None;
             }
         };
-        let seen = merged_seen(&dat, &ctx.options.scene_seen, &ctx.options.scene_seen_names);
+        let seen = ctx.options.scene_seen.clone();
         let (w, h) = ctx.size;
         let pic = |ctx: &mut ScreenCtx, key: &str| {
             sec.get(key).and_then(|n| load_picture(ctx.assets, n, w, h))
@@ -477,7 +482,7 @@ impl Room for SceneGallery {
         }
         if let Some(p) = &self.base {
             let entries = self.page(mem.scene_page).len().min(SLOTS);
-            draw_base(canvas, p, entries);
+            draw_base(canvas, p, self.pos.len(), entries);
         }
         for (i, t) in self.tabs.iter().enumerate().take(self.page_count()) {
             let frame = if i == mem.scene_page {
@@ -564,12 +569,6 @@ mod tests {
             r.assets.add(n, strip_pic(10, 5, 2));
         }
         r
-    }
-
-    #[test]
-    fn merged_flags_follow_the_names() {
-        let d = SceneDat::parse(DAT.as_bytes()).unwrap();
-        assert_eq!(merged_seen(&d, &[1], &["S3".into(), "x".into()]), [1, 0, 1]);
     }
 
     #[test]

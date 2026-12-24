@@ -12,7 +12,6 @@ This is the only place where guesses are recorded. A guess is a choice made to f
 
 | What | Why it is open | Where |
 |---|---|---|
-| The slot frames of the CG and scene museum pages: the `base` picture holds one frame per slot (parts in slot order), and only the frames of slots that have an entry are drawn. | The owner reports that the original draws no empty slot after the last entry; the draw loop that does this was not read. | [runtime.md](runtime.md#museum), `crates/bsxx-runtime/src/screens/cg.rs` |
 | The square mode and auto select are kept but not read; the sub screen picture is drawn with its own alpha over the screen behind it. | The control handler of the classic config screen for ids 1 and 7 to 9 was not traced to the option word it writes, nor what reads that word. | [runtime.md](runtime.md#config) |
 | The sample window of the sound settings shows the chosen background colour under its picture. | The extended config screen's draw (page base, then its controls in list order) has no fill; the classic screen's sample control, which the runtime copies, was not found among the control classes. | `crates/bsxx-runtime/src/screens/config.rs` |
 | A log line's speaker name sits on a line of its own above the text, top-aligned. | The placement inside the text object's own draw was not followed. | [runtime.md](runtime.md#backlog), `crates/bsxx-runtime/src/screens/backlog.rs` |

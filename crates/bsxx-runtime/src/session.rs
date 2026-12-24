@@ -11,6 +11,8 @@ use crate::screens::{DrawCtx, Input, Screen, ScreenCtx, ScreenResult, ScreenStep
 use crate::trace::{trace_args, trace_call};
 use crate::transition;
 use crate::windows::{DrawState, Windows};
+use bsxx_format::cgdat::CgDat;
+use bsxx_format::scenedat::SceneDat;
 use bsxx_trace::{Arg, Call};
 use bsxx_vm::{opcodes, Choice, Error, Fetched, Vm};
 use std::collections::{BTreeMap, BTreeSet};
@@ -147,16 +149,12 @@ pub struct Options {
     pub save_time: Option<i64>,
     /// Seconds east of UTC for the date and time of a save; the system's local time zone when `None`.
     pub utc_offset: Option<i32>,
-    /// The CG seen flags of the common file, one byte per name of
-    /// `cg.dat`, as the session has them when a screen is asked to open
-    /// (the museum reads them). Filled by the session.
+    /// The CG seen flags, one byte per name of `cg.dat`: read from the
+    /// common file, set as the game loads pictures and written back. The
+    /// museum shows what they unlock.
     pub cg_seen: Vec<u8>,
-    /// Names the script marked as seen (opcode 0x25) in this run.
-    pub cg_seen_names: Vec<String>,
-    /// The scene seen flags of the common file (one byte per line of
-    /// `scene.dat`) and the scenes the script marked in this run.
+    /// The scene seen flags, one byte per line of `scene.dat`.
     pub scene_seen: Vec<u8>,
-    pub scene_seen_names: Vec<String>,
     /// What the museum remembers between visits.
     pub museum: crate::screens::museum::MuseumMemory,
     /// The costume tables and the dress stage (kept in saves; the dress
@@ -199,9 +197,7 @@ impl Options {
             save_time: None,
             utc_offset: None,
             cg_seen: Vec::new(),
-            cg_seen_names: Vec::new(),
             scene_seen: Vec::new(),
-            scene_seen_names: Vec::new(),
             museum: Default::default(),
             dress: crate::dress::DressState::default(),
             movie_ms: 0,
@@ -353,6 +349,20 @@ impl Flash {
     }
 }
 
+/// The lists the seen flags belong to; `None` when the game has no usable
+/// file.
+pub(crate) struct SeenLists {
+    cg: Option<CgDat>,
+    scenes: Option<SceneDat>,
+}
+
+/// Whether loading a picture of this layer kind marks it as seen (Read:
+/// backgrounds and the overlay kinds; not character pictures, centred
+/// pictures or buttons).
+fn marks_cg(kind: u32) -> bool {
+    matches!(kind, 1 | 2 | 0xB | 0xF..=0x12 | 0x81 | 0x91)
+}
+
 pub struct Session {
     pub vm: Vm,
     pub layers: Layers,
@@ -402,6 +412,8 @@ pub struct Session {
     /// The picture names `random bg` picks from (see `session/gaps.rs`);
     /// made on first use.
     bg_list: Option<Vec<String>>,
+    /// `cg.dat` and `scene.dat`, read once, for marking what was seen.
+    seen_lists: Option<Rc<SeenLists>>,
     /// Skip and auto as `store flags` left them.
     flags_stored: (bool, bool),
     /// The achievements unlocked by `実績解除`, in order.
@@ -529,6 +541,7 @@ impl Session {
             choices: Vec::new(),
             crt: CrtRand::default(),
             bg_list: None,
+            seen_lists: None,
             flags_stored: (false, false),
             achievements: Vec::new(),
             achievement_order: None,
@@ -559,28 +572,9 @@ impl Session {
         let ini = s.assets.file("bsxx.ini");
         s.options.hero = crate::names::HeroNames::from_ini(ini.as_deref());
         s.options.dress = crate::dress::DressState::from_cfg(s.game_cfg.as_ref());
-        if let Some(v) = s
-            .game_cfg
-            .as_ref()
-            .and_then(|c| c.section("bustup setting"))
-            .and_then(|b| b.int("eye pattern"))
-            .filter(|&v| v > 0)
-        {
-            // Read: the engine takes the number as it is.
-            s.config.eye_frames = v.min(u32::MAX as i64) as u32;
-        }
-        if let Some(v) = s
-            .game_cfg
-            .as_ref()
-            .and_then(|c| c.section("bustup setting"))
-            .and_then(|b| b.int("max strip"))
-        {
-            // 0 means 6, above 9 is 9.
-            s.config.outfit_stages = match v {
-                0 => 6,
-                v => v.clamp(1, 9) as u32,
-            };
-        }
+        let (eyes, stages) = crate::bustup::cfg_counts(s.game_cfg.as_ref());
+        s.config.eye_frames = eyes.unwrap_or(s.config.eye_frames);
+        s.config.outfit_stages = stages.unwrap_or(s.config.outfit_stages);
         if let Some(c) = &s.game_cfg {
             crate::screens::config::default_volumes(&mut s.options, c);
             crate::screens::config::default_window_color(&mut s.options, c);
@@ -947,7 +941,7 @@ impl Session {
     /// Opens the screen of a named command (`open load`) if the engine has
     /// one; returns whether it did.
     pub fn open_named(&mut self, cmd: &str) -> bool {
-        self.sync_museum_flags();
+        self.seen_lists();
         self.options.dress.live = self
             .layers
             .slots
@@ -1087,13 +1081,6 @@ impl Session {
             }
             return;
         }
-        // The museum reads the seen flags of the common file when a click
-        // may open the gallery or a picture.
-        if matches!(ev, Input::Down(..))
-            && self.screens.last().is_some_and(|s| s.name() == "museum")
-        {
-            self.sync_museum_flags();
-        }
         if let Some(step) = self.with_top(|sc, ctx| {
             sc.input(ctx, ev);
             ScreenStep::Continue
@@ -1103,12 +1090,47 @@ impl Session {
         self.dress_after();
     }
 
-    /// Hands the CG and scene seen flags of the common file to the options,
-    /// where the museum reads them.
-    fn sync_museum_flags(&mut self) {
-        let c = self.save_common();
-        self.options.cg_seen = c.cg_seen;
-        self.options.scene_seen = c.scene_seen;
+    /// The CG and scene lists, read on first use; the seen flags get one
+    /// byte per entry.
+    pub(crate) fn seen_lists(&mut self) -> Rc<SeenLists> {
+        if let Some(l) = &self.seen_lists {
+            return l.clone();
+        }
+        let cg = self.assets.file("cg.dat");
+        let scenes = self.assets.file("scene.dat");
+        let l = Rc::new(SeenLists {
+            cg: cg.and_then(|b| CgDat::parse(&b).ok()),
+            scenes: scenes.and_then(|b| SceneDat::parse(&b).ok()),
+        });
+        if let Some(d) = &l.cg {
+            self.options.cg_seen.resize(d.names.len(), 0);
+        }
+        if let Some(d) = &l.scenes {
+            self.options.scene_seen.resize(d.scenes.len(), 0);
+        }
+        self.seen_lists = Some(l.clone());
+        l
+    }
+
+    /// Marks a picture as seen in the CG list. Read: the engine does it for
+    /// every picture it loads into a layer (see [`marks_cg`]), besides
+    /// opcode 0x25.
+    fn mark_cg(&mut self, name: &str) {
+        let lists = self.seen_lists();
+        if let Some(i) = lists.cg.as_ref().and_then(|d| d.name_index(name)) {
+            self.options.cg_seen[i] = 1;
+        }
+    }
+
+    /// Marks every scene of this name as seen (Read).
+    fn mark_scene(&mut self, name: &str) {
+        let lists = self.seen_lists();
+        let Some(d) = &lists.scenes else { return };
+        for (s, seen) in d.scenes.iter().zip(&mut self.options.scene_seen) {
+            if s.name == name {
+                *seen = 1;
+            }
+        }
     }
 
     /// Starts the scenes of the museum: the screens are put aside, the VM
@@ -1843,6 +1865,9 @@ impl Session {
             return;
         }
         let kind = kind as u32;
+        if marks_cg(kind) {
+            self.mark_cg(name);
+        }
         match kind {
             // The screen effect keys: not a picture kind, nothing happens.
             0xE0.. => {}
@@ -1945,6 +1970,9 @@ impl Session {
         if !CHANGE_KINDS.contains(&kind) {
             self.report(format!("image_change kind {kind:#x}"));
             return Ok(());
+        }
+        if marks_cg(kind as u32) {
+            self.mark_cg(&name);
         }
         let pos = if layer > 0 {
             if layer >= MAX_LAYERS {
@@ -2698,6 +2726,7 @@ impl Session {
                 let (layer, name) = (self.vm.arg(1)?, self.arg_text(2)?);
                 match (self.layers.index(layer), name) {
                     (Some(p), Some(n)) if !self.layers.slots[p].is_free() => {
+                        self.mark_cg(&n);
                         self.set_picture(p, &n)
                     }
                     _ => self.report(format!("image_replace on layer {layer}")),
@@ -2727,9 +2756,7 @@ impl Session {
             }
             0x25 => {
                 if let Some(n) = self.arg_text(1)? {
-                    if !self.options.cg_seen_names.contains(&n) {
-                        self.options.cg_seen_names.push(n.clone());
-                    }
+                    self.mark_cg(&n);
                     self.events.push(Event::CgSeen(n));
                 }
             }
@@ -2843,10 +2870,9 @@ impl Session {
                     if self.replay.is_some() {
                         self.next_replay();
                     }
-                } else if let Some(name) = self.vm.string(n) {
-                    if !self.options.scene_seen_names.contains(&name) {
-                        self.options.scene_seen_names.push(name);
-                    }
+                } else if let Ok(name) = self.vm.script().label_name(n as usize) {
+                    // Read: the number is one of the label table.
+                    self.mark_scene(&name);
                 }
                 self.events.push(Event::SceneMark(n));
             }

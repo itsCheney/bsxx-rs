@@ -148,7 +148,7 @@ impl Asm {
     }
 
     /// Opcode 0x36, which carries its number in the code: a negative number
-    /// ends a replay, a positive one is a string of the constant table.
+    /// ends a replay, any other is a label.
     fn scene_mark(&mut self, v: i32) -> &mut Asm {
         self.code.push(0x36);
         self.code.extend_from_slice(&v.to_le_bytes());
@@ -156,8 +156,8 @@ impl Asm {
     }
 
     fn scene_mark_name(&mut self, name: &str) -> &mut Asm {
-        let i = self.string(name);
-        self.scene_mark(i)
+        let i = self.labels.iter().position(|(n, _)| n == name).unwrap();
+        self.scene_mark(i as i32)
     }
 
     pub(crate) fn build(&self) -> Script {
@@ -2986,6 +2986,57 @@ mod saves {
         assert_eq!(t.save_common().write(), bytes);
     }
 
+    /// A `cg.dat` of one CG with one picture list and these names.
+    fn cg_dat(names: &[&str]) -> Vec<u8> {
+        let mut d = vec![0, 0, 0, 0, 1, 1, 0xFF, 0xFF, 1, 0, 1, 0, 0, 0];
+        d.extend((names.len() as u16).to_le_bytes());
+        for n in names {
+            d.extend(n.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+        d
+    }
+
+    #[test]
+    fn seen_pictures_and_scenes_are_kept_in_the_common_file() {
+        let mut a = Asm::new();
+        a.engine(0x1E, &[S("ev1"), I(1)]);
+        a.engine(0x1E, &[S("cut"), I(2)]);
+        a.engine(0x1E, &[S("bu01"), I(3)]);
+        a.engine(0x25, &[S("named")]);
+        a.label("SC2");
+        a.scene_mark_name("SC2");
+        a.message("m");
+        a.quit();
+        let files = || {
+            let mut m = MemAssets::new();
+            let names = ["ev1", "cut:s", "cut", "bu01", "named", "other"];
+            m.files.insert("cg.dat".into(), cg_dat(&names));
+            m.files
+                .insert("scene.dat".into(), b"0,0,SC1,,p,l\n0,1,SC2,,p,l\n".to_vec());
+            m
+        };
+        let mut s = session(&a, files());
+        assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
+        // The tagged entry comes first, so it takes the mark; a character
+        // picture marks nothing.
+        let c = s.save_common();
+        assert_eq!(c.cg_seen, [1, 1, 0, 0, 1, 0]);
+        assert_eq!(c.scene_seen, [0, 1]);
+        // The next run starts from the file.
+        let mut t = session(&a, files());
+        t.load_common(&c).unwrap();
+        assert_eq!(t.options.cg_seen, c.cg_seen);
+        assert_eq!(t.save_common().write(), c.write());
+        // Flags that do not fit the lists are passed over.
+        let mut odd = c.clone();
+        odd.cg_seen = vec![1; 3];
+        odd.scene_seen = vec![1; 3];
+        let mut u = session(&a, files());
+        u.load_common(&odd).unwrap();
+        assert_eq!(u.save_common().cg_seen, [0; 6]);
+        assert_eq!(u.save_common().scene_seen, [0; 2]);
+    }
+
     #[test]
     fn common_volumes_are_applied_and_written_back() {
         let a = script();
@@ -3815,7 +3866,10 @@ mod replay {
         a.label("SC2");
         a.message("second");
         a.scene_mark(-1);
-        session(&a, MemAssets::new())
+        let mut m = MemAssets::new();
+        m.files
+            .insert("scene.dat".into(), b"0,0,SC1,,p,l\n0,1,SC2,,p,l\n".to_vec());
+        session(&a, m)
     }
 
     #[test]
@@ -3833,7 +3887,7 @@ mod replay {
         // The mark of the first scene is kept by name, and its end starts
         // the second.
         assert_eq!(s.run_until_blocked(100).unwrap(), Stop::Message);
-        assert_eq!(s.options.scene_seen_names, ["SC1"]);
+        assert_eq!(s.options.scene_seen, [1, 0]);
         assert!(matches!(s.message.as_ref(), Some((_, t)) if t == "second"));
         s.click();
         // The end of the last one gives the screens back (the game has no

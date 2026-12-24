@@ -717,6 +717,7 @@ impl Session {
             .collect();
         self.set_read_flags(&common.read_flags);
         self.options.dress.apply_seen(&common.costume_seen, false);
+        self.load_seen_flags(common, false);
         // Read: `common.dat` keeps the chart's seen bits.
         if let Some(c) = &mut self.chart {
             c.load_seen_table(common.flag_table.count, &common.flag_table.rest);
@@ -770,6 +771,25 @@ impl Session {
         }
         self.saves.common = Some(common.clone());
         Ok(())
+    }
+
+    /// Takes the CG and scene seen flags of a common file. Read: flags of
+    /// another length than the game's list are passed over. With `merge`
+    /// what was seen in this run stays seen.
+    fn load_seen_flags(&mut self, c: &CommonSave, merge: bool) {
+        self.seen_lists();
+        let o = &mut self.options;
+        for (own, file) in [
+            (&mut o.cg_seen, &c.cg_seen),
+            (&mut o.scene_seen, &c.scene_seen),
+        ] {
+            if own.len() != file.len() {
+                continue;
+            }
+            for (a, &b) in own.iter_mut().zip(file) {
+                *a = if merge { (*a).max(b) } else { b };
+            }
+        }
     }
 
     /// The actor slot of a voice map entry: the actor whose `voiceNN` key
@@ -951,6 +971,15 @@ impl Session {
             }
         }
         self.options.dress.store(&mut c.costume_seen, |x| x.seen);
+        // A game without a list keeps the bytes of the file.
+        for (to, from) in [
+            (&mut c.cg_seen, &self.options.cg_seen),
+            (&mut c.scene_seen, &self.options.scene_seen),
+        ] {
+            if !from.is_empty() {
+                to.clone_from(from);
+            }
+        }
         let o = &self.options;
         c.bgm_volume = o.bgm_volume;
         c.bgm_attenuated_volume = o.attenuated_bgm;
@@ -1016,6 +1045,7 @@ impl Session {
     /// The common file in memory, made from the folder's `common.dat` or
     /// from defaults when there is none yet.
     fn ensure_common(&mut self) {
+        self.seen_lists();
         if self.saves.common.is_some() {
             return;
         }
@@ -1027,6 +1057,7 @@ impl Session {
         });
         if let Some(c) = &from_disk {
             self.options.dress.apply_seen(&c.costume_seen, true);
+            self.load_seen_flags(c, true);
         }
         let c = from_disk.unwrap_or_else(|| self.blank_common());
         self.saves.common = Some(c);

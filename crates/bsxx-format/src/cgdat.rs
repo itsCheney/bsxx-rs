@@ -177,9 +177,12 @@ impl CgDat {
         (n as f64 / total as f64 * 100.0) as u32
     }
 
-    /// Index of the name in the list, ignoring nothing (exact match).
+    /// The entry a loaded picture marks as seen: the first one that is the
+    /// name itself, or the name followed by a tag (`:s`, `:c`...) (Read).
     pub fn name_index(&self, name: &str) -> Option<usize> {
-        self.names.iter().position(|n| n == name)
+        self.names
+            .iter()
+            .position(|n| n == name || n.split_once(':').is_some_and(|(stem, _)| stem == name))
     }
 }
 
@@ -228,6 +231,10 @@ mod tests {
         assert_eq!(cg.pages[0][0].variants[1].images, vec![0, 2]);
         assert_eq!(cg.names[5], "c_f1:s");
         assert_eq!(cg.name_index("a_f200"), Some(2));
+        // A tag of the list entry does not matter.
+        assert_eq!(cg.name_index("c_f1"), Some(5));
+        assert_eq!(cg.name_index("c_f1:s"), Some(5));
+        assert_eq!(cg.name_index("c_f"), None);
     }
 
     #[test]

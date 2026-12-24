@@ -344,7 +344,7 @@ impl Session {
         let rest = rest.trim_start_matches([' ', '\t', ',']);
         let (var, kind) = rest.split_once(',').unwrap_or((rest, ""));
         let (var, kind) = (var.trim(), kind.trim().to_ascii_lowercase());
-        self.sync_museum_flags();
+        self.seen_lists();
         let value = match kind.as_str() {
             "cg" => self.cg_percent(),
             "scene" => self.scene_percent(),
@@ -548,19 +548,12 @@ impl Session {
 
     pub(super) fn cg_percent(&mut self) -> Option<u32> {
         let d = bsxx_format::cgdat::CgDat::parse(&self.assets.file("cg.dat")?).ok()?;
-        let seen =
-            crate::screens::cg::merged_seen(&d, &self.options.cg_seen, &self.options.cg_seen_names);
-        Some(d.percent(&seen))
+        Some(d.percent(&self.options.cg_seen))
     }
 
     pub(super) fn scene_percent(&mut self) -> Option<u32> {
         let d = bsxx_format::scenedat::SceneDat::parse(&self.assets.file("scene.dat")?).ok()?;
-        let seen = crate::screens::scene::merged_seen(
-            &d,
-            &self.options.scene_seen,
-            &self.options.scene_seen_names,
-        );
-        Some(d.percent(&seen))
+        Some(d.percent(&self.options.scene_seen))
     }
 
     /// `set scene A3`.

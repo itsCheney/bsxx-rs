@@ -17,7 +17,7 @@
 use super::bgv::BgvRoom;
 use super::bu_store::{self as store, Slot, StoreUi, COMMANDS, OUTPUT_SLOTS};
 use super::button::Strip;
-use super::cg::{compose_variant, inside, layout_strip, merged_seen, picture_name, Placed, SLOTS};
+use super::cg::{compose_variant, inside, layout_strip, picture_name, Placed, SLOTS};
 use super::draw::{fill, scale_box};
 use super::museum::Room;
 use super::{DrawCtx, ScreenCtx};
@@ -199,10 +199,7 @@ impl BuRoom {
             .assets
             .file("cg.dat")
             .and_then(|b| CgDat::parse(&b).ok())
-            .map(|d| {
-                let seen = merged_seen(&d, &ctx.options.cg_seen, &ctx.options.cg_seen_names);
-                (Rc::new(d), seen)
-            });
+            .map(|d| (Rc::new(d), ctx.options.cg_seen.clone()));
         Some(BuRoom {
             menu,
             sub: Sub::Menu,

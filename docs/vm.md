@@ -88,7 +88,7 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 | 0x22 | layer_show | i layer, i mode | -1 deletes the layer; 0 and 1 set a state byte. |
 | 0x23 | layer_action | i layer, i mode, ... | Mode 6: run a named action (`name,number`); mode 7: set a frame; others: a timed action. |
 | 0x24 | screen_effect | i kind, i, i | 0 reverse, 1 greyscale, 2 blur, 3 blackout, 4 afterimage. |
-| 0x25 | cg_seen | s | Marks a picture as seen in `cg.dat`. |
+| 0x25 | cg_seen | s | Marks a picture as seen in `cg.dat`. Loading a picture into a layer marks it too (see [runtime.md](runtime.md#museum)). |
 | 0x26 | window_show | i window, i on | Windows 0 to 3 are `mesg`, `game`, `info`, `extr`. The windows `[follow window view]` lists for the one named are set too. |
 | 0x27 | commit | i transition, i time | Shows what the layer opcodes set up, with a transition over time × 100 ms. |
 | 0x28 | commit_rule | i, i, s rule | As 0x27 with a rule picture. |
@@ -104,7 +104,7 @@ Arguments are stack slots in order: `i` integer, `s` string. (Read; counts and a
 | 0x32 | sound_play | s, i repeat | The one-shot sound effect. Repeat 0 plays once, n plays n more times, negative loops. Skipped while skipping. |
 | 0x34 | select | inline u32 | Shows the registered choices and waits. |
 | 0x35 | wait | i mode, i time | Mode 0 and 1: time × 100 ms; 2: until effects end; 3 and up: until something else ends it. |
-| 0x36 | scene_mark | inline label | Marks a scene as seen in `scene.dat`; a negative operand ends a scene replay (see [runtime.md](runtime.md)). |
+| 0x36 | scene_mark | inline label | Marks a scene as seen in `scene.dat`; the operand is an index into the label table; a negative operand ends a scene replay (see [runtime.md](runtime.md)). |
 | 0x37 | system | s command | Runs a named engine command: `title`, `staffroll`, `custom map`, `auto save` and others, some with arguments in the text. |
 | 0x38 | label | inline label | The code reached a label. |
 | 0x39 | image_change | i layer, s file, i kind, i, i | General layer setup (侵蝕 and later). |

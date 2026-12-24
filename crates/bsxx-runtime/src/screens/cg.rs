@@ -1,8 +1,8 @@
 //! The CG gallery (the museum's CG mode) and the CG viewer.
 //!
 //! The list comes from `cg.dat` (see `bsxx_format::cgdat`); which pictures
-//! are unlocked comes from the seen flags of `common.dat`, one byte per name
-//! of the list, plus the names the script marked since (opcode 0x25).
+//! are unlocked comes from the seen flags, one byte per name of the list,
+//! which the session keeps (see `Session::mark_cg`).
 
 use super::button::Strip;
 use super::config::{FX_AHE, FX_ALL, FX_CUTIN, FX_JERK, FX_STEAM, FX_UNDER_HAIR};
@@ -29,35 +29,18 @@ pub struct Placed<T> {
     pub y: i32,
 }
 
-/// Draws the `base` picture of a museum page. When it is a set of slot
-/// frames (every part is about one cell big, part `n` belonging to slot
-/// `n`), only the frames of the slots that have an entry are drawn, so no
-/// empty frame follows the last entry. Any other base is drawn whole.
-pub fn draw_base(canvas: &mut Canvas, base: &Picture, entries: usize) {
-    let frames = base.parts.len() > 1
-        && base
-            .parts
-            .iter()
-            .all(|p| p.width <= THUMB.0 + 16 && p.height <= THUMB.1 + 16);
-    if !frames {
+/// Draws the `base` picture of a museum page. Read: a base with at least as
+/// many parts as the page has slots is a set of slot frames, and only the
+/// frames of the slots that have an entry (locked or not) are shown. Any
+/// other base is drawn whole.
+pub fn draw_base(canvas: &mut Canvas, base: &Picture, slots: usize, entries: usize) {
+    if base.parts.len() < slots {
         blit(canvas, base, 0, 0, 255);
         return;
     }
     for part in base.parts.iter().take(entries) {
         blit_part(canvas, part, part.x, part.y, 255);
     }
-}
-
-/// The seen flags: the saved bytes with the names marked since turned on.
-pub fn merged_seen(dat: &CgDat, saved: &[u8], marked: &[String]) -> Vec<u8> {
-    let mut seen = saved.to_vec();
-    seen.resize(dat.names.len().max(seen.len()), 0);
-    for m in marked {
-        if let Some(i) = dat.name_index(m) {
-            seen[i] = 1;
-        }
-    }
-    seen
 }
 
 /// The picture name of a list entry: anything from a `:` on is a tag and not
@@ -140,7 +123,7 @@ impl Gallery {
                 return None;
             }
         };
-        let seen = merged_seen(&dat, &ctx.options.cg_seen, &ctx.options.cg_seen_names);
+        let seen = ctx.options.cg_seen.clone();
         let (w, h) = ctx.size;
         let pic = |ctx: &mut ScreenCtx, key: &str| {
             sec.get(key).and_then(|n| load_picture(ctx.assets, n, w, h))
@@ -275,7 +258,7 @@ impl Gallery {
             blit(canvas, p, 0, 0, 255);
         }
         if let Some(p) = &self.base {
-            draw_base(canvas, p, self.slots());
+            draw_base(canvas, p, self.pos.len(), self.slots());
         }
         for (i, t) in self.tabs.iter().enumerate().take(self.page_count()) {
             let frame = if i == self.page {
@@ -758,7 +741,7 @@ mod tests {
             parts: vec![frame(0), frame(130), frame(260)],
         };
         let mut c = Canvas::new(400, 100);
-        draw_base(&mut c, &base, 2);
+        draw_base(&mut c, &base, 3, 2);
         let px = |c: &Canvas, x: usize| c.rgba[(10 * 400 + x) * 4 + 3];
         assert!(px(&c, 10) > 200);
         assert!(px(&c, 140) > 200);
@@ -766,7 +749,7 @@ mod tests {
         // A base that is one big picture is drawn whole.
         let whole = Picture::solid(400, 100, [1, 2, 3, 255]);
         let mut c = Canvas::new(400, 100);
-        draw_base(&mut c, &whole, 0);
+        draw_base(&mut c, &whole, 3, 0);
         assert!(px(&c, 270) > 200);
     }
 
@@ -804,13 +787,6 @@ mod tests {
         };
         let c = compose_variant(&mut ctx, &d, &[0], (8, 8));
         assert!(c.rgba[(8 + 1) * 4 + 3] > 200);
-    }
-
-    #[test]
-    fn marked_names_turn_flags_on() {
-        let d = dat();
-        let seen = merged_seen(&d, &[1], &["c".to_string(), "none".to_string()]);
-        assert_eq!(seen, vec![1, 0, 1, 0, 0]);
     }
 
     #[test]
