@@ -72,6 +72,7 @@ Opcodes are described in [vm.md](vm.md).
 | ISO 9660 tree, Joliet names preferred, primary volume otherwise | Game (キョウセイ支配) |
 | UDF tree (anchor at sector 256, partition and logical volume descriptors, file set, file entries, short, long and embedded data, 8-bit and UCS-2 names), used when there is no Joliet volume and the volume recognition sequence has NSR02 or NSR03 | Public |
 | Files in several extents | Public |
+| Images of whole raw sectors: 2352 bytes each, or 2448 with subchannel data, mode 1 or 2 (an `.mdf`, some `.iso` files) | Public |
 | Interleaved files | Not read (error) |
 | UDF metadata and virtual partitions | Not read (error) |
 

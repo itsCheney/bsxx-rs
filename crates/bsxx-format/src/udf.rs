@@ -9,10 +9,9 @@
 //! and virtual partitions are not read.
 
 use crate::bytes::{slice, u16_at, u32_at};
-use crate::iso::Node;
+use crate::iso::{Disc, Node};
 use crate::{Error, Result};
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 const SECTOR: u64 = 2048;
@@ -27,7 +26,7 @@ const TAG_FE: u16 = 261;
 const TAG_EFE: u16 = 266;
 
 /// Reads the whole tree. Node 0 is the root.
-pub(crate) fn read_tree(file: &mut File) -> Result<Vec<Node>> {
+pub(crate) fn read_tree(file: &mut Disc) -> Result<Vec<Node>> {
     let mut udf = Udf {
         file,
         partitions: Vec::new(),
@@ -52,7 +51,7 @@ struct Icb {
 }
 
 struct Udf<'a> {
-    file: &'a mut File,
+    file: &'a mut Disc,
     /// Byte offset of the start of each partition map entry.
     partitions: Vec<u64>,
 }

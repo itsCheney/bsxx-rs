@@ -41,7 +41,7 @@ pub fn is_game(path: &Path) -> bool {
     if path.is_file() {
         return path
             .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("iso"));
+            .is_some_and(|e| e.eq_ignore_ascii_case("iso") || e.eq_ignore_ascii_case("mdf"));
     }
     let has_dat = |d: &Path| {
         std::fs::read_dir(d).is_ok_and(|rd| {
@@ -72,6 +72,13 @@ pub fn is_game(path: &Path) -> bool {
         }
     }
     marker && sub
+}
+
+/// The hash the saves of the game at `path` carry.
+pub fn save_hash(path: &Path) -> Option<[u8; 32]> {
+    let (files, _) = game::resolve(path).ok()?;
+    let script = script::Script::parse(files.read("bsxx.dat").ok()?).ok()?;
+    Some(script.save_hash())
 }
 
 /// Opens the game at `path` (a folder or an `.iso`). `user_font` is a font
@@ -153,7 +160,7 @@ pub fn open(path: &Path, user_font: Option<&Path>) -> Result<Loaded, String> {
         o.voice_volume = 0.5;
         o.bgv_volume = 0.5;
     }
-    match saves::save_dir(path, data_dir.as_deref()) {
+    match saves::save_dir(path, data_dir.as_deref(), &hash) {
         Ok(dir) => {
             if let Ok(data) = std::fs::read(dir.join("common.dat")) {
                 let loaded = session

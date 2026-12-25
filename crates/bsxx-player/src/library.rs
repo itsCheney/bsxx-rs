@@ -307,9 +307,13 @@ fn title(path: &Path) -> String {
 pub fn scan(dir: &Path) -> Vec<PathBuf> {
     let (mut found, mut todo) = (Vec::new(), vec![(dir.to_path_buf(), 0)]);
     let mut seen = 0;
-    // The chosen folder may be a game itself.
+    // The chosen folder may be a game itself, with images next to it.
     if load::is_game(dir) {
-        return vec![dir.to_path_buf()];
+        found = children(dir);
+        found.retain(|p| p.is_file() && load::is_game(p));
+        found.push(dir.to_path_buf());
+        found.sort();
+        return found;
     }
     while let Some((d, depth)) = todo.pop() {
         seen += 1;
@@ -438,7 +442,15 @@ impl Game {
 
     /// The game's saves, newest first. The save folder is not made here.
     pub fn slots(&self) -> Vec<Slot> {
-        let Some(dir) = saves::find_save_dir(&self.path) else {
+        // Images in one folder can share a save folder, so their saves are
+        // told apart by the script.
+        let hash = self.is_image().then(|| load::save_hash(&self.path));
+        let hash = match hash {
+            Some(None) => return Vec::new(),
+            Some(h) => h,
+            None => None,
+        };
+        let Some(dir) = saves::find_save_dir(&self.path, &hash.unwrap_or_default()) else {
             return Vec::new();
         };
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -461,8 +473,11 @@ impl Game {
                 let data = std::fs::read(path).ok()?;
                 let layout = bsxx_format::save::SlotLayout::guess(&data).ok()?;
                 let s = SlotSave::read(&data, &layout).ok()?;
-                // Images in one folder share its save folder.
-                if !self.hash.is_empty() && hash_text(&s.hash) != self.hash {
+                let other = match &hash {
+                    Some(h) => s.hash != *h,
+                    None => !self.hash.is_empty() && hash_text(&s.hash) != self.hash,
+                };
+                if other {
                     return None;
                 }
                 let name = match file.as_str() {

@@ -6,6 +6,8 @@
 //! the long file names only in UDF; their ISO 9660 tree has 8.3 names. UDF
 //! is public (see [`crate::udf`]). Files can span several extents. The whole
 //! tree is read when the image is opened; file data is read on demand.
+//! An image may also hold whole raw sectors (2352 bytes, or 2448 with
+//! subchannel data) as disc copying programs write them; see [`Disc`].
 
 use crate::bytes::{slice, u32_at};
 use crate::{udf, Error, Result};
@@ -15,6 +17,84 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const SECTOR: u64 = 2048;
+
+/// An image file read as plain 2048-byte sectors, whatever it stores.
+#[derive(Debug)]
+pub(crate) struct Disc {
+    file: File,
+    /// Bytes from one sector to the next, and where the data starts in it.
+    raw: Option<(u64, u64)>,
+    pos: u64,
+}
+
+impl Disc {
+    pub fn open(path: &Path) -> std::io::Result<Disc> {
+        let mut file = File::open(path)?;
+        let raw = raw_layout(&mut file)?;
+        file.seek(SeekFrom::Start(0))?;
+        Ok(Disc { file, raw, pos: 0 })
+    }
+}
+
+/// Raw sectors start with a sync mark; byte 15 is the mode, which says how
+/// long the header before the data is.
+fn raw_layout(file: &mut File) -> std::io::Result<Option<(u64, u64)>> {
+    let sync = |b: &[u8; 16]| b[0] == 0 && b[11] == 0 && b[1..11].iter().all(|&x| x == 0xFF);
+    let mut head = [0u8; 16];
+    let mut at = |pos: u64| -> std::io::Result<[u8; 16]> {
+        file.seek(SeekFrom::Start(pos))?;
+        file.read_exact(&mut head)?;
+        Ok(head)
+    };
+    let Ok(first) = at(0) else { return Ok(None) };
+    if !sync(&first) {
+        return Ok(None);
+    }
+    for step in [2352, 2448] {
+        if at(step).is_ok_and(|h| sync(&h)) {
+            return Ok(Some((step, if first[15] == 2 { 24 } else { 16 })));
+        }
+    }
+    Ok(None)
+}
+
+impl Read for Disc {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let got = match self.raw {
+            None => self.file.read(buf)?,
+            Some((step, head)) => {
+                let (sector, within) = (self.pos / SECTOR, self.pos % SECTOR);
+                let n = (buf.len() as u64).min(SECTOR - within) as usize;
+                self.file
+                    .seek(SeekFrom::Start(sector * step + head + within))?;
+                self.file.read(&mut buf[..n])?
+            }
+        };
+        self.pos += got as u64;
+        Ok(got)
+    }
+}
+
+impl Seek for Disc {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let Some((step, _)) = self.raw else {
+            self.pos = self.file.seek(to)?;
+            return Ok(self.pos);
+        };
+        let pos = match to {
+            SeekFrom::Start(p) => Some(p),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+            SeekFrom::End(d) => {
+                let len = self.file.metadata()?.len() / step * SECTOR;
+                len.checked_add_signed(d)
+            }
+        };
+        self.pos = pos.ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before start")
+        })?;
+        Ok(self.pos)
+    }
+}
 
 /// What the descriptors in sectors 16..32 announce.
 #[derive(Default)]
@@ -48,7 +128,7 @@ pub fn is_iso(head: &[u8]) -> bool {
 /// Checks the start of a file on disk for an ISO 9660 or UDF volume
 /// descriptor.
 pub fn is_iso_file(path: impl AsRef<Path>) -> bool {
-    let mut f = match File::open(path) {
+    let mut f = match Disc::open(path.as_ref()) {
         Ok(f) => f,
         Err(_) => return false,
     };
@@ -94,7 +174,7 @@ pub struct Image {
 impl Image {
     pub fn open(path: impl AsRef<Path>) -> Result<Image> {
         let path = path.as_ref().to_path_buf();
-        let mut file = File::open(&path)?;
+        let mut file = Disc::open(&path)?;
         let mut sector = vec![0u8; SECTOR as usize];
         let mut primary = None;
         let mut joliet = None;
@@ -160,7 +240,7 @@ impl Image {
 
     fn read_dir(
         &mut self,
-        file: &mut File,
+        file: &mut Disc,
         node: usize,
         seen: &mut HashSet<u64>,
         depth: usize,
@@ -266,7 +346,7 @@ impl Image {
             return Err(Error::Invalid(format!("{} is a directory", n.name)));
         }
         Ok(FileReader {
-            file: File::open(&self.path)?,
+            file: Disc::open(&self.path)?,
             len: n.size(),
             extents: n.extents.clone(),
             pos: 0,
@@ -356,7 +436,7 @@ fn strip_version(name: &str) -> &str {
 /// Reads one file of an image.
 #[derive(Debug)]
 pub struct FileReader {
-    file: File,
+    file: Disc,
     len: u64,
     extents: Vec<(u64, u64)>,
     pos: u64,
@@ -613,6 +693,32 @@ mod tests {
         f.read_to_end(&mut tail).unwrap();
         assert_eq!(tail, &big[9995..]);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn raw_sectors() {
+        let big: Vec<u8> = (0..9_000u32).map(|i| (i % 251) as u8).collect();
+        let data = image(&[Item::File("bsxx.dat", &big)], true, 1 << 20);
+        for (step, mode, head) in [(2352, 1u8, 16), (2448, 1, 16), (2352, 2, 24)] {
+            let mut raw = Vec::new();
+            for s in data.chunks(SECTOR as usize) {
+                let at = raw.len();
+                raw.resize(at + step, 0xAA);
+                raw[at..at + 12].copy_from_slice(b"\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\0");
+                raw[at + 15] = mode;
+                raw[at + head..at + head + s.len()].copy_from_slice(s);
+            }
+            let path = write_temp(&format!("raw-{step}-{mode}.iso"), &raw);
+            assert!(is_iso_file(&path));
+            let img = Image::open(&path).unwrap();
+            assert_eq!(read_all(&img, "bsxx.dat"), big);
+            let mut f = img.open_file(img.find("bsxx.dat").unwrap()).unwrap();
+            f.seek(SeekFrom::Start(4000)).unwrap();
+            let mut part = [0u8; 200];
+            f.read_exact(&mut part).unwrap();
+            assert_eq!(&part[..], &big[4000..4200]);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
