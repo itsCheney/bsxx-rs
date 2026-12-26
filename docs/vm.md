@@ -6,7 +6,7 @@ How sure:
 
 - **Read**: read from the engine program.
 - **Scripts**: from how the scripts use it.
-- **Run**: our VM runs the scripts this way without errors (headless, no comparison with the original yet).
+- **Run**: our VM runs the scripts this way without errors. The runs compared with the original call by call are in [trace.md](trace.md#checks-so-far).
 
 ## Two halves
 

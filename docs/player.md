@@ -3,13 +3,15 @@
 `bsxx-player` is a window around the runtime (see [runtime.md](runtime.md)). It draws the runtime's picture, passes mouse and keyboard to it, and plays its sound. It keeps no game logic of its own.
 
 ```sh
-cargo run --release -p bsxx-player -- <game folder or .iso>
+cargo run --release -p bsxx-player -- <game folder, .iso or .mdf>
 ```
 
 With no path, the current folder is used when it holds `bsxx.dat`; otherwise the usage is printed. Options:
 
 - `--font FILE`: the font for the message text (see below).
 - `--no-audio`: do not open a sound device.
+
+![The desktop player's picture: a scene of 館](screenshots/yakata-scene.webp)
 
 ## Window
 
@@ -76,6 +78,8 @@ Library: the app searches the games folder, three folders deep, for games (a fol
 
 Saves go to the game's `save` folder as on the desktop, so they move between the desktop and the phone with the game folder.
 
+![The library](screenshots/app-library.webp)
+
 ### Playing by touch
 
 | Gesture | Does |
@@ -86,6 +90,8 @@ Saves go to the game's `save` folder as on the desktop, so they move between the
 | Long press, or tap with two fingers | right click (hides the window, goes back) |
 | Hold two fingers | skip, as Ctrl, until they lift |
 | Back button (Android) | right click; closes the menu |
+
+![A game with the buttons beside it](screenshots/app-game.webp)
 
 The black bars beside the picture hold buttons: Menu, Hide and Quick save on the left, Backlog, Voice, Auto and Skip on the right. They never cover the picture. When the bars are too narrow the picture gets a little smaller; with a wide game on a tablet the buttons go below it. They press the buttons of the game's own menu, so one the game doesn't have is missing, and one it has switched off is dim. While a screen of the game is open, Hide is Back.
 

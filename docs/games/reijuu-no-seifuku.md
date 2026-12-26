@@ -17,14 +17,12 @@
 
 ## Support
 
-Static check against 侵蝕, from the engine and the text files. There is no script of this game on disk (only `rsdl.exe` is on disk), so what the script calls is not known. `rsdl.exe` names 隷従の制服 in its resources and its cfg matches this game. Engine details are in [../builds/engine-2022-25.md](../builds/engine-2022-25.md).
+Static check against 侵蝕, from the engine and the text files. What the script calls is under [Run check](#run-check). `rsdl.exe` names 隷従の制服 in its resources and its cfg matches this game. Engine details are in [../builds/engine-2022-25.md](../builds/engine-2022-25.md).
 
 - **Engine.** `rsdl.exe` is the same code as `snskdl.exe`: 6 bytes of `.text` differ and all lie in relocated fields; 55 bytes of `.rdata` differ (the launcher sync name and a few values). All strings the program reads are equal, so the named-command table and the cfg names are the same. The addresses of the 侵蝕 page hold. It is dated 2025-08, the newest of the five.
 - **cfg.** Parses. The same 33 sections as 侵蝕. New key: `[cg viewer] bgv all stop` (a button of the CG viewer that stops the background voice, with `bgv volume region`, `bgv detail` and `bgv volume`). 35 data slots per page (28 in 侵蝕; read from the cfg, so no change). No `select frame` in the data screen (optional). `[button object]` has 193 names (new `map_ch05_*`), more `[bu color adjustment]` names, `ch04 dress12`. Different values: the positions of the title buttons, the museum buttons and the free-sight controls. `max strip = 7`.
 - **Layouts and keyframe scripts.** `define.bsa` has the same layout files as 侵蝕 (no `status_layout`). All parse. New keyframe scripts for chapter and title cards (`eyecatch_chbase`, `chbg`, `chbu`, `chtitle`, `harembase`, `haremtitle`, `logo`, `bg1`, `bg2`); they parse with the runtime's parser. Three of them (`chtitle`, `haremtitle`, `logo`) turn the picture about the x axis (from 90 or 96 degrees to 0, with a scale and opacity change); the runtime applies this (see [../runtime.md](../runtime.md)). 侵蝕's scripts use none.
-- **Screens.** The same set as 侵蝕. In the runtime: title, config, save and load (35 per page), custom map, backlog, museum, dress. Not in the runtime: free-sight, status (no layout, so nothing to show) and the CG viewer's background voice stop, plain `map` (empty section). `boot.lua` is the same file as in 侵蝕, the only Lua file; so no Lua `state` screen can exist (the archive has no other Lua).
-
-**Verdict: expected to run like 侵蝕; unknown until the script can be run.** The cfg keys it adds are small. Needs: the CG viewer's bgv stop. A run check needs `bsxx.dat`, the archives and pictures (the folder has no data on disk besides the exe), then `bsxx-tool snap` and a trace compare; the probe spec of 侵蝕 can be reused as is.
+- **Screens.** The same set as 侵蝕. In the runtime: title, config, save and load (35 per page), custom map, backlog, museum, dress. Free-sight and the CG viewer's background voice stop are there too. Status has no layout here, and the plain `map` is not used (empty section). `boot.lua` is the same file as in 侵蝕, the only Lua file; so no Lua `state` screen can exist (the archive has no other Lua).
 
 ### Run check
 

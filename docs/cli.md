@@ -2,7 +2,7 @@
 
 `bsxx-tool <command> ...`
 
-A game path may be a folder or a package disc image (`.iso`); images are read in place. A file argument may also go through an image: `bsxx-tool ls kss.iso/Graphics.bsa`, `bsxx-tool text kss.iso/bsxx.dat`. The game folder is the one holding `bsxx.dat`, wherever it sits in the image. Names ignore case and accept `\` or `/`.
+A game path may be a folder or a package disc image (`.iso` or `.mdf`); images are read in place. A file argument may also go through an image: `bsxx-tool ls kss.iso/Graphics.bsa`, `bsxx-tool text kss.iso/bsxx.dat`. The game folder is the one holding `bsxx.dat`, wherever it sits in the image. Names ignore case and accept `\` or `/`.
 
 | Command | What it does |
 | --- | --- |

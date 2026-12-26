@@ -11,7 +11,8 @@ What `bsxx-format` reads. "How sure" says where each part comes from:
 | Part | How sure |
 | --- | --- |
 | Header, version 3, folder tree with `>` and `<` entries | Game (館) |
-| Versions 1 and 2 | Public |
+| Version 2 | Game (学園3, 三射面談, しりこん☆まじっく: `sesys.bsa`) |
+| Version 1 | Public |
 | Shift-JIS names | Public (館 uses ASCII names only) |
 
 The header is 16 bytes: `BSAr`, u16 `0x63`, u16 version at 8, u16 entry count at 0xA, u32 index offset at 0xC. Version 1 and 2 entries are 0x28 bytes (the 2023 exe's version 2 index class is the base of its version 1 class; 三射面談 ships a version 2 `sesys.bsa`) (0x20-byte name, u32 offset, u32 size). Version 3 uses 12-byte entries (u32 name offset into the name block after the index, u32 offset, u32 size). A name starting with `>` opens a folder; `<` closes it.
@@ -108,7 +109,7 @@ Sound is Ogg Vorbis, stored uncompressed inside the archives (the engine reads t
 | `.link` files | Game (all eleven); read by `bsxx_format::link` |
 | Keyframe tags and the lenient parse (stops at the first error, case-free names) | Read (the runtime uses it) |
 | How keyframes are tweened | Read (in the runtime, see [runtime.md](runtime.md)) |
-| `bsxx.cfg` reader rules: names compared exactly (case counts), a key given twice keeps its last value, a section named twice continues the first, lines before the first section are skipped | Read (2023 build, [builds/snskdl-2023.md](builds/snskdl-2023.md#bsxxcfg-and-layout-readers)); the 2016 and 2020 builds use the same `CFG` class, their reader was not compared line by line |
+| `bsxx.cfg` reader rules: names compared exactly (case counts), a key given twice keeps its last value, a section named twice continues the first, lines before the first section are skipped | Read (2023 build, [builds/snskdl-2023.md](builds/snskdl-2023.md)); the 2016 and 2020 builds use the same `CFG` class, their reader was not compared line by line |
 | Layout string escapes (none: the text is kept as written), first of equal keys found | Read (2023 build, same table) |
 
 ### `bsxx.cfg`
