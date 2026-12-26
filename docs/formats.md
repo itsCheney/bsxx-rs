@@ -120,7 +120,7 @@ Value forms seen:
 
 - Integers, also as small sums: `182+68*9`, `25*3`, `116+28*0`.
 - Floats with no leading zero: `.125`.
-- Comma lists, items may be sums: `btn_voice, 4, 88, 122, game`; `196, 38, 632, 25*3`.
+- Comma lists, items may be sums: `btn_voice, 4, 88, 122, game`; `196, 38, 632, 25*3`. The lines of `[system button]` are divided at any run of commas, spaces and tabs, so a missing comma does no harm; a line that does not give exactly five items, the last at least four letters long, makes no button (Read).
 - Picture and db names; `printf` patterns (`cg_thumb%d_%d`).
 - Regular expressions, and a pattern with its replacement after a comma: `(bg[0-9]{5})a([a-z]),$1b$2`.
 - Script variable names: `#loveero_meter.delta`, comma lists of them.

@@ -128,6 +128,17 @@ impl Section {
         }
     }
 
+    /// The words of a value: runs of commas, spaces and tabs all divide it,
+    /// so a list with a comma missing still gives its items. Empty when the
+    /// key is missing or empty.
+    pub fn words(&self, key: &str) -> Vec<&str> {
+        self.get(key)
+            .unwrap_or_default()
+            .split([',', ' ', '\t'])
+            .filter(|w| !w.is_empty())
+            .collect()
+    }
+
     /// A list whose items are integer expressions; an item that is not one
     /// is `None`.
     pub fn int_list(&self, key: &str) -> Vec<Option<i64>> {
@@ -181,6 +192,8 @@ mod tests {
         assert_eq!(o.list("list"), ["btn", "4", "25*3", "x"]);
         assert_eq!(o.int_list("list"), [None, Some(4), Some(75), None]);
         assert!(o.list("none").is_empty());
+        assert_eq!(o.words("list"), ["btn", "4", "25*3", "x"]);
+        assert!(o.words("none").is_empty());
         // Repeated keys: all kept, the last is returned; names are exact.
         assert_eq!(o.entries().len(), 4);
         assert_eq!(o.get("name"), Some("a"));

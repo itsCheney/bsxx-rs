@@ -535,22 +535,23 @@ fn load_gauge(sec: &Section) -> GaugeCfg {
     }
 }
 
+/// The lines of `[system button]`. Read: a line is divided at commas, spaces
+/// and tabs alike and makes a button only when that gives five items, the
+/// last of four letters or more; the first four name the window.
 fn load_buttons(sec: &Section) -> Vec<SystemButtonCfg> {
+    let num = |v: &str| bsxx_format::cfg::int_value(v).unwrap_or(0) as i32;
     sec.entries()
         .iter()
         .filter_map(|(key, _)| {
-            let f = sec.list(key);
-            let name = f.first().filter(|n| !n.is_empty())?.to_string();
-            let n = ints_from(sec, key, 1);
+            let [name, frames, x, y, window] = sec.words(key)[..] else {
+                return None;
+            };
             Some(SystemButtonCfg {
                 key: key.trim().to_ascii_lowercase(),
-                name,
-                frames: n.first().copied().unwrap_or(4),
-                pos: (
-                    n.get(1).copied().unwrap_or(0),
-                    n.get(2).copied().unwrap_or(0),
-                ),
-                window: f.get(4).map(|w| w.to_ascii_lowercase()).unwrap_or_default(),
+                name: name.to_string(),
+                frames: num(frames),
+                pos: (num(x), num(y)),
+                window: window.get(..4)?.to_ascii_lowercase(),
             })
         })
         .collect()
@@ -601,6 +602,34 @@ pub fn from_config(cfg: &Config) -> WindowsCfg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_buttons_divide_at_commas_and_blanks() {
+        let c = load(
+            b"[system button]\nsave = s, 4, 410, 125, game\nquick load\t= q,  4, 308, 125 game\n\
+              load = l, 4, 512, 125\nlog = g, 4, 1, 2, game, 3\ndress = d, 4, 1, 2, me\n",
+        );
+        let got: Vec<_> = c
+            .buttons
+            .iter()
+            .map(|b| {
+                (
+                    b.key.as_str(),
+                    b.name.as_str(),
+                    b.frames,
+                    b.pos,
+                    b.window.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("save", "s", 4, (410, 125), "game"),
+                ("quick load", "q", 4, (308, 125), "game"),
+            ]
+        );
+    }
 
     #[test]
     fn reads_follow_window_view() {
